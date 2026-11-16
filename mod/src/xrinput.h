@@ -8,7 +8,7 @@
 #pragma once
 
 namespace xin {
-enum Act { A_STICK, A_STICKCLICK, A_TRIGGER, A_SQUEEZE, A_PRIMARY, A_SECONDARY, A_MENU, A_THUMBREST, A_GRIP, A_AIM, A_HAPTIC, A_THUMBTOUCH, A_TRIGTOUCH, A_N };
+enum Act { A_STICK, A_STICKCLICK, A_TRIGGER, A_SQUEEZE, A_PRIMARY, A_SECONDARY, A_MENU, A_THUMBREST, A_GRIP, A_AIM, A_HAPTIC, A_THUMBTOUCH, A_TRIGTOUCH, A_SQZFORCE, A_N };
 struct ActDef { const char *name, *loc; XrActionType type; };
 static const ActDef kActs[A_N] = {
     {"stick", "Thumbstick / trackpad", XR_ACTION_TYPE_VECTOR2F_INPUT}, {"stick_click", "Thumbstick click", XR_ACTION_TYPE_BOOLEAN_INPUT},
@@ -18,6 +18,10 @@ static const ActDef kActs[A_N] = {
     {"grip_pose", "Hand (grip) pose", XR_ACTION_TYPE_POSE_INPUT}, {"aim_pose", "Pointer (aim) pose", XR_ACTION_TYPE_POSE_INPUT},
     {"haptic", "Vibration", XR_ACTION_TYPE_VIBRATION_OUTPUT},
     {"thumb_touch", "Thumb on the stick / buttons", XR_ACTION_TYPE_BOOLEAN_INPUT}, {"trigger_touch", "Finger on the trigger", XR_ACTION_TYPE_BOOLEAN_INPUT},   // 0.14.3: VR fingers
+    // 0.22.250 the grip's FORCE sensor (Index, Steam Frame). There squeeze/value is the capacitive grip: it reads well above 0.3 from merely holding the
+    // controller (RE4 AFW "[GRIP_FORCE]", Crysis VR binds every Index / Frame grip button to squeeze/force), so every grip rule here (draw, grab, fist,
+    // L1 / R1) would fire from a resting hand. Where the force is bound it replaces the value, scaled so SteamVR's own click point (0.3) reads 0.67.
+    {"squeeze_force", "Grip force", XR_ACTION_TYPE_FLOAT_INPUT},
 };
 // Binding: hand 0 = left, 1 = right, 2 = both; path below /user/hand/<h>
 struct Bind { int act; int hand; const char *path; };
@@ -35,7 +39,7 @@ static const Bind kTouch[] = {   // Quest 1/2/3 Touch, Rift S, Touch Plus/Pro th
 static const Bind kIndex[] = {
     B(A_STICK, 2, "/input/thumbstick"), B(A_STICKCLICK, 2, "/input/thumbstick/click"), B(A_TRIGGER, 2, "/input/trigger/value"), B(A_SQUEEZE, 2, "/input/squeeze/value"),
     B(A_PRIMARY, 2, "/input/a/click"), B(A_SECONDARY, 2, "/input/b/click"), B(A_MENU, 0, "/input/trackpad/force"), B(A_GRIP, 2, "/input/grip/pose"), B(A_AIM, 2, "/input/aim/pose"), B(A_HAPTIC, 2, "/output/haptic"),
-    B(A_THUMBTOUCH, 2, "/input/thumbstick/touch"), B(A_THUMBTOUCH, 2, "/input/a/touch"), B(A_THUMBTOUCH, 2, "/input/b/touch"), B(A_TRIGTOUCH, 2, "/input/trigger/touch")};
+    B(A_THUMBTOUCH, 2, "/input/thumbstick/touch"), B(A_THUMBTOUCH, 2, "/input/a/touch"), B(A_THUMBTOUCH, 2, "/input/b/touch"), B(A_TRIGTOUCH, 2, "/input/trigger/touch"), B(A_SQZFORCE, 2, "/input/squeeze/force")};
 static const Bind kVive[] = {    // no stick: the trackpad is the stick, its click the stick click; menu = the upper button
     B(A_STICK, 2, "/input/trackpad"), B(A_STICKCLICK, 2, "/input/trackpad/click"), B(A_TRIGGER, 2, "/input/trigger/value"), B(A_SQUEEZE, 2, "/input/squeeze/click"),
     B(A_SECONDARY, 2, "/input/menu/click"), B(A_GRIP, 2, "/input/grip/pose"), B(A_AIM, 2, "/input/aim/pose"), B(A_HAPTIC, 2, "/output/haptic")};
@@ -60,7 +64,13 @@ static const Bind kFrame[] = {
     B(A_MENU, 0, "/input/view/click"), B(A_PRIMARY, 1, "/input/a/click"), B(A_SECONDARY, 1, "/input/b/click"), B(A_SECONDARY, 1, "/input/x/click"), B(A_SECONDARY, 1, "/input/y/click"),
     B(A_GRIP, 2, "/input/grip/pose"), B(A_AIM, 2, "/input/aim/pose"), B(A_HAPTIC, 2, "/output/haptic"),
     B(A_THUMBTOUCH, 2, "/input/thumbstick/touch"), B(A_THUMBTOUCH, 0, "/input/dpad_up/touch"), B(A_THUMBTOUCH, 0, "/input/dpad_down/touch"), B(A_THUMBTOUCH, 1, "/input/a/touch"),
-    B(A_THUMBTOUCH, 1, "/input/b/touch"), B(A_TRIGTOUCH, 2, "/input/trigger/touch")};
+    B(A_THUMBTOUCH, 1, "/input/b/touch"), B(A_TRIGTOUCH, 2, "/input/trigger/touch"), B(A_SQZFORCE, 2, "/input/squeeze/force")};
+// 0.22.250 HTC Vive Cosmos and Vive Focus 3 (XR_HTC_vive_cosmos_controller_interaction / XR_HTC_vive_focus3_controller_interaction): laid out like Touch -
+// left X / Y / menu, right A / B (the right system button belongs to the runtime); only the paths both profiles have.
+static const Bind kHtc[] = {
+    B(A_STICK, 2, "/input/thumbstick"), B(A_STICKCLICK, 2, "/input/thumbstick/click"), B(A_TRIGGER, 2, "/input/trigger/value"), B(A_SQUEEZE, 2, "/input/squeeze/click"),
+    B(A_PRIMARY, 0, "/input/x/click"), B(A_SECONDARY, 0, "/input/y/click"), B(A_MENU, 0, "/input/menu/click"), B(A_PRIMARY, 1, "/input/a/click"), B(A_SECONDARY, 1, "/input/b/click"),
+    B(A_GRIP, 2, "/input/grip/pose"), B(A_AIM, 2, "/input/aim/pose"), B(A_HAPTIC, 2, "/output/haptic"), B(A_THUMBTOUCH, 2, "/input/thumbstick/touch")};
 // PlayStation VR2 Sense controllers have no OpenXR profile of their own: SteamVR presents them as Touch controllers (kTouch), so
 // square / triangle = Quest X / Y and cross / circle = Quest A / B, as SteamVR maps them.
 static const Bind kSimple[] = {
@@ -77,11 +87,13 @@ static const Profile kProfiles[] = {
     P("/interaction_profiles/microsoft/motion_controller", nullptr, kWmr),
     P("/interaction_profiles/hp/mixed_reality_controller", "XR_EXT_hp_mixed_reality_controller", kHp),
     P("/interaction_profiles/bytedance/pico4_controller", "XR_BD_controller_interaction", kPico),
+    P("/interaction_profiles/htc/vive_cosmos_controller", "XR_HTC_vive_cosmos_controller_interaction", kHtc),
+    P("/interaction_profiles/htc/vive_focus3_controller", "XR_HTC_vive_focus3_controller_interaction", kHtc),
     P("/interaction_profiles/khr/simple_controller", nullptr, kSimple),
 };
 #undef P
 static const int NPROF = (int)(sizeof kProfiles / sizeof kProfiles[0]);
-static const char *kWantExt[] = {"XR_VALVE_frame_controller_interaction", "XR_META_touch_controller_plus", "XR_FB_touch_controller_pro", "XR_EXT_hp_mixed_reality_controller", "XR_BD_controller_interaction", "XR_FB_display_refresh_rate", "XR_KHR_composition_layer_depth"};   // 0.15.10: + the depth layer (xr_depth_layer)   // 0.15.9: + the display refresh rate (host, xr_display_hz)
+static const char *kWantExt[] = {"XR_VALVE_frame_controller_interaction", "XR_META_touch_controller_plus", "XR_FB_touch_controller_pro", "XR_EXT_hp_mixed_reality_controller", "XR_BD_controller_interaction", "XR_HTC_vive_cosmos_controller_interaction", "XR_HTC_vive_focus3_controller_interaction", "XR_FB_display_refresh_rate", "XR_KHR_composition_layer_depth"};   // 0.15.10: + the depth layer (xr_depth_layer)   // 0.15.9: + the display refresh rate (host, xr_display_hz)
 
 static PFN_xrStringToPath sToPath; static PFN_xrPathToString sPathToStr; static PFN_xrCreateActionSet sCreateSet; static PFN_xrCreateAction sCreateAct;
 static PFN_xrSuggestInteractionProfileBindings sSuggest; static PFN_xrAttachSessionActionSets sAttach; static PFN_xrSyncActions sSync;
@@ -91,6 +103,7 @@ static XrActionSet set = XR_NULL_HANDLE; static XrAction act[A_N]; static XrPath
 static bool ready = false, profDirty = true, hapOn[2] = {false, false}; static LONG hapSeen[2] = {0, 0};
 static std::vector<const char *> enabledExt;
 static u64 nSync = 0, nSyncFail = 0;
+static float gripForceFull = 0.45f;   // 0.22.250 index_grip_force_full: the grip force that reads as a full squeeze (0 = use the capacitive value as before)
 
 // before xrCreateInstance: which optional controller extensions the runtime offers (enabled when present)
 static void pickExtensions(PFN_xrGetInstanceProcAddr gpa) {
@@ -132,7 +145,12 @@ static bool init() {
         }
         XrPath pp; sToPath(inst, pr.path, &pp);
         XrInteractionProfileSuggestedBinding s{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING}; s.interactionProfile = pp; s.countSuggestedBindings = (u32)sb.size(); s.suggestedBindings = sb.data();
-        const XrResult r = sSuggest(inst, &s); if (XR_SUCCEEDED(r)) nOk++;
+        XrResult r = sSuggest(inst, &s);
+        if (XR_FAILED(r)) {   // 0.22.250 one refused path refuses the whole profile: try again with the buttons, sticks, poses and haptics only (no touches, no force)
+            std::vector<XrActionSuggestedBinding> core; for (auto &b : sb) if (b.action != act[A_SQZFORCE] && b.action != act[A_THUMBREST] && b.action != act[A_THUMBTOUCH] && b.action != act[A_TRIGTOUCH]) core.push_back(b);
+            if (core.size() != sb.size()) { s.countSuggestedBindings = (u32)core.size(); s.suggestedBindings = core.data(); const XrResult r2 = sSuggest(inst, &s);
+                logf("controllers: bindings for %s REFUSED as a whole (%d) - without the touch and force inputs: %s (%u)", pr.path, (int)r, XR_SUCCEEDED(r2) ? "suggested" : "REFUSED", (u32)core.size()); if (XR_SUCCEEDED(r2)) { nOk++; continue; } r = r2; } }
+        if (XR_SUCCEEDED(r)) nOk++;
         logf("controllers: bindings for %s: %s (%u)", pr.path, XR_SUCCEEDED(r) ? "suggested" : "REFUSED", (u32)sb.size());
     }
     for (int h = 0; h < 2; h++) {
@@ -167,6 +185,9 @@ template<class Commit> static void frame(XrTime t, bool focused, Commit commit) 
         auto fl = [&](int a) { XrActionStateFloat s{XR_TYPE_ACTION_STATE_FLOAT}; gi.action = act[a]; const bool active = XR_SUCCEEDED(sFloat(sess, &gi, &s)) && s.isActive; if (a == A_SQUEEZE && active) o.poseValid |= 16u; return active ? s.currentState : 0.0f; };
         { XrActionStateVector2f s{XR_TYPE_ACTION_STATE_VECTOR2F}; gi.action = act[A_STICK]; if (XR_SUCCEEDED(sVec2(sess, &gi, &s)) && s.isActive) { o.stick[0] = s.currentState.x; o.stick[1] = s.currentState.y; } }
         o.trigger = fl(A_TRIGGER); o.squeeze = fl(A_SQUEEZE);
+        if (gripForceFull > 0.0f) { XrActionStateFloat s{XR_TYPE_ACTION_STATE_FLOAT}; gi.action = act[A_SQZFORCE];   // Index / Frame: the force sensor, not the capacitive value
+            if (XR_SUCCEEDED(sFloat(sess, &gi, &s)) && s.isActive) { const float v = s.currentState / gripForceFull; o.squeeze = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; o.poseValid |= 16u;
+                static bool said[2] = {false, false}; if (!said[h]) { said[h] = true; logf("controllers: %s grip reads its force sensor (a force of %.2f = fully squeezed; index_grip_force_full, 0 = the capacitive value)", h ? "right" : "left", gripForceFull); } } }
         bl(A_STICKCLICK, GV_BTN_STICK); bl(A_PRIMARY, GV_BTN_PRIMARY); bl(A_SECONDARY, GV_BTN_SECONDARY); bl(A_MENU, GV_BTN_MENU); bl(A_THUMBREST, GV_BTN_THUMBREST); bl(A_THUMBTOUCH, GV_BTN_THUMBTOUCH); bl(A_TRIGTOUCH, GV_BTN_TRIGTOUCH);
         if (o.trigger > 0.6f) o.buttons |= GV_BTN_TRIGGER; if (o.squeeze > 0.6f) o.buttons |= GV_BTN_GRIP;
         auto pose = [&](XrSpace sp, GvPose &d, u32 bit) {

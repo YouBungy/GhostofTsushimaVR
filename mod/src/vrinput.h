@@ -182,6 +182,7 @@ struct Cfg {
     Out out[C_N]; Out wheel[NWHEEL]; char wheelName[NWHEEL][32]; int nWheel = 5; Out wheelTap; int wheelHoldMs = 300;
     float dead = 0.2f, snapDeg = 30.0f, smoothGain = 1.0f, headM = 0.22f, rumble = 1.0f, fistGrip = 0.3f; int turnSmooth = 0, enabled = 1, debugOverlay = 1, fistOff = 1;
     Out menuLPrimary{XB_X}, menuLSecondary{XB_Y};   // 0.22.244 (owner, 16 Nov: "x and Y in the map screen have swapped functions"): in menus Quest X is the game's X and Quest Y its Y, as the prompts show them (0.18.81 had X = Y for the fast travel, and Y sent X)
+    int menuGestSteam = 1, steamRuntime = 0;   // 0.22.250 menu_gesture_steamvr (1): on SteamVR with Touch-type controllers the gesture is on whatever menu_gesture says - SteamVR keeps the left menu button for its own dashboard, so the game never gets it (owner, 16 Nov)
     int menuGest = 0, menuGestMs = 2000;   // 0.22.244 menu_gesture ([gotvr], 0): both grips + both triggers held with empty hands in front of your face opens the pause menu
     int viewHoldMoving = 1;   // 0.22.9 view_hold_moving
     int moveHead = 1; int crouchStopMs = 150; int ltStandoff = 1, ironWill = 1;   // 0.19.15 / 0.19.17 iron_will_button the left trigger first taps D-pad up (the standoff), Focus after 0.2 s   // 0.18.22 (owner: "movement totally headset oriented at all times"): the left stick's forward = where the headset looks NOW
@@ -294,6 +295,12 @@ static void loadCfg(const wchar_t *ini) {
     // button sent - Quest Y is X (Square) and Quest X opens the item wheel, which menus don't have. In menus Quest X now sends Y.
     // 0.22.244 (owner, 16 Nov: "x and Y in the map screen have swapped functions - fix that"): the prompts name X and Y, so in menus Quest X = X and Quest Y = Y
     str("menu_left_primary", "x", b, 128); cfg.menuLPrimary = parseOut(b); str("menu_left_secondary", "y", b, 128); cfg.menuLSecondary = parseOut(b);
+    cfg.menuGestSteam = GetPrivateProfileIntW(L"gotvr", L"menu_gesture_steamvr", 1, ini) != 0;
+    {   // is SteamVR the OpenXR runtime of this run? vr_runtime = steamvr, or auto / empty with SteamVR as the system's active runtime (what the loader then picks)
+        wchar_t rt[32] = L"", act[MAX_PATH] = L""; GetPrivateProfileStringW(L"gotvr", L"vr_runtime", L"auto", rt, 32, ini); DWORD bytes = sizeof act;
+        if (!_wcsicmp(rt, L"steamvr")) cfg.steamRuntime = 1;
+        else if ((!rt[0] || !_wcsicmp(rt, L"auto")) && RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", L"ActiveRuntime", RRF_RT_REG_SZ, nullptr, act, &bytes) == ERROR_SUCCESS) { for (wchar_t *c = act; *c; c++) *c = (wchar_t)towlower(*c); cfg.steamRuntime = wcsstr(act, L"steam") ? 1 : 0; }
+        logf("controls: the OpenXR runtime of this run %s SteamVR (vr_runtime %ls) - %s", cfg.steamRuntime ? "is" : "is not", rt, cfg.steamRuntime && cfg.menuGestSteam ? "with Touch-type controllers the pause menu's gesture is on (SteamVR keeps the left menu button for its dashboard; menu_gesture_steamvr 1)" : cfg.steamRuntime ? "menu_gesture_steamvr 0: the gesture only with menu_gesture 1" : "the left menu button opens the pause menu"); }
     cfg.menuGest = GetPrivateProfileIntW(L"gotvr", L"menu_gesture", 0, ini) != 0; { const int ms = (int)GetPrivateProfileIntW(L"gotvr", L"menu_gesture_hold_ms", 2000, ini); cfg.menuGestMs = ms < 300 ? 300 : ms > 10000 ? 10000 : ms; }   // [gotvr], where the launcher writes it; off unless menu_gesture=1
     logf("controls: menus - the left lower button (Quest X) sends mask 0x%08x, the upper (Quest Y) 0x%08x (menu_left_primary / menu_left_secondary) | the pause menu by both grips + both triggers held %d ms with empty hands in front of your face: %s (menu_gesture)", cfg.menuLPrimary.m, cfg.menuLSecondary.m, cfg.menuGestMs, cfg.menuGest ? "ON" : "off");
     str("gesture_indicator", "0", b, 128);   /* 0.18.20 owner: "remove the test hud that appears when raising hands" */ cfg.debugOverlay = atoi(b) != 0;
@@ -725,8 +732,12 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
         static menu_gesture::Hold mg; static u64 nMgLog = 0;
         const bool all4 = hd[0].squeeze > 0.6f && hd[1].squeeze > 0.6f && hd[0].trigger > 0.6f && hd[1].trigger > 0.6f;
         const bool unarmed = thrKatanaFree.load() != 0 && thrLeftFree.load() != 0 && !bowHeld.load() && thrSys.h[0].held == thr::NONE && thrSys.h[1].held == thr::NONE;
-        const bool ok = cfg.menuGest && all4 && unarmed && hv && (hd[0].poseValid & 1) && (hd[1].poseValid & 1) && menu_gesture::inFront(head.p, head.q, hd[0].grip.p) && menu_gesture::inFront(head.p, head.q, hd[1].grip.p);
-        bool edge = false, started = false; const bool press = mg.step(cfg.menuGest && all4, ok, now, (u32)cfg.menuGestMs, &edge, &started);
+        // 0.22.250 also on by itself where no menu button can arrive: SteamVR + Touch-type controllers (SteamVR keeps the left menu button), and the controllers
+        // whose only menu button is the upper face button here (Vive wands, Windows Mixed Reality: xrinput.h binds no menu for them)
+        const char *pf = S->inProfile[0]; const bool noMenuBtn = strstr(pf, "/htc/vive_controller") != nullptr || strstr(pf, "/microsoft/motion_controller") != nullptr;
+        const bool gestOn = cfg.menuGest || noMenuBtn || (cfg.menuGestSteam && cfg.steamRuntime && strstr(pf, "touch_controller") != nullptr);   // Touch, Touch Plus, Touch Pro
+        const bool ok = gestOn && all4 && unarmed && hv && (hd[0].poseValid & 1) && (hd[1].poseValid & 1) && menu_gesture::inFront(head.p, head.q, hd[0].grip.p) && menu_gesture::inFront(head.p, head.q, hd[1].grip.p);
+        bool edge = false, started = false; const bool press = mg.step(gestOn && all4, ok, now, (u32)cfg.menuGestMs, &edge, &started);
         if (started) { pulse(0, 0.15f, 20); pulse(1, 0.15f, 20); }
         if (edge) { pulse(0, 0.6f, 60); pulse(1, 0.6f, 60); if (nMgLog++ < 40) logf("controls: both grips + both triggers held %d ms with empty hands in front of your face -> the menu button (menu_gesture; %u so far)", cfg.menuGestMs, mg.fires); }
         if (press) g.wButtons |= XB_START;

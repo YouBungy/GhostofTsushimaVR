@@ -53,7 +53,7 @@ run(rc, 'res/launcher.rc', '-O', 'coff', '-o', obj / 'launcher.res')
 common = ['-std=c++17', '-O2', '-static', '-D_WIN32_WINNT=0x0A00', '-DWINVER=0x0A00',
           '-DNTDDI_VERSION=0x0A000002', *includes,
           f'-DGOTVR_RELEASE_TAG="{args.release_tag}"', f'-DGOTVR_RELEASE_COMMIT="{args.release_commit}"']
-libs = ['-lole32', '-loleaut32', '-lshell32', '-luuid', '-ldwmapi', '-lbcrypt',
+libs = ['-lole32', '-loleaut32', '-lshell32', '-luuid', '-ldwmapi', '-lbcrypt', '-ldxgi',
         '-ladvapi32', '-luser32', '-lgdi32', '-lwinhttp', '-lsetupapi']
 run(cxx, *common, '-municode', '-mwindows', 'src/main.cpp', *objects,
     obj / 'launcher.res', '-o', out / 'GoTVRLauncher.exe', *libs)
@@ -115,6 +115,12 @@ if args.single_exe:
     print(f'Single-file launcher written to {single} ({single.stat().st_size:,} bytes; {len(names)} files embedded).')
 if args.tests:
     runner = [] if os.name == 'nt' else ['wine']   # the tests are Windows programs
+    # the launcher's "is this the game build the mod supports" notice must name the same build as the mod itself
+    import re
+    mod_stamp = re.search(r'EXPECTED_TIMESTAMP = (\d+)u', (src.parent / 'mod/src/gotvr.cpp').read_text(encoding='utf-8', errors='replace'))
+    svc_stamp = re.search(r'kGameBuildStamp = (\d+)u', (src / 'src/services.h').read_text(encoding='utf-8'))
+    if not mod_stamp or not svc_stamp or mod_stamp.group(1) != svc_stamp.group(1):
+        sys.exit('launcher/src/services.h kGameBuildStamp does not match mod/src/gotvr.cpp EXPECTED_TIMESTAMP')
     tests = Path(tempfile.mkdtemp(prefix='tests-', dir=obj))
     shutil.copytree(ui / 'defaults', tests / 'ui/launcher/defaults')
     run(sys.executable, 'tests/make_test_zips.py', tests / 'zips')

@@ -128,9 +128,17 @@ window.GOTVR_SETTINGS = [
   // Combat
   G('stance_special', {id: 'stance_special', label: 'Stance specials (Y button)', category: 'Combat', type: 'toggle', fallback: '0',
     help: 'Off by default. On: with the katana in your right hand only, hold Y for the current stance\'s heavy special, press Y again soon after for its extension. Off: Y stays quick attack / assassinate.'}),
+  // Hand placement per headset (kept by the launcher; never shown as rows): which headset the live fp_hand_* values belong to, and each headset's own six
+  // values "pitch yaw roll back up side". See syncHandSet in app.js.
+  G('fp_hand_headset', {id: 'fp_hand_headset', hidden: true, label: 'Hand values belong to', category: 'Hidden', type: 'text', fallback: '', help: ''}),
+  ...Object.keys(window.GOTVR_HEADSETS).map(h => G('fp_hand_set_' + h, {id: 'fp_hand_set_' + h, hidden: true, label: 'Hand values · ' + window.GOTVR_HEADSETS[h].name, category: 'Hidden', type: 'text', fallback: '', help: ''})),
   // Controls
   G('menu_gesture', {id: 'menu_gesture', label: 'Pause menu by gesture', category: 'Controls', type: 'toggle', fallback: '0',
-    help: 'Off by default. On: with nothing in your hands, hold both grips and both triggers for two seconds with both hands in front of your face to open the pause menu. The menu button keeps working either way.'}),
+    help: 'Off by default. On: with nothing in your hands, hold both grips and both triggers for two seconds with both hands in front of your face to open the pause menu. The menu button keeps working either way. Vive wands and Windows Mixed Reality controllers have no button for the pause menu here, so the gesture is always on with them.'}),
+  G('menu_gesture_steamvr', {id: 'menu_gesture_steamvr', label: 'Pause menu by gesture on SteamVR', category: 'Controls', type: 'toggle', fallback: '1',
+    help: 'On by default. SteamVR keeps the left menu button of Quest-type (Touch) controllers for its own dashboard, so the game never gets it. With SteamVR as the runtime and those controllers, the gesture above opens the pause menu even when it is switched off. Other runtimes and controllers are not affected.'}),
+  G('index_grip_force_full', {id: 'index_grip_force_full', label: 'Index / Steam Frame grip force', category: 'Controls', type: 'number', min: 0, max: 1, step: 0.05, fallback: '0.45',
+    help: 'Valve Index and Steam Frame controllers only. How hard a squeeze counts as a full grip (0.45 by default: a normal squeeze). Lower = lighter. 0 = use the touch-sensitive grip value instead, which already reads as gripping when you merely hold the controller.'}),
   // System
   G('vr_runtime', {id: 'vr_runtime', label: 'OpenXR runtime', category: 'System', type: 'select', options: [['auto', 'System default'], ['steamvr', 'SteamVR'], ['virtualdesktop', 'Virtual Desktop / VDXR'], ['oculus', 'Meta / Oculus'], ['custom', 'Custom manifest…']], help: 'For GoTVRHost only. Does not change Windows\' default runtime. With SteamVR chosen, Play starts SteamVR first when it is not running.'}),
   G('xr_runtime_json', {id: 'xr_runtime_json', label: 'Custom runtime manifest', category: 'System', type: 'text', help: 'Path to a runtime\'s manifest .json, used only with Custom.', locked: s => s.vr_runtime !== 'custom' ? 'Choose Custom manifest first.' : ''}),
@@ -181,6 +189,16 @@ window.GOTVR_SETTINGS = [
     ];
   })(),
 ];
+// ---------------------------------------------------------------- hand placement per headset
+// The six hand values (where Jin's wrist sits from the controller's grip pose, and its angle) are a calibration made on Quest 3 Touch Plus controllers.
+// OpenXR defines the grip pose on the HAND (palm centre, along the closed fingers), so a runtime that follows it gives every controller the same values.
+// Known exception: on Valve Index controllers SteamVR's OpenXR grip pose is pitched about 28 degrees up from the hand-grip frame its own render-model
+// files describe (OpenComposite's Index profile applies exactly that 28 degree correction about the side axis; its Touch, Vive wand and Reverb G2 profiles
+// apply none). Pimax's own controllers are presented to games as Index controllers. A positive fp_hand_pitch_deg turns the hand down, so those two start
+// 28 degrees above the Quest value. These are STARTING values for a headset that has none of its own yet - not verified on the hardware; each headset's
+// values are then kept separately (changed only by you: the in-headset F1-F3 / Ctrl+F1-F3 keys, or these rows).
+window.GOTVR_HAND_KEYS = ['fp_hand_pitch_deg', 'fp_hand_yaw_deg', 'fp_hand_roll_deg', 'fp_hand_back_cm', 'fp_hand_up_cm', 'fp_hand_side_cm'];
+window.GOTVR_HAND_DELTA = {touch: [0, 0, 0, 0, 0, 0], sense: [0, 0, 0, 0, 0, 0], frame: [0, 0, 0, 0, 0, 0], index: [28, 0, 0, 0, 0, 0], pimax: [28, 0, 0, 0, 0, 0]};
 window.GOTVR_CATEGORIES = ['Picture', 'Graphics', 'Comfort', 'VRIK / World', 'Combat', 'Controls', 'System'];
 
 // ---------------------------------------------------------------- the controls guide

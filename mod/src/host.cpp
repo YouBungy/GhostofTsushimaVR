@@ -439,6 +439,7 @@ static bool menuBackgroundEnabled(int setting,bool nativeSameFrame,bool afw) {
 static void pickRuntime() {
     wchar_t ini[MAX_PATH]; swprintf(ini, MAX_PATH, L"%ls\\gotvr.ini", g_dir);
     g_menuProjectionNonNative = (int)GetPrivateProfileIntW(L"gotvr", L"menu_projection_non_native", 2, ini);   // default 2: the owner's setting
+    { wchar_t t[32]; GetPrivateProfileStringW(L"gotvr", L"index_grip_force_full", L"0.45", t, 32, ini); const float v = (float)_wtof(t); xin::gripForceFull = std::isfinite(v) && v >= 0.0f && v <= 1.0f ? v : 0.45f; }   // 0.22.250
     g_menuNativeSameFrame = GetPrivateProfileIntW(L"gotvr", L"vr_same_frame", 1, ini) != 0;
     logf("menu background projection: %s (menu_projection_non_native=%d)",
         g_menuProjectionNonNative==2 ? "disabled in all modes" : g_menuProjectionNonNative ? "enabled in all modes" : "native same-frame only",g_menuProjectionNonNative);

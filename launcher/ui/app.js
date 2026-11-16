@@ -19,7 +19,7 @@
   let comps=null, rtScan=null, probeRes=null, probing=false, rel={}, relBusy={}, prog=null, det=null, detRaw=null;
   let iniList=null, iniId='gotvr', iniData={}, rawDraft={};
   // The launcher's own release on GitHub (update.h) and the two notices at the top of every page.
-  let upd=null, updErr='', updChecking=false, updBusy=false, updProg=null, updLater=false, modLater=false;
+  let upd=null, updErr='', updChecking=false, updBusy=false, updProg=null, updLater=false, modLater=false, buildLater=false, gpuLater=false;
   const ofxrOn=()=>!!comps?.ofxr?.installed, cheekyOn=()=>!!comps?.cheeky?.installed;
   const RAW='All INI files';
 
@@ -105,6 +105,29 @@
   }
 
   // ---------------------------------------------------------------- small UI helpers
+  // ---------------------------------------------------------------- hand placement per headset (owner, 16 Nov: "the default hand tracking settings should
+  // change when the user changes their selected headset, but their values should be saved for each respective headset and never overwritten (unless
+  // changed manually in game via hotkeys)"). gotvr.ini holds fp_hand_headset (whose values the live fp_hand_* are) and fp_hand_set_<headset> per headset.
+  // Switching: the live values are stored as the old headset's, the new headset's stored values become live - or, the first time, starting values from
+  // the Quest 3 calibration plus that controller's known difference (catalog.js GOTVR_HAND_DELTA). Returns '' (nothing switched), 'saved' or 'start'.
+  const HAND_KEYS=window.GOTVR_HAND_KEYS, HAND_DELTA=window.GOTVR_HAND_DELTA;
+  const handParse=s=>{const a=String(s??'').trim().split(/\s+/).map(Number);return a.length===6&&a.every(Number.isFinite)?a:null;};
+  const handFmt=a=>a.map(x=>String(+(+x).toFixed(2))).join(' ');
+  function syncHandSet(){
+    if(!fileOk('gotvr')||!HAND_KEYS)return '';
+    const id=headsetId()||'quest3', cur=draft.fp_hand_headset||'', now=handParse(HAND_KEYS.map(k=>draft[k]).join(' '));
+    if(!now||!HS[id])return '';
+    if(cur===id){if(draft['fp_hand_set_'+id]!==handFmt(now))draft['fp_hand_set_'+id]=handFmt(now);return '';}   // this headset's set follows the live values (the in-headset keys change them)
+    const ownerSet=handParse(HAND_KEYS.map(k=>owner[k]).join(' '))||now;
+    // the first time: untouched defaults are the Quest 3 calibration; values you have changed are taken as this headset's own and kept
+    const from=cur&&HS[cur]?cur:(handFmt(now)===handFmt(ownerSet)?'quest3':id);
+    draft['fp_hand_set_'+from]=handFmt(now);
+    let next=handParse(draft['fp_hand_set_'+id]),how='saved';
+    if(!next){const base=handParse(draft.fp_hand_set_quest3)||ownerSet,d=HAND_DELTA[HS[id].scheme]||[0,0,0,0,0,0];next=base.map((v,i)=>v+d[i]);how='start';}
+    HAND_KEYS.forEach((k,i)=>{draft[k]=String(+next[i].toFixed(2));});
+    draft['fp_hand_set_'+id]=handFmt(next);draft.fp_hand_headset=id;
+    return from===id?'':how;
+  }
   const same=(a,b)=>a===b||(a!==''&&b!==''&&a!=null&&b!=null&&!isNaN(+a)&&!isNaN(+b)&&Math.abs(+a-+b)<1e-5);   // 0.550000012 (Cheeky's float) is 0.55
   const opts=(items,value)=>{const hit=items.find(([v])=>v===value)?value:(items.find(([v])=>same(v,value))||[])[0];return items.map(([v,l])=>`<option value="${esc(v)}" ${v===hit?'selected':''}>${esc(l)}</option>`).join('');};
   function sel(id,items,value,disabled=false){return `<select id="f-${id}" data-key="${id}" ${disabled?'disabled':''}>${opts(items,value)}</select>`;}
@@ -314,6 +337,7 @@
   function sswWarning(then){modal('Turn off SSW / ASW / Motion Smoothing',SSW_BODY,then?'They are off · launch':'',()=>{sswAcked=true;then?.();});}
   async function launch(){
     if(afwOn()&&!sswAcked){sswWarning(launch);return;}
+    syncHandSet();   // the hand values of the headset in use (a detected headset can differ from last time)
     if(dirty()&&!(await save()))return;
     try{const sv=(draft.vr_runtime||'')==='steamvr';const r=await withBusy(sv?'Starting SteamVR if it is not running, then asking Steam…':'Asking Steam…',()=>N.call('launch'));
       notify((r&&r.steamvr==='started'?'SteamVR was started first. ':r&&r.steamvr==='timeout'?'SteamVR was asked to start but was not seen running yet. ':r&&r.steamvr==='failed'?'SteamVR could not be started from here. ':'')+'Launch requested through Steam. GoTVR starts with the game.');}
@@ -324,6 +348,10 @@
   const modBehind=()=>{const i=inst?.installation;return !!(i?.modInstalled&&!i.matchesPackage&&inst?.payload?.complete);};
   // A test build of the mod reads GoTVR-vr-test and nothing else; the native side then loads and saves every settings file there (profile.h).
   const testBuild=()=>!!inst?.installation?.testBuild;
+  // The mod only switches on for the game build it was made for; with another version the game starts flat (the mod's log says UNSUPPORTED BUILD).
+  const otherGameBuild=()=>inst?.installation?.gameBuild==='other';
+  // DLSS (and DLSS frame generation) only run on NVIDIA RTX cards, and GoTVR's starting settings use DLSS.
+  const noDlssGpu=()=>!!(inst?.gpu?.known&&!inst.gpu.dlss&&draft&&(draft.vr_aa||'').toUpperCase()==='DLSS'&&(draft.play_mode||'')!=='flat');
   const profileDir=()=>inst?.installation?.profile||'GoTVR';
   const relName=x=>x?.tag?esc(x.tag)+(x.commit?' · '+esc(x.commit.slice(0,7)):''):'';
   async function checkUpdate(manual){
@@ -347,6 +375,8 @@
   function notices(){
     if(booting)return '';
     let h='';
+    if(otherGameBuild()&&!buildLater)h+=`<div class="report-status notice-bar"><span class="report-symbol" aria-hidden="true">!</span><div><h2>This version of the game is not the one GoTVR supports</h2><p>GoTVR switches on only for the game build it was made for. The GhostOfTsushima.exe in your game folder is a different version, so the mod stays off: the game starts on your monitor with nothing in the headset, and its log says UNSUPPORTED BUILD. Check Updates for a GoTVR release made for your version of the game.</p><div class="setup-actions"><button data-action="build-later">OK</button></div></div></div>`;
+    if(installed()&&noDlssGpu()&&!gpuLater)h+=`<div class="report-status notice-bar"><span class="report-symbol" aria-hidden="true">!</span><div><h2>DLSS needs an NVIDIA RTX graphics card</h2><p>Windows reports ${esc((inst.gpu.adapters||[]).map(a=>a.name).join(', ')||'no RTX card')}. Anti-aliasing is set to NVIDIA DLSS, which this card cannot run, so the picture would not be what GoTVR expects. TAA works on every card${draft.vr_frame_generation==='2'?'; DLSS frame generation is switched off with it':''}.</p><div class="setup-actions"><button class="primary" data-action="gpu-taa">Switch to TAA</button><button data-action="gpu-later">Keep DLSS</button></div></div></div>`;
     if(upd?.updateAvailable&&(!updLater||updBusy))h+=`<div class="report-status notice-bar"><span class="report-symbol" aria-hidden="true">↻</span><div><h2>A new GoTVR release is out</h2><p>${relName(upd.latest)}${upd.latest.title?' — '+esc(upd.latest.title):''}${upd.latest.published?' · '+esc(upd.latest.published.slice(0,10)):''}</p>${upd.canUpdate?'':`<p>This is the folder version of the launcher, which does not replace itself. Get the new GoTVRLauncher.exe from <span class="path">${esc(upd.page)}</span>.</p>`}<div class="upd-progress">${updProgressHtml()}</div><div class="setup-actions">${upd.canUpdate?`<button class="primary" data-action="upd-apply" ${updBusy?'disabled':''}>${updBusy?'Updating…':'Update now'}</button>`:''}<button data-action="upd-later" ${updBusy?'disabled':''}>Later</button></div></div></div>`;
     else if(testBuild()&&!modLater&&page!=='setup')h+=`<div class="report-status notice-bar"><span class="report-symbol" aria-hidden="true">◇</span><div><h2>A test build of the mod is installed</h2><p>This build reads its settings from <span class="path">${esc(profileDir())}</span>, so that is the folder this launcher now shows and saves to (gotvr.ini and the OFXR profile). The release build inside this launcher uses <span class="path">GoTVR</span> instead: installing it from Setup replaces the test build and switches to those settings.</p><div class="setup-actions"><button data-action="mod-later">OK</button></div></div></div>`;
     else if(modBehind()&&!modLater&&page!=='setup')h+=`<div class="report-status notice-bar"><span class="report-symbol" aria-hidden="true">◇</span><div><h2>Your game folder has a different GoTVR build</h2><p>The mod files in the game folder are not the ones in this launcher. Install this launcher's files to update the mod; the files they replace are kept in GoTVR\\backups and your settings stay as they are.</p><div class="setup-actions"><button class="primary" data-action="install" ${busy||inst?.gameRunning?'disabled':''}>${busy?esc(busy):inst?.gameRunning?'Close the game first':'Install this launcher’s mod'}</button><button data-action="mod-later">Not now</button></div></div></div>`;
@@ -453,7 +483,7 @@
   function settingRows(){
     if(category===RAW)return iniEditor();
     const q=query.toLowerCase();
-    const rows=schema.filter(s=>q?`${s.label} ${s.key||''} ${s.help} ${s.category} ${s.group||''}`.toLowerCase().includes(q):s.category===category);
+    const rows=schema.filter(s=>s.hidden?false:q?`${s.label} ${s.key||''} ${s.help} ${s.category} ${s.group||''}`.toLowerCase().includes(q):s.category===category);
     const gx=iniData.game,gNote=`<p class="note">The game's own graphics settings, read from where the game saves them (${esc(gx?.path||'the registry')}). These are your current values; only what you change is written, when you press Save, with the game closed. The previous values are backed up first.${inst?.gameRunning?' <b>The game is running: close it before saving, or it writes its own values back when it exits.</b>':''}${gx&&!gx.exists?' <b>Not found: start the game once and open its Graphics menu.</b>':''}</p>`;
     const panel=!q&&category==='System'?headsetPanel()+runtimePanel():'';
     if(!q&&category==='Graphics')return gNote+rowsHtml(rows);
@@ -540,7 +570,9 @@
   window.addEventListener('gotvr-crash',()=>{R.result=null;if(location.hash==='#crash'){go();}else location.hash='crash';});
   window.addEventListener('hashchange',go);
   function applyChange(key,value){
-    if(key==='headset'){setPref('headset',value);render();if(value!=='auto')notify(`${HS[value].name}: controls and resolution steps follow it.`);return;}
+    if(key==='headset'){setPref('headset',value);const how=syncHandSet();render();const hn=(headset()||HS.quest3).name;
+      const hand=how==='saved'?` Hand placement: your saved values for ${hn} are loaded.`:how==='start'?` Hand placement: starting values for ${hn} are set (from the Quest 3 calibration${(HAND_DELTA[(headset()||HS.quest3).scheme]||[]).some(x=>x)?', adjusted for these controllers':''}); adjust them in the headset with F1–F3 / Ctrl+F1–F3 and they are kept for this headset.`:'';
+      if(value!=='auto'||hand)notify(`${hn}: controls and resolution steps follow it.${hand}${hand?' Saved when you press Play or Save.':''}`);return;}
     let message='';
     if(key==='quick_dlss'){draft.vr_aa=value==='off'?'TAA':'DLSS';if(value!=='off')draft.dlss_quality=value;}else draft[key]=value;
     if((key==='mode'&&value!=='native')||(key==='play_mode'&&value==='flat')){if(draft.vr_frame_generation!=='0'){message='Frame generation turned off for this mode.';draft.vr_frame_generation='0';}}
@@ -570,6 +602,9 @@
     if(action==='upd-apply'){applyUpdate();return;}
     if(action==='upd-later'){updLater=true;render();return;}
     if(action==='mod-later'){modLater=true;render();return;}
+    if(action==='build-later'){buildLater=true;render();return;}
+    if(action==='gpu-later'){gpuLater=true;render();return;}
+    if(action==='gpu-taa'){const fg=draft.vr_frame_generation==='2';applyChange('vr_aa','TAA');if(fg)draft.vr_frame_generation='0';render();notify('Anti-aliasing set to TAA'+(fg?', DLSS frame generation off':'')+'. Saved when you press Play or Save.');return;}
     if(action==='rescan'){rescan();return;}
     if(action==='probe'){probeHeadset();return;}
     if(action==='companions'){location.hash='updates';return;}

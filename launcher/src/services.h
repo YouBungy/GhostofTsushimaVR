@@ -8,10 +8,14 @@
 #include <shobjidl.h>
 #include <shellapi.h>
 #include <set>
+#include <dxgi.h>
 
 namespace svc {
 
 static const wchar_t *kGameExe = L"GhostOfTsushima.exe";
+// The mod hooks only the game build it was made for and leaves any other alone (mod/src/gotvr.cpp EXPECTED_TIMESTAMP: the exe's link time in its PE
+// header) - the game then starts flat on the monitor with nothing in the headset. Keep this equal to that constant (tools/build_launcher.py checks).
+static const unsigned kGameBuildStamp = 1782230973u;
 static const wchar_t *kHostExe = L"GoTVRHost.exe";
 static const wchar_t *kSteamAppId = L"2215430";
 static const char *kOwnerDefaultsSha = "175b85c75d5492ae621f2c0f0395feb2e2e7b7805caf4d7fe0783a8dad3149cf";
@@ -112,6 +116,39 @@ inline std::vector<Candidate> candidates() {
     return c;
 }
 
+// the link time of the game exe in this folder (0 = could not be read)
+inline unsigned gameStamp(const std::wstring &dir) {
+    HANDLE h = CreateFileW(win::join(dir, kGameExe).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    unsigned char b[4096]; DWORD got = 0; const bool ok = ReadFile(h, b, sizeof b, &got, nullptr) != 0; CloseHandle(h);
+    if (!ok || got < 0x40 || b[0] != 'M' || b[1] != 'Z') return 0;
+    unsigned e = 0; memcpy(&e, b + 0x3C, 4); if (e > got || got - e < 12 || memcmp(b + e, "PE\0\0", 4)) return 0;
+    unsigned ts = 0; memcpy(&ts, b + e + 8, 4); return ts;
+}
+// "supported" = the build this mod hooks, "other" = another game version (the mod stays off), "unknown" = the exe could not be read
+inline const char *gameBuild(const std::wstring &dir) { const unsigned s = gameStamp(dir); return !s ? "unknown" : s == kGameBuildStamp ? "supported" : "other"; }
+
+// The graphics cards Windows presents (DXGI), for the launcher's "DLSS needs an NVIDIA RTX card" notice. dlss = an NVIDIA adapter whose name carries RTX
+// (DLSS and DLSS frame generation do not run on GTX, AMD or Intel cards). Read once: the adapters do not change while the launcher is open.
+inline std::string gpuJson() {
+    static std::string cached; if (!cached.empty()) return cached;
+    json::Writer w; w.beginObject(); bool any = false, dlss = false; w.key("adapters").beginArray();
+    IDXGIFactory1 *f = nullptr;
+    if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void **)&f)) && f) {
+        for (UINT i = 0; i < 16; ++i) {
+            IDXGIAdapter1 *a = nullptr; if (FAILED(f->EnumAdapters1(i, &a)) || !a) break;
+            DXGI_ADAPTER_DESC1 d{};
+            if (SUCCEEDED(a->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                const std::string n = win::utf8(d.Description); any = true; if (d.VendorId == 0x10DE && n.find("RTX") != std::string::npos) dlss = true;
+                w.beginObject().kv("name", n).kvInt("vendor", (long long)d.VendorId).kvInt("memoryMb", (long long)(d.DedicatedVideoMemory >> 20)).endObject();
+            }
+            a->Release();
+        }
+        f->Release();
+    }
+    w.endArray(); w.kv("known", any).kv("dlss", dlss); w.endObject(); cached = w.text(); return cached;
+}
+
 // ---------------------------------------------------------------- JSON fragments
 inline void fileJson(json::Writer &w, const std::string &name, const std::wstring &path, bool hash) {
     win::FileInfo f = win::info(path);
@@ -134,7 +171,7 @@ inline bool matchesPackage(const std::wstring &dir) {
 inline void installationJson(json::Writer &w, const std::wstring &dir, const std::string &source) {
     w.beginObject();
     w.kv("dir", win::utf8(dir)).kv("source", source).kv("gameFound", isGameDir(dir)).kv("modInstalled", modInstalled(dir)).kv("matchesPackage", matchesPackage(dir))
-     .kv("profile", win::utf8(prof::name(dir))).kv("testBuild", prof::isTest(dir));
+     .kv("profile", win::utf8(prof::name(dir))).kv("testBuild", prof::isTest(dir)).kv("gameBuild", std::string(gameBuild(dir)));
     fileJson(w, "dll", win::join(dir, L"xinput1_4.dll"), true);
     fileJson(w, "host", win::join(modDir(dir), kHostExe), true);
     {   // does the installed GoTVRHost carry the 2026-11-08 controller layout (Steam Frame profile, Index menu on the left trackpad)?
@@ -187,6 +224,7 @@ inline std::string inspect() {
     for (auto &c : cs) w.beginObject().kv("dir", win::utf8(c.dir)).kv("source", c.source).kv("modInstalled", modInstalled(c.dir)).endObject();
     w.endArray();
     w.key("payload").raw(payloadJson());
+    w.key("gpu").raw(gpuJson());
     w.endObject();
     return w.text();
 }
@@ -194,7 +232,7 @@ inline std::string inspect() {
 inline std::string inspectDir(const std::wstring &dir) {
     json::Writer w; w.beginObject().kv("gameRunning", gameRunning()).key("installation");
     installationJson(w, win::fullPath(dir), "chosen");
-    w.key("payload").raw(payloadJson()).endObject();
+    w.key("payload").raw(payloadJson()).key("gpu").raw(gpuJson()).endObject();
     return w.text();
 }
 
