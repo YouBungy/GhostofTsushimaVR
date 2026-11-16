@@ -138,6 +138,19 @@ window.GOTVR_SETTINGS = [
   // values "pitch yaw roll back up side". See syncHandSet in app.js.
   G('fp_hand_headset', {id: 'fp_hand_headset', hidden: true, label: 'Hand values belong to', category: 'Hidden', type: 'text', fallback: '', help: ''}),
   ...Object.keys(window.GOTVR_HEADSETS).map(h => G('fp_hand_set_' + h, {id: 'fp_hand_set_' + h, hidden: true, label: 'Hand values · ' + window.GOTVR_HEADSETS[h].name, category: 'Hidden', type: 'text', fallback: '', help: ''})),
+  // Controls · turning, moving and the sticks ([controls] in gotvr.ini)
+  G('turn', {id: 'turn', section: 'controls', group: 'Turning and moving', label: 'Turning', category: 'Controls', type: 'select', options: [['snap', 'Snap turn'], ['smooth', 'Smooth turn']], fallback: 'snap',
+    help: 'Right stick left / right. Snap turns the view in steps; smooth turns it continuously.'}),
+  G('snap_turn_deg', {id: 'snap_turn_deg', section: 'controls', group: 'Turning and moving', label: 'Snap turn angle', unit: '°', category: 'Controls', type: 'number', min: 5, max: 90, step: 5, fallback: '30',
+    help: 'How far one snap turn turns the view.', locked: s => (s.turn || 'snap') !== 'snap' ? 'Choose Snap turn first.' : ''}),
+  G('smooth_turn_speed', {id: 'smooth_turn_speed', section: 'controls', group: 'Turning and moving', label: 'Smooth turn speed', category: 'Controls', type: 'number', min: 0.1, max: 1, step: 0.1, fallback: '1',
+    help: '1 = 150 degrees a second with the stick fully over; lower is slower.', locked: s => (s.turn || 'snap') !== 'smooth' ? 'Choose Smooth turn first.' : ''}),
+  G('move_follows_head', {id: 'move_follows_head', section: 'controls', group: 'Turning and moving', label: 'Walk where you look', category: 'Controls', type: 'toggle', fallback: '1',
+    help: 'On: pushing the left stick forward walks where your head faces. Off: forward stays where the view was last turned to, whichever way you look.'}),
+  G('stick_deadzone', {id: 'stick_deadzone', section: 'controls', group: 'Turning and moving', label: 'Stick dead zone', category: 'Controls', type: 'number', min: 0, max: 0.6, step: 0.05, fallback: '0.2',
+    help: 'How far a stick must move before it counts. Raise it if Jin walks or turns by himself (a drifting stick).'}),
+  G('rumble_strength', {id: 'rumble_strength', section: 'controls', group: 'Turning and moving', label: 'Vibration strength', category: 'Controls', type: 'number', min: 0, max: 1, step: 0.1, fallback: '1',
+    help: 'The controllers\' vibration. 0 = off.'}),
   // Controls
   G('menu_gesture', {id: 'menu_gesture', label: 'Pause menu by gesture', category: 'Controls', type: 'toggle', fallback: '0',
     help: 'Off by default. On: with nothing in your hands, hold both grips and both triggers for two seconds with both hands in front of your face to open the pause menu. The menu button keeps working either way. Vive wands and Windows Mixed Reality controllers have no button for the pause menu here, so the gesture is always on with them.'}),
