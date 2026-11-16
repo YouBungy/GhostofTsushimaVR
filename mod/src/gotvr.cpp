@@ -8116,7 +8116,7 @@ static float lungeRiseCm = 18.0f; static int lungeWindupOn = 1; static float lun
 static atk::Cfg acfg; static float swingRumble = 0.35f, swingRumbleHeavy = 0.7f, lungeSpeed = 4.5f; static int lungeOn = 1, heavySwingMs = 220;
 static u32 secSwings = 0, secHeavy = 0, secLunges = 0, secCharges = 0; static atk::Intent intent; static atk::Weight weightLag; static u64 nWeightResets = 0;
 // the enemy registry (game thread only)
-static const int NR = 48; static u8 *reg[NR] = {}; static u64 regSeen[NR] = {}; static u8 regHostile[NR] = {}; static u32 regGen[NR] = {};
+static const int NR = 256;   /* 0.22.263 was 48 (owner, the prologue's beach battle, 16 Nov: "so many of my hits randomly seemed ignored", no lunge, no hit sounds / rumble; his log: 190 characters spawned in that session, 52 of them inside one 30 s - a character the registry has no slot for does not exist for the blade, the lunge, the flash or the parry line, and the one not seen for longest was thrown out for every newcomer of a hit between two others anywhere on the beach) */ static std::atomic<u64> nRegEvictLive{0}; static u8 *reg[NR] = {}; static u64 regSeen[NR] = {}; static u8 regHostile[NR] = {}; static u32 regGen[NR] = {};
 static float rdF3(const u8 *m, float *p) { if (!m || !readable(m + 0x150, 64)) return 0; const float *M = (const float *)(m + 0x150); p[0] = M[12]; p[1] = M[13]; p[2] = M[14]; return std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]) ? 1.0f : 0.0f; }
 // 0.18.77 (owner, session 29: "I didn't notice any displacement when swinging"; the log has 22 swing steps of 25 cm): the step pushed the
 // stick for 25 cm / 4.5 m/s = 55 ms - Jin barely starts walking in that. Now the push lasts until Jin has really moved the distance
@@ -8164,7 +8164,9 @@ static void regNote(u8 *c, bool hostile, u64 now) {
     if (!pSetH || !c || c == fp::heroPtr()) return; const int k = clsOf(c); if (k != 14 && k != 16) return;
     int fr = -1, old = -1; for (int i = 0; i < NR; i++) { if (reg[i] == c) { regSeen[i] = now; if (hostile && !regHostile[i]) { regHostile[i] = 1; logf("STRIKE: enemy %p (class %d) now known hostile (in a hit with Jin)", (void *)c, k); } return; }
         if (!reg[i]) { if (fr < 0) fr = i; } else if (old < 0 || regSeen[i] < regSeen[old]) old = i; }
-    const int i = fr >= 0 ? fr : old; if (i < 0) return;
+    int dead = -1; if (fr < 0) for (int i = 0; i < NR && dead < 0; i++) if (reg[i] && !alive(reg[i])) dead = i;   // 0.22.263 full: a dead one goes before a living one
+    const int i = fr >= 0 ? fr : dead >= 0 ? dead : old; if (i < 0) return;
+    if (fr < 0 && dead < 0) { const u64 n = ++nRegEvictLive; if (n <= 5 || n % 100 == 0) logf("STRIKE: more living characters than the mod keeps (%d) - the one not seen for longest is forgotten (%llu so far)", NR, (unsigned long long)n); }
     pSetH(&reg[i], c); regSeen[i] = now; regHostile[i] = hostile ? 1 : 0; regGen[i]++;   // the game's own weak handle: it nulls reg[i] when c goes
 }
 // 0.18.48 (owner session 5: most strikes refused - an enemy counted only after a hit with Jin): the game's own attitude query decides
