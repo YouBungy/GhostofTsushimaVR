@@ -208,7 +208,7 @@ static std::atomic<u64> g_sheathedAt{0};   /* 0.19.63 your katana sheathed since
 static std::atomic<u64> g_hitDiagAt{0}; static std::atomic<u64> g_nHitDiag{0}; static std::atomic<u64> g_realHitAt{0}, g_ourHitAt{0}; static std::atomic<u64> g_gameClangAt{0};   /* 0.22.128 the game posted the block clang itself (VR) */   /* 0.22.127 the hit-sound learner: a real blow of Jin's / one of ours landed */   /* 0.22.126 HITFX: the sounds the game posts after each of your landed blows (diagnostic, log only) */
 static std::atomic<u64> g_autoSheatheWin{0};   /* 0.19.91 until when the game's own put-away of its hidden sword is due / running */
 static std::atomic<u64> g_putAwayAt{0};   /* 0.19.31 the game began putting its own sword away (the timer scan) */ static std::atomic<u64> g_drawChordAt{0}, g_muteJinUntil{0}, g_nMuted{0};   // 0.18.65 g_muteJinUntil: Jin's own sounds silenced (the game's sheathe / our hidden draws)   // 0.18.63 the last draw / sheathe toggle sent to the game (it is a toggle: never twice within 2.5 s)
-static int g_researchFx = 0;   /* 0.22.31 research_fx_hooks */ static bool g_capDisplay = false; static int g_capFixed = 58; static int g_fgOptical = 0;   /* 0.22.246 vr_frame_generation = 1 (see paceAdapt) */ static int g_fgTriple = 0, g_fgFixedCap = 0;   /* 0.22.254 OFXR's requested multiplier (its profile's triple_frame_gen), fg_optical_fixed_cap; 0.22.255 off by default */ static int g_pairCap = 58, g_menuCap = 60, g_pairCapMax = 58, g_pairCapMin = 36; static bool g_paceAdaptive = true, g_menuAuto = true; static std::atomic<u64> g_pairTicks{0}, g_capDowns{0}, g_capUps{0}; static std::atomic<float> g_hostFps{0}, g_displayHz{0};   // 0.18.62 the game's pace in VR (capPace)   // 0.18.61 Jin's last health loss / when he was at 1 health or less (the UI's hit flash and death fade)
+static int g_researchFx = 0;   /* 0.22.31 research_fx_hooks */ static bool g_capDisplay = false; static int g_capFixed = 58; static int g_fgOptical = 0;   /* 0.22.246 vr_frame_generation = 1 (see paceAdapt) */ static int g_nativeFgWaitMs = 20;   /* 0.22.259 native_fg_wait_ms (see nativeFgQueue) */ static int g_fgTriple = 0, g_fgFixedCap = 0;   /* 0.22.254 OFXR's requested multiplier (its profile's triple_frame_gen), fg_optical_fixed_cap; 0.22.255 off by default */ static int g_pairCap = 58, g_menuCap = 60, g_pairCapMax = 58, g_pairCapMin = 36; static bool g_paceAdaptive = true, g_menuAuto = true; static std::atomic<u64> g_pairTicks{0}, g_capDowns{0}, g_capUps{0}; static std::atomic<float> g_hostFps{0}, g_displayHz{0};   // 0.18.62 the game's pace in VR (capPace)   // 0.18.61 Jin's last health loss / when he was at 1 health or less (the UI's hit flash and death fade)
 // ---------------- memory checks (perf_fast_memcheck) ----------------
 // 0.22.28 perf_fast_memcheck (default 1; research: same-frame play made ~4.4 M checks a second): a per-thread cache of the regions Windows reported,
 // the region hit last tried first, the hits counted per thread and added to the shared count every 4096. 0 = every check asks Windows' cache as before.
@@ -746,7 +746,7 @@ static void loadConfig() {
         if (g_pairCap < 0 || g_pairCap > 500) g_pairCap = 58; if (g_menuCap < 0 || g_menuCap > 500) g_menuCap = 60; g_capFixed = g_pairCap > 0 ? g_pairCap : 58;   // 0.22.172 the fixed cap DRES falls back to
         g_pairCapMax = g_pairCap; if (!GetPrivateProfileStringW(L"gotvr", L"xr_game_fps_adaptive", L"", t, 16, ini)) WritePrivateProfileStringW(L"gotvr", L"xr_game_fps_adaptive", L"1", ini);
         g_paceAdaptive = GetPrivateProfileIntW(L"gotvr", L"xr_game_fps_adaptive", 1, ini) != 0;
-        g_fgOptical = GetPrivateProfileIntW(L"gotvr", L"vr_frame_generation", 0, ini) == 1 ? 1 : 0; g_stowInBars = GetPrivateProfileIntW(L"gotvr", L"katana_stow_in_cutscene", 1, ini) != 0 ? 1 : 0; g_cineFace = GetPrivateProfileIntW(L"gotvr", L"cutscene_face_camera", 1, ini) != 0 ? 1 : 0;
+        g_fgOptical = GetPrivateProfileIntW(L"gotvr", L"vr_frame_generation", 0, ini) == 1 ? 1 : 0; g_stowInBars = GetPrivateProfileIntW(L"gotvr", L"katana_stow_in_cutscene", 1, ini) != 0 ? 1 : 0; { const int w = GetPrivateProfileIntW(L"gotvr", L"native_fg_wait_ms", 20, ini); g_nativeFgWaitMs = w < 5 ? 5 : w > 100 ? 100 : w; } g_cineFace = GetPrivateProfileIntW(L"gotvr", L"cutscene_face_camera", 1, ini) != 0 ? 1 : 0;
         {   // 0.22.254 the multiplier OFXR is asked for (as the host reads it, render_bridge.h): its per-app profile for the host, else its profile folder's own file
             wchar_t p[MAX_PATH]; int tr = -1; swprintf(p, MAX_PATH, L"%ls\\OFXR\\profiles\\Profiles\\GoTVRHost.exe.ini", g_dir); if (GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) tr = (int)GetPrivateProfileIntW(L"ofxr", L"triple_frame_gen", -1, p);
             if (tr < 0) { swprintf(p, MAX_PATH, L"%ls\\OFXR\\profiles\\ofxr-bridge.ini", g_dir); if (GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) tr = (int)GetPrivateProfileIntW(L"ofxr", L"triple_frame_gen", -1, p); }
@@ -3593,6 +3593,14 @@ static void hGameTickBody();
 // OFXR exposes a real-frame XR cadence (normally half the display rate).
 // The independent game pair cap otherwise overwrites unconsumed motion history.
 static LONG g_nativeFgTicket=0;static bool g_nativeFgStalled=false;
+// 0.22.259 (owner, 16 Nov, DLSS frame generation on Virtual Desktop: "It kept stuttering"; his log of the opening: 20 "NATIVE BACKLOG: consumer stalled" in
+// 213 s, each a tick of 100 - 220 ms where the usual one is 28 ms - every gap over 100 ms in that section is one of them. Owner: "Look at what other mods do
+// with frame generation and implement that"). What they do: an in-process mod (UEVR, REFramework, PureDark's) renders one frame per xrWaitFrame and never
+// queues - the layer's own wait is the only pace; a split render / submit bridge tags each frame with the runtime's request and waits a BOUNDED, short time
+// for a newer one, discarding rather than queueing (playbook PERF-007 "Tag each frame with the request it answers": Condemned VR caps that wait at 20 ms;
+// ch09 "the runtime owns the pacing"). Here both waits - for room beside the host's unconsumed pairs and for the host's next ticket - were bounded at 100 ms:
+// now native_fg_wait_ms, 20 by default (5 .. 100). A host that stops taking frames costs one short wait, then the game runs on and the unconsumed pair's
+// motion history is overwritten (OFXR drops that one generated frame). g_nativeFgWaitMs is declared with g_fgOptical
 namespace nativeFgQueue {
 // Keep the two unconsumed pairs that fit beside the displayed pair. The host
 // acknowledges queued copies, not presentation completion; leases independently
@@ -3603,7 +3611,7 @@ static void waitBacklog(){
     while(S->nativeFgPace && hostFresh() && !g_flatRender.load()){
         const u64 ack=(u64)InterlockedCompareExchange64(&S->nativeFgAccepted,0,0);
         if(!render_policy::nativeBacklogFull(produced.load(),ack)||ack==stalled)return;
-        if(GetTickCount64()-start>=100){stalled=ack;logf("NATIVE BACKLOG: consumer stalled; bounded wait released");return;}
+        if(GetTickCount64()-start>=(u64)g_nativeFgWaitMs){stalled=ack;static u64 nSt=0;const u64 k=nSt++;if(k<20||k%100==0)logf("NATIVE BACKLOG: consumer stalled; bounded wait released after %d ms (%llu so far; native_fg_wait_ms)",g_nativeFgWaitMs,(unsigned long long)k+1);return;}
         Sleep(1);
     }
 }
@@ -3643,9 +3651,9 @@ static void nativeFgPace() {
         state = afwPaceStep(ticket, last, S->poseValid, false);
         if (state == 0) { last = ticket; stalled = false; return; }
         if (state == 2) return;
-        if (GetTickCount64() - start >= 100) {
+        if (GetTickCount64() - start >= (u64)g_nativeFgWaitMs) {
             stalled = true; last = ticket & ~1; ++timeouts;
-            if (timeouts <= 5 || timeouts % 100 == 0) logf("OFXR pace: host ticket stalled; released game after 100 ms (%llu waits, %llu timeouts)", (unsigned long long)waits, (unsigned long long)timeouts);
+            if (timeouts <= 5 || timeouts % 100 == 0) logf("OFXR pace: host ticket stalled; released game after %d ms (%llu waits, %llu timeouts)", g_nativeFgWaitMs, (unsigned long long)waits, (unsigned long long)timeouts);
             return;
         }
     }
