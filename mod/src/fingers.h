@@ -163,6 +163,16 @@ static bool analyse(Hand &H, const int16_t *par, int n, const float *pose, const
     snprintf(why, (size_t)whyN, "%d finger chains (thumb = chain %d, joints %d..%d), %d hand joints, %d of %d links off the animated length", H.nf, th, H.f[th < 0 ? 0 : th].j[0], H.f[th < 0 ? 0 : th].j[H.f[th < 0 ? 0 : th].n - 1], H.nq, H.bad, H.links);
     return true;
 }
+// 0.22.237 the hand's sockets - its own non-finger joints (what the hand holds hangs on them: the reins): the centre of the ones directly on the hand
+// (model space), and all of them with their subtrees moved by d. The fingers and the hand itself are not touched.
+static bool socketCentre(const float *pose, const Hand &H, float c[3]) {
+    if (!H.ok) return false; int n = 0; c[0] = c[1] = c[2] = 0.0f;
+    for (int s = 1; s < H.nq; s++) if (!H.isF[s] && H.par[s] <= 0) { const float *M = pose + (size_t)H.q[s] * 16; c[0] += M[12]; c[1] += M[13]; c[2] += M[14]; n++; }
+    if (!n) return false; c[0] /= (float)n; c[1] /= (float)n; c[2] /= (float)n; return std::isfinite(c[0] + c[1] + c[2]); }
+static int moveSockets(float *pose, const Hand &H, const float d[3]) {
+    if (!H.ok || !std::isfinite(d[0] + d[1] + d[2])) return 0; int n = 0;
+    for (int s = 1; s < H.nq; s++) if (!H.isF[s]) { float *M = pose + (size_t)H.q[s] * 16; M[12] += d[0]; M[13] += d[1]; M[14] += d[2]; n++; }
+    return n; }
 // Pose the fingers of an IK-placed hand. palm: model-space palm normal (out of the palm). w: 0..1 blend with the animated fingers.
 static void apply(float *pose, const Hand &H, const Curl &cu, const float *palmIn, float w, const Tune &tn) {
     if (!H.ok || w <= 0.0f) return; if (w > 1) w = 1;

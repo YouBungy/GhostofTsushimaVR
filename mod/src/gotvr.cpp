@@ -44,6 +44,7 @@
 #include "scripted_activity.h"
 #include "scene_transition.h"
 #include "horse_mount.h"
+#include "fade_hold.h"
 #include "traversal.h"
 #include "native_glyph_probe.h"
 #include "world_ui_frame.h"
@@ -97,6 +98,13 @@ static u8 g_padLast[2][4][16]; static bool g_padHave[2][4];
 static bool g_playFlat = false;   // 0.18.24 play_mode=flat
 static bool g_diagnosticTest = false; // Dedicated, non-overlapping activity recorder keys.
 static std::atomic<u32> g_mountReq{0}, g_mountBlack{0}, g_mountReleased{0}; static int g_horseFade = 1, g_horseSeatMs = 1200;   // 0.22.236 horse_mount_fade (1) / horse_mount_seat_ms (1200): horse_mount.h - the black request of a mount, the request the headset showed black for, the request released
+// 0.22.237 (owner, 15 Nov after the first ride; horse_mount.h / fade_hold.h): the mount's black waits for Jin's facing to stand still (horse_mount_max_ms 2500 at
+// most); the view follows the horse while you are unarmed (horse_view_follow 1, _deg 30, _dps 120); a crawlspace's way in / out goes through black
+// (crawl_fade 1, crawl_fade_max_ms 2200) - a third asker of the host's black frame; the reins in the left hand only (fp_ride_rein_left_only 1; with the bow /
+// blowgun in neither hand: at the saddle, fp_ride_rein_rest_fwd_cm 35 / _up_cm 5 from the hips); the camera's LOD distances as at the game's own field of
+// view (vr_lod_fov_fix 1: the game shrinks them for a wide field of view - to 45 % with the headset's)
+static std::atomic<u32> g_crawlReq{0}, g_crawlBlack{0}, g_crawlReleased{0}; static std::atomic<int> g_sceneBarsPub{0}; static int g_horseMaxMs = 2500, g_horseFollow = 1, g_crawlFade = 1, g_crawlMaxMs = 2200, g_reinLeftOnly = 1;
+static float g_horseFollowDeg = 30.0f, g_horseFollowDps = 120.0f, g_reinRestFwd = 35.0f, g_reinRestUp = 5.0f, g_lodFovFix = 1.0f;
 static std::atomic<int> g_assnMark{0}; static int g_assnDebug = 0;   // 0.22.235 the owner's assassination mark (7 available / 8 unavailable) waiting for wui::assn; debug_assassinate (0): prompt dumps without a mark
 static std::atomic<int> g_activityMode{scripted_activity::None};
 // 0.22.234 the picture is the GAME'S OWN camera, with your head on it: 1 = a cutscene camera (hot spring, scenes), 2 = third person while Jin is down / dying.
@@ -466,6 +474,23 @@ static inline bool rumbleCovered(u64 now, u64 whooshAt, bool loud) { return loud
 // for both eyes - no rivalry); < 1 = simpler models / fewer distant details sooner (faster), 1 = the game's. The game's own value is taken back whenever it
 // writes a new one (the field no longer holds what we wrote)
 struct LodSt { u8 *cam = nullptr; float base[3] = {0, 0, 0}, wrote[3] = {0, 0, 0}; bool have = false; }; static LodSt lodSt; static std::atomic<u64> nLodScaled{0};
+// 0.22.237 (owner, 15 Nov, from the top of a shrine: "distant LOD doesn't seem to be working properly - so many objects are either disappeared, or on such a
+// low LOD that I don't think they normally are on"; his log: the main camera's LOD factor +0x688 is 0.3151 in VR against 0.7 at the game's own field of
+// view). Cam_LodScale (0x808820) multiplies the LOD distances by k(x), x = the camera's field-of-view factor (+0x678) / the game's reference (the settings
+// object 0x19F2400 +0x1C4): x > 1.1 -> k = 0.9 / x, x < 0.5 -> k = 0.9 / x - 0.72, else 1 (only with the byte 0x17A0A6C set and the pointer 0x3483090
+// empty). A wider picture shows a thing smaller on a monitor, so the game drops detail sooner; in the headset the wide picture covers a wide angle and a
+// thing is as large as ever - but with the VR frustum (2.199 against the reference 1.1: x = 2) every distance was 0.45 of the flat game's. lodFovK is
+// that k, from the game's own numbers; the camera's distances are divided by it (vr_lod_fov_fix 1; a value between 0 and 1 undoes part of it - less
+// detail, faster; perf_lod_scale multiplies on top as before).
+static float lodFovKFor(float camFov, float ref, bool flag, bool ptr) { if (!(ref > 0.2f && ref < 5.0f) || !(camFov > 0.01f && camFov < 20.0f) || !flag || ptr) return 1.0f; const float x = camFov / ref; float k = 1.0f; if (x > 1.1f) k = 0.9f / x; else if (x < 0.5f) k = 0.9f / x - 0.72f; return k > 0.05f && k < 4.0f ? k : 1.0f; }
+static std::atomic<float> g_lodFovKNow{1.0f};
+static float lodFovUndo(u8 *cam) {
+    if (g_lodFovFix <= 0.0f || !cam || !readable(cam + 0x678, 4) || !readable(g_base + 0x19F2400 + 0x1C4, 4) || !readable(g_base + 0x17A0A6C, 1) || !readable(g_base + 0x3483090, 8)) { g_lodFovKNow = 1.0f; return 1.0f; }
+    const float k = lodFovKFor(*(const float *)(cam + 0x678), *(const float *)(g_base + 0x19F2400 + 0x1C4), *(const u8 *)(g_base + 0x17A0A6C) != 0, *(const u64 *)(g_base + 0x3483090) != 0); g_lodFovKNow = k;
+    if (!(k < 0.999f)) return 1.0f;   // only the shrink for a wide field of view is undone (an aim's zoom keeps the game's own factor)
+    const float full = 1.0f / k, mul = 1.0f + (full - 1.0f) * fminf(1.0f, g_lodFovFix);
+    { static float told = -1.0f; static u64 at = 0; const u64 tn = GetTickCount64(); if (fabsf(k - told) > 0.02f && tn - at > 2000) { told = k; at = tn; logf("LOD: the game shrinks its LOD distances to %.2f of its own for this field of view (camera %.3f against its reference %.3f) - in VR they are multiplied by %.2f (vr_lod_fov_fix %.2f; x perf_lod_scale %.2f)", k, *(const float *)(cam + 0x678), *(const float *)(g_base + 0x19F2400 + 0x1C4), mul, g_lodFovFix, g_lodScale); } }
+    return mul; }
 static void lodScaleApply(LodSt &st, u8 *cam, float k) {
     if (!cam || !readable(cam + 0x688, 12)) return; float *f = (float *)(cam + 0x688);
     if (cam != st.cam || !st.have || f[0] != st.wrote[0] || f[1] != st.wrote[1] || f[2] != st.wrote[2]) { memcpy(st.base, f, 12); st.cam = cam; st.have = true; }
@@ -918,7 +943,10 @@ static void loadConfig() {
         g_fp.bodyFollow = GetPrivateProfileIntW(L"gotvr", L"fp_body_follow", 1, ini) ? 1 : 0; g_fp.bodyAttach = GetPrivateProfileIntW(L"gotvr", L"fp_body_follow_items", 1, ini) ? 1 : 0;
         g_fp.bodyStartDeg = fl(L"fp_body_follow_start_deg", 80.0f, 10.0f, 170.0f); g_fp.bodyFullDeg = fl(L"fp_body_follow_full_deg", 130.0f, 20.0f, 180.0f);
         if (g_fp.bodyFullDeg < g_fp.bodyStartDeg + 5.0f) g_fp.bodyFullDeg = fminf(180.0f, g_fp.bodyStartDeg + 5.0f);
-        g_cheekyNative = fl(L"foveated_dlss_native_center", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_psOnce = fl(L"stereo_sf_particles_once", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_assnDebug = fl(L"debug_assassinate", 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;   /* 0.22.235 */ g_horseFade = fl(L"horse_mount_fade", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseSeatMs = (int)fl(L"horse_mount_seat_ms", 1200.0f, 0.0f, 5000.0f);   /* 0.22.236 */ g_psSubIni = fl(L"debug_particle_systems", 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_psSubLog = g_psSubIni; g_travOn = fl(L"fp_traversal", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_travFaceDeg = fl(L"fp_traversal_face_deg", 20.0f, 0.0f, 180.0f);   /* 0.22.234 */
+        g_cheekyNative = fl(L"foveated_dlss_native_center", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_psOnce = fl(L"stereo_sf_particles_once", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_assnDebug = fl(L"debug_assassinate", 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;   /* 0.22.235 */ g_horseFade = fl(L"horse_mount_fade", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseSeatMs = (int)fl(L"horse_mount_seat_ms", 1200.0f, 0.0f, 5000.0f);   /* no longer used (0.22.237: horse_mount_max_ms) */
+        g_horseMaxMs = (int)fl(L"horse_mount_max_ms", 2500.0f, 700.0f, 6000.0f); g_horseFollow = fl(L"horse_view_follow", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseFollowDeg = fl(L"horse_view_follow_deg", 30.0f, 5.0f, 170.0f); g_horseFollowDps = fl(L"horse_view_follow_dps", 120.0f, 10.0f, 720.0f);
+        g_crawlFade = fl(L"crawl_fade", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_crawlMaxMs = (int)fl(L"crawl_fade_max_ms", 2200.0f, 300.0f, 6000.0f); g_reinLeftOnly = fl(L"fp_ride_rein_left_only", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;
+        g_reinRestFwd = fl(L"fp_ride_rein_rest_fwd_cm", 35.0f, -100.0f, 100.0f); g_reinRestUp = fl(L"fp_ride_rein_rest_up_cm", 5.0f, -100.0f, 100.0f); g_lodFovFix = fl(L"vr_lod_fov_fix", 1.0f, 0.0f, 1.0f);   /* 0.22.237 */   /* 0.22.236 */ g_psSubIni = fl(L"debug_particle_systems", 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_psSubLog = g_psSubIni; g_travOn = fl(L"fp_traversal", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_travFaceDeg = fl(L"fp_traversal_face_deg", 20.0f, 0.0f, 180.0f);   /* 0.22.234 */
         g_fp.bodyTurnSpeed = fl(L"fp_body_turn_speed", 1440.0f, 0.0f, 5000.0f); /* 0.18.23: 540 -> 1440 deg/s */ g_fp.bodyMaxSpeed = fl(L"fp_body_follow_max_speed", 30.0f, 0.5f, 100.0f);   /* 0.22.137 8 -> 30 m/s (owner: "make sure the dodge and dodgeroll animations face the headset direction too"): a dodge / roll (8-16 m/s) no longer hands the body to the game's direction */
         g_fp.hideRadiusCm = fl(L"fp_hide_radius_cm", 22.0f, 5.0f, 60.0f); g_fp.vertTau = fl(L"fp_vertical_smoothing_s", 0.35f, 0.0f, 3.0f);
         g_fp.horizTau = fl(L"fp_lean_smoothing_s", 1.0f, 0.0f, 3.0f); /* 0.18.16: 0.3 -> 1.0 (owner: "stuttering and jittering when I look down") */ g_fp.lean = fl(L"fp_follow_lean", 1.0f, 0.0f, 1.0f); g_fp.maxCamDistM = fl(L"fp_max_camera_distance_m", 25.0f, 2.0f, 100.0f);   /* 0.18.82: 8 -> 25 (owner: "on top of a pagoda it kept forcing me into third person" - the game pulls its camera 6-9 m out up high; cutscene cameras are thousands of m off) */
@@ -3951,7 +3979,7 @@ static std::atomic<u64> bodyAlignUntil{0}, nBodyAligned{0}; static std::atomic<i
 static void bodyAlignArm(int why) { bodyAlignWhy = why; bodyAlignUntil = GetTickCount64() + bodyAlignMs; }
 static float bodyYawCur = 0; static std::atomic<float> bodyYaw{0}; static u64 bodyLastMs = 0; static float lastRoot[3] = {0, 0, 0}; static bool lastRootOk = false;
 static int lone[16]; static int nLone = 0;
-static std::atomic<u64> nBodyFrames{0}, nBodyRiding{0}, nBodyFast{0}, nBodyRefused{0}, nBodyJobs{0};
+static std::atomic<u64> nBodyFrames{0}, nBodyRiding{0}, nBodyFast{0}, nBodyRefused{0}, nBodyJobs{0}; static bool rideUnarmedNow();   /* 0.22.237 below (the sword state) */ static std::atomic<u64> nHorseFollow{0}, nReinMoved[2]{};
 static std::atomic<float> bodyDeg{0}, facingDeg{0}, speedMs{0}, rootVel[2]; static std::atomic<float> nodeYawDeg{0}; static std::atomic<u64> nodeYawAt{0};   /* 0.19.27 Jin's node yaw (world, deg) */   // rootVel: 0.18.72 Jin's root velocity, world units / s
 static bool soWide() { return g_fp.soFaceHead && g_mythStandoff.load() != 0; }   /* 0.19.74 fp_standoff_face_head */
 static float jobApplied = 0, jobPivot[2] = {0, 0};
@@ -4013,16 +4041,19 @@ static std::atomic<u64> travUntil{0}, handAboveAt{0}, nTravTicks{0}; static std:
 static bool riding(const float *root, const float *U, float dt) {
     // 0.19.21 (owner: "when I stopped moving on the log, the animation no longer faced the headset"; v46: "riding" 27-57 frames/s all through
     // Jin's controller mode 4 - the log / beam): never riding in mode 4 (balance) or 18
-    const int jm = g_jinMode.load(); const bool raw = ridingRaw(root, U) && jm != 4 && jm != 18 && jm != 12 && jm != 20 && jm != 7;   /* 0.22.234 nor on the rope (12), in the short climb (20) or the crawlspace move (7) */
+    // 0.22.237 (owner, 15 Nov: "when I moved on the horse, my fists would open up"; his log: "riding off (thigh: knee 26 cm below the hip)" ten times in a two
+    // minute ride, each time the horse moved - Jin stands in the stirrups - while his controller mode was 15 throughout): the game's own Horse mode (15) IS
+    // riding, at once and for as long as it lasts; the gear / thigh test remains for anything else it used to catch
+    const int jm = g_jinMode.load(); const bool gear = ridingRaw(root, U) && jm != 4 && jm != 18 && jm != 12 && jm != 20 && jm != 7; const bool raw = jm == 15 || gear;   /* 0.22.234 nor on the rope (12), in the short climb (20) or the crawlspace move (7) */
     {   // 0.18.23: on foot, a jump / its fall / its landing never STARTS riding (gear flies up past the markers' height)
         const u64 tj = GetTickCount64(), sinceJ = tj - vrin::jumpAt.load(), sinceAir = tj - airAt.load();
-        if (raw && !rideState && (sinceJ < 1200 || (sinceJ < 4000 && sinceAir < 600))) { rideFor = 0.0f; nJumpHeld++; return rideState; } }
+        if (jm != 15 && raw && !rideState && (sinceJ < 1200 || (sinceJ < 4000 && sinceAir < 600))) { rideFor = 0.0f; nJumpHeld++; return rideState; } }
     // 0.22.234 (owner, 15 Nov: "my body didn't seem to always face my headset direction when fighting him, especially when dodging / perfect dodging"; log:
     // "riding ON (gear markers high 2, thigh: knee 20 cm below the hip)" 375 ms into the game's perfect-parry counter - Jin's mode 16, a deep lunge with the
     // sword up - for 1.9 s: the body follow was off, the drawn body 70 deg from your forward; the same in the 13 Nov session, also in mode 16). On foot, a
     // combat action (mode 16) or a knock-back (17) never STARTS riding; riding that began before stays as it is (a swing from the saddle).
     if (raw && !rideState && (jm == 16 || jm == 17)) { rideFor = 0.0f; nRideCombatHeld++; return rideState; }
-    if (raw != rideState) { rideFor += dt; if (rideFor >= 0.25f || dt <= 0.0f) { rideState = raw; rideFor = 0.0f; if (!raw) vrin::kickAt = vrin::nowMs() + 400;   /* 0.18.68 riding ends: the start-up turn kick (harmless when the riding test was a false alarm) */ logf("first person: riding %s (gear markers high %d, thigh: knee %.0f cm below the hip)", raw ? "ON" : "off", rideMarkersHigh.load(), rideKneeCm.load()); } } else rideFor = 0.0f;
+    if (raw != rideState) { rideFor += dt; if (rideFor >= 0.25f || dt <= 0.0f || jm == 15) { rideState = raw; rideFor = 0.0f; if (!raw) vrin::kickAt = vrin::nowMs() + 400;   /* 0.18.68 riding ends: the start-up turn kick (harmless when the riding test was a false alarm) */ logf("first person: riding %s (Jin's mode %d%s; gear markers high %d, thigh: knee %.0f cm below the hip)", raw ? "ON" : "off", jm, jm == 15 ? " - the game's Horse mode" : "", rideMarkersHigh.load(), rideKneeCm.load()); } } else rideFor = 0.0f;
     return rideState;
 }
 static bool stopWasMoving = false; static float stopStill = 0.0f;   // 0.18.28 the stop detector (reset with the root history)
@@ -4109,21 +4140,38 @@ static void bodyStep(const float *root, const float *U, const float *F, bool was
     {   // 0.22.234 traversal (traversal.h)
         const int jmT = g_jinMode.load(); const float nyD = atan2f(F[1], F[0]) * D; const bool hOkT = headOk; const float hyD = hOkT ? atan2f(headF[1], headF[0]) * D : 0.0f;
         const traversal::Kind was = travState.kind, tk = (g_travOn && wasActive && !ride && !activityBody() && !g_playFlat) ? traversal::classify(jmT, now - handAboveAt.load() < 400, travState.kind) : traversal::None;
-        const bool wasTurning = travState.turning; const float add = travState.step(now, tk, nyD, hOkT, hyD, dt, g_travFaceDeg);
+        const bool wasTurning = travState.turning; const float add = travState.step(now, tk, nyD, hOkT, hyD, dt, tk == traversal::Crawl && g_crawlFade ? 1e9f : g_travFaceDeg);   /* 0.22.237 a crawlspace: the turn is made in the black instead (fade_hold.h) */
         if (add != 0.0f) vrin::holdAdd(add);
         if (travState.turning && !wasTurning) { vrin::turnSeq++; logf("TRAVERSAL: %s - the view turns %.0f deg onto Jin's facing (your head was that far from it; over %.2f s)", traversal::name(tk), travState.remaining, travState.duration); }
         if (tk != was) logf("TRAVERSAL: %s -> %s (Jin's mode %d)%s", traversal::name(was), traversal::name(tk), jmT, tk != traversal::None ? " - the game's animation owns the body and arms" : wasTurning ? " - the turn under way is dropped" : "");
         trav = tk != traversal::None; travKind = (int)tk; if (trav) { travUntil = now + 300; nTravTicks++; } }
-    {   // 0.22.236 getting on the horse (horse_mount.h): a short black, the view onto the horse's facing and the position recentred while it is black
-        static horse_mount::State hm; const int jmH = g_jinMode.load(); const bool hostOkH = !g_playFlat && S && hostFresh();
+    {   // 0.22.236 getting on the horse (horse_mount.h): a short black, the view onto the horse's facing and the position recentred while it is black.
+        // 0.22.237: the black waits until the mount animation has stopped turning Jin - only then is his facing the horse's
+        static horse_mount::State hm; static horse_mount::Follow hf; const int jmH = g_jinMode.load(); const bool hostOkH = !g_playFlat && S && hostFresh(); const float nyH = atan2f(F[1], F[0]) * D, hyH = headOk ? atan2f(headF[1], headF[0]) * D : 0.0f;
         const bool blackH = hm.wantsBlack() && (!hostOkH || g_mountBlack.load() == hm.request); const int phH = (int)hm.phase; const u32 m0 = hm.mounts, d0 = hm.dropped;
-        const bool goH = hm.step(now, jmH, ride, blackH, g_horseFade && wasActive && !g_playFlat, g_horseSeatMs);
-        if (hm.mounts != m0) logf("HORSE: getting on (Jin's mode -> 15, the game's Horse mode; mount %u) - a short fade to black once Jin sits, %d ms from now at most", hm.mounts, g_horseSeatMs);
-        if (phH == (int)horse_mount::State::Seat && hm.phase == horse_mount::State::Dark) logf("HORSE: %s after %d ms - black asked of the headset (request %u)", ride ? "seated" : "not seated by the riding test", hm.seatedAfter, hm.request);
-        if (goH) { const float nyH = atan2f(F[1], F[0]) * D, hyH = headOk ? atan2f(headF[1], headF[0]) * D : 0.0f, dH = headOk ? traversal::wrap180(nyH - hyH) : 0.0f; if (headOk && dH != 0.0f) { vrin::holdAdd(dH); vrin::turnSeq++; } m_recenterPos = 1;
+        const bool goH = hm.step(now, jmH, nyH, blackH, g_horseFade && wasActive && !g_playFlat, g_horseMaxMs);
+        if (hm.mounts != m0) logf("HORSE: getting on (Jin's mode -> 15, the game's Horse mode; mount %u) - a short fade to black once his facing has settled on the horse's, %d ms from now at most", hm.mounts, g_horseMaxMs);
+        if (phH == (int)horse_mount::State::Seat && hm.phase == horse_mount::State::Dark) logf("HORSE: %s after %d ms (Jin faces %.0f deg) - black asked of the headset (request %u)", hm.seatedAfter >= g_horseMaxMs ? "his facing never stood still" : "his facing has settled", hm.seatedAfter, nyH, hm.request);
+        if (goH) { const float dH = headOk ? traversal::wrap180(nyH - hyH) : 0.0f; if (headOk && dH != 0.0f) { vrin::holdAdd(dH); vrin::turnSeq++; } m_recenterPos = 1; hf.align(nyH); vrin::moveYaw = nyH; vrin::moveYawOk = 1;   /* the stick's forward: the horse's facing */
             logf("HORSE: black%s - the view turned %.0f deg onto the horse's facing (Jin faces %.0f deg, your head looked %.0f deg), your position recentred over Jin; fading back in", blackH ? "" : " (not confirmed by the headset in time)", dH, nyH, hyH); }
         if (hm.dropped != d0) logf("HORSE: Jin left the Horse mode (now %d) before the fade - dropped, nothing turned", jmH);
-        g_mountReq = hm.request; g_mountReleased = hm.released; }
+        g_mountReq = hm.request; g_mountReleased = hm.released;
+        {   // 0.22.237 unarmed in the saddle the view follows the horse (horse_mount.h Follow): the katana sheathed with no hand on it, no bow, nothing to throw
+            const bool unarmedH = rideUnarmedNow();
+            const bool ridH = g_horseFollow && jmH == 15 && !hm.busy() && wasActive && !g_playFlat; const u32 t0 = hf.turns;
+            const float addH = hf.step(ridH, unarmedH, nyH, headOk, hyH, dt, g_horseFollowDeg, g_horseFollowDps);
+            if (addH != 0.0f) { vrin::holdAdd(addH); nHorseFollow++; if (vrin::moveYawOk.load()) vrin::moveYaw = traversal::wrap180(vrin::moveYaw.load() + addH); }   // the stick's forward (when it is not your head's) turns with the view
+            if (hf.began) { vrin::turnSeq++; static u64 told = 0; if (hf.turns != t0 && (hf.turns <= 6 || now - told > 10000)) { told = now; logf("HORSE: the horse faces %.0f deg, %.0f deg from where your view was last set to it - the view follows (turn %u; horse_view_follow_deg %.0f, at most %.0f deg/s)", nyH, traversal::wrap180(nyH - hf.ref), hf.turns, g_horseFollowDeg, g_horseFollowDps); } } } }
+    {   // 0.22.237 a crawlspace's way in / out (fade_hold.h): black while Jin's "use" animation (mode 7) runs, the view onto his facing as it ends
+        static fade_hold::State cf; static int jmPrev = -1; const int jmC = g_jinMode.load(); const bool hostOkC = !g_playFlat && S && hostFresh(), onC = g_crawlFade && wasActive && !g_playFlat;
+        if (onC && jmC == 7 && jmPrev == 1 && !cf.wantsBlack()) { cf.begin(now); logf("CRAWL: Jin's mode 1 -> 7 (a crawlspace's way in or out, or another thing he uses) - black asked of the headset (request %u), held while it runs, %d ms at most", cf.request, g_crawlMaxMs); }
+        jmPrev = jmC;
+        const bool blackC = cf.wantsBlack() && (!hostOkC || g_crawlBlack.load() == cf.request), barsC = g_sceneBarsPub.load() != 0 || g_activityMode.load() == scripted_activity::Cutscene;
+        const int rC = cf.step(now, jmC == 7, !onC || barsC, blackC, g_crawlMaxMs);
+        if (rC == 1) { const float nyC = atan2f(F[1], F[0]) * D, hyC = headOk ? atan2f(headF[1], headF[0]) * D : 0.0f, dC = headOk ? traversal::wrap180(nyC - hyC) : 0.0f; if (headOk && dC != 0.0f) { vrin::holdAdd(dC); vrin::turnSeq++; } m_recenterPos = 1;
+            logf("CRAWL: over after %d ms%s - in the black the view turned %.0f deg onto Jin's facing, your position recentred over him; fading back in", cf.heldMs, jmC == 7 ? " (still in mode 7: the longest black allowed)" : "", dC); }
+        else if (rC == 2) logf("CRAWL: let go after %d ms - %s; nothing turned, the picture comes back", cf.heldMs, barsC ? "the game's letterbox bars / a cutscene: not a crawlspace" : "first person is not active");
+        g_crawlReq = cf.request; g_crawlReleased = cf.released; }
     // 0.18.21 (owner: "the forward vector is being updated every frame I move - I only want it once I start moving"): the 0.18.19
     // capture at stops is gone, and so is 0.18.20's rewrite of the forward while the body turns past the threshold during a run. The
     // movement forward is now taken ONLY when you start moving from rest (vrinput.h), at a snap / smooth turn, at the start, after a
@@ -4458,7 +4506,26 @@ static void reinOffset(const float *fingM, const float *downM, float fwdCm, floa
     float f[3] = {fingM[0], fingM[1], fingM[2]}; const float dd = fbik::dot3(f, downM); for (int k = 0; k < 3; k++) f[k] -= downM[k] * dd; if (!fbik::norm3(f)) { f[0] = f[1] = f[2] = 0.0f; }
     for (int k = 0; k < 3; k++) out[k] = (f[k] * fwdCm + downM[k] * downCm) * uPerCm; }
 static bool rideFistsFor(bool riding, int swordState, int onHilt, int on) { return on && riding && swordState == sword::S_SHEATHED && !onHilt; }
-static bool rideFists() { SwordPub sp; const int k = swordSnapshot(sp); const int st = k >= 0 ? sp.state : sword::S_SHEATHED, oh = k >= 0 ? sp.onHilt : 0; return rideFistsFor(ridingNow.load() != 0, st, oh, g_rideFists); } static std::atomic<u64> nHoldPosed[2]{};
+static bool rideFists() { SwordPub sp; const int k = swordSnapshot(sp); const int st = k >= 0 ? sp.state : sword::S_SHEATHED, oh = k >= 0 ? sp.onHilt : 0; return rideFistsFor(ridingNow.load() != 0, st, oh, g_rideFists); }
+// 0.22.237 (owner, 15 Nov: "make it so the left hand holds the rein, and never the right (don't have the right be closed by default). This means that, when
+// sprinting on horseback, the reins must be changed to not snap to both hands like they currently do" ... "We need to get rid of the reins in both hands
+// when holding the bow / blowgun"). The reins hang on the hands' own non-finger joints (the sockets the 0.22.52 rein offset moves). The plan, as bits:
+//   1  the LEFT hand holds them: a closed fist, its sockets where the reins sit in it (fp_ride_rein_fwd_cm / _down_cm) - riding, unless that hand is on
+//      the sheath, on the hilt with the right one, or holds something to throw
+//   2  the RIGHT hand is free (the katana sheathed, no hand on the hilt, nothing to throw): its sockets ride the LEFT hand's, so a rein the game hangs
+//      on the right hand (the gallop) is in the left one too; the hand itself is yours, open or closed as you hold the controller
+//   4  the bow / blowgun is up: neither hand - both hands' sockets rest at the saddle in front of Jin (fp_ride_rein_rest_fwd_cm / _up_cm from his hips)
+//   8  fp_ride_rein_left_only 0: as before 0.22.237 - both hands fists with the reins while the katana is sheathed and no bow is up
+// With the katana in the right hand its sockets are left alone (the hilt hangs there).
+static int reinPlanFor(bool riding, int swordState, int onHilt, int onSheath, int twoHand, bool bow, bool thrL, bool thrR, int fists, int leftOnly) {
+    if (!riding || !fists) return 0;
+    if (!leftOnly) return swordState == sword::S_SHEATHED && !onHilt && !bow ? 8 : 0;
+    if (bow) return 4;
+    if (onSheath || twoHand || thrL) return 0;
+    return swordState == sword::S_SHEATHED && !onHilt && !thrR ? 3 : 1; }
+static int reinPlan() { SwordPub sp; const int k = swordSnapshot(sp); const bool has = k >= 0;
+    return reinPlanFor(ridingNow.load() != 0, has ? sp.state : sword::S_SHEATHED, has ? sp.onHilt : 0, has ? sp.onSheath : 0, has ? sp.twoHand : 0, vrin::bowHeld.load() != 0, vrin::thrHeld[0].load() != 0, vrin::thrHeld[1].load() != 0, g_rideFists, g_reinLeftOnly); }
+static bool rideUnarmedNow() { SwordPub sp; const int k = swordSnapshot(sp); const int st = k >= 0 ? sp.state : sword::S_SHEATHED, oh = k >= 0 ? sp.onHilt : 0; return st == sword::S_SHEATHED && !oh && !vrin::bowHeld.load() && !vrin::thrHeld[0].load() && !vrin::thrHeld[1].load(); } static std::atomic<u64> nHoldPosed[2]{};
 static volatile LONG kSeq = 0; static float kGameW[16]; static std::atomic<int> kGameOk{0}; static std::atomic<u64> nSwordMoves{0};
 // 0.18.38 (owner: "when I move, the katana is not anchored in Jin's grip and moves around it"): the game thread used the katana joint's
 // WORLD matrix from the last animation job - one frame old. Walking / running, the body has moved on by then (5 m/s at 55 fps = 9 cm),
@@ -5564,7 +5631,7 @@ static bool solveArms(u8 *nd, float *pose, int cnt, float bodyA, u32 poseFrame=~
             // 0.22.52 (owner: "try and have the horse reigns more in the hands (the reigns need to be a bit forward and down, they are sort of inside the
             // bottom of the palm as is)"): riding with fists (no katana, no bow), the hand's own non-finger joints - the sockets a held thing hangs on -
             // move fp_ride_rein_fwd_cm along the hand's level forward and fp_ride_rein_down_cm down (Ctrl+Alt+Z / X forward / back, N / M down / up)
-            if (rideFists() && !vrin::bowHeld.load()) { const float dw[3] = {0.0f, 0.0f, -1.0f}; float dm[3]; wD(dw, dm); reinOffset(T.fing, dm, g_reinFwdCm.load(), g_reinDownCm.load(), g_cfg.unitsPerM * 0.01f, tn.sockOff); nReinPosed++; }
+            if (const int rp = reinPlan(); (rp & 8) || ((rp & 1) && side == 0)) { const float dw[3] = {0.0f, 0.0f, -1.0f}; float dm[3]; wD(dw, dm);   /* 0.22.237 the left hand's */ reinOffset(T.fing, dm, g_reinFwdCm.load(), g_reinDownCm.load(), g_cfg.unitsPerM * 0.01f, tn.sockOff); nReinPosed++; }
             fing::apply(pose, fingD[side], cu, pm, w, tn); nFingPosed++;
             {   // 0.18.30 measure the fist (model + hand-local) for the next solve and the katana in the hand
                 float G[3], D[3], rad = 0; fistMOk[side] = sp.holdW[side] > 0.5f && measureFist(pose, side, G, D, &rad);
@@ -5590,6 +5657,16 @@ static bool solveArms(u8 *nd, float *pose, int cnt, float bodyA, u32 poseFrame=~
             }
         }
     }
+    if (const int rp = reinPlan(); rp & 6) {   // 0.22.237 the reins out of the right hand (into the left one's), or out of both (the bow / blowgun up): see reinPlan
+        const float u = g_cfg.unitsPerM * 0.01f; float tgt[3]; bool have = false;
+        if (rp & 2) have = fingD[0].ok && fing::socketCentre(pose, fingD[0], tgt);
+        else { const float upW[3] = {0.0f, 0.0f, 1.0f}; float up[3]; wD(upW, up); const int sl = armsD[0].sh, sr = armsD[1].sh, hl = legsD[0].hip, hr = legsD[1].hip;
+            if (fbik::norm3(up) && sl >= 0 && sr >= 0 && sl < cnt && sr < cnt) { const float *SL = pose + (size_t)sl * 16 + 12, *SR = pose + (size_t)sr * 16 + 12; float rt[3] = {SR[0] - SL[0], SR[1] - SL[1], SR[2] - SL[2]}, fw[3];
+                { const float d = fbik::dot3(rt, up); for (int k = 0; k < 3; k++) rt[k] -= up[k] * d; }
+                if (fbik::norm3(rt)) { fw[0] = up[1] * rt[2] - up[2] * rt[1]; fw[1] = up[2] * rt[0] - up[0] * rt[2]; fw[2] = up[0] * rt[1] - up[1] * rt[0];   // forward = up x right
+                    const bool hips = legsReady.load() && hl >= 0 && hr >= 0 && hl < cnt && hr < cnt; const float *A0 = hips ? pose + (size_t)hl * 16 + 12 : SL, *A1 = hips ? pose + (size_t)hr * 16 + 12 : SR; const float drop = hips ? 0.0f : -45.0f;   // no legs: 45 cm under the shoulders
+                    for (int k = 0; k < 3; k++) tgt[k] = (A0[k] + A1[k]) * 0.5f + (fw[k] * g_reinRestFwd + up[k] * (g_reinRestUp + drop)) * u; have = true; } } }
+        if (have) for (int h = (rp & 4) ? 0 : 1; h < 2; h++) { float c[3]; if (!fingD[h].ok || !fing::socketCentre(pose, fingD[h], c)) continue; const float d[3] = {tgt[0] - c[0], tgt[1] - c[1], tgt[2] - c[2]}; if (fing::moveSockets(pose, fingD[h], d) > 0) nReinMoved[h]++; } }
     if (any) { nArmSolves++; if(handTime)*handTime=ap.sourceTime; }
     if(poseFrame!=~0u && g_afw.load()) {
         u32 mask=0;
@@ -16676,7 +16753,7 @@ template<class Compose> static void publishTrackedBody(const FramePkt &pk,const 
                             const float om = 3.9f / fmaxf(0.02f, g_fp.fingerTween);
                             fing::spring(gS[h], gV[h], gt, om, dq); fing::spring(tS[h], tV[h], ttc, 3.9f / fmaxf(0.02f, g_fp.indexTween), dq); /* 0.18.31 the index (trigger / its touch) on its own, faster tween */ fing::spring(thS[h], thV[h], tht, om, dq);   // 0.18.41: the thumb's spring had been swallowed by that comment since 0.18.31 (owner: "the thumb pose is not responding to my thumb on the sticks")
                             (void)dt;
-                            if (fp::rideFists()) { gS[h] = 1.0f; tS[h] = 1.0f; thS[h] = 1.0f; gV[h] = tV[h] = thV[h] = 0.0f; }   // 0.22.52 riding: fists
+                            if (const int rp = fp::reinPlan(); (rp & 8) || ((rp & 1) && h == 0)) { gS[h] = 1.0f; tS[h] = 1.0f; thS[h] = 1.0f; gV[h] = tV[h] = thV[h] = 0.0f; }   // 0.22.52 riding: fists; 0.22.237 the left hand only - it holds the reins (reinPlan)
                             ap.grip[h] = gS[h]; ap.trig[h] = tS[h]; ap.thumbC[h] = thS[h]; fp::fingCurlOut[h] = gS[h]; fp::thumbOut[h] = thS[h];
                         }
                     }
@@ -16815,7 +16892,7 @@ static void hSlot43(void *cam) {
     if (ob::holds(cam) && ob::reapply(cam)) return;   // 0.22.108 afwob.h: eye B's camera is on for the second run (an engine update keeps it B; a new tick puts A back first)
     if ((u64)cam == camA() && isCam((u64)cam)) {
         c_slot43A++; t_slot43 = GetCurrentThreadId();
-        if (g_cfg.xr == 4) lodScaleApply(lodSt, (u8 *)cam, g_lodScale);   // 0.22.28 perf_lod_scale
+        if (g_cfg.xr == 4) lodScaleApply(lodSt, (u8 *)cam, g_lodScale * lodFovUndo((u8 *)cam));   // 0.22.28 perf_lod_scale; 0.22.237 the field-of-view shrink undone (vr_lod_fov_fix)
         if (g_cfg.xr == 4 && g_zPhase.load() < 0 && rsz::applying.load() == 0) { fp::hlock::probe(g_pairPhase == 1 ? 1 : 0); if (g_pairPhase == 1) fp::hlock::rePut(); }   /* 0.22.116c the right eye: the job's place back */   /* 0.22.116b alternate-eye: the held model against the hand as each eye's render begins (its camera update) - the render-end hook does not run in alternate-eye */
 
         currentPacket();
@@ -18724,14 +18801,17 @@ static void activityTick() {
     static scene_transition::Game transition;
     // 0.22.236 the host's black-frame handshake now serves two askers - the cutscene switch and the horse mount (horse_mount.h): one published request
     // number, raised whenever either asks anew; black for it counts for both, and it is released when both are done.
-    static u32 pubReq=0,cutSeen=0,mountSeen=0;const u32 hostBlack=S?(u32)S->sceneFadeBlack:0;
+    // 0.22.237 a third: a crawlspace's way in / out (fade_hold.h). The letterbox / cinematic flag goes to the body step, which lets its black go for those.
+    g_sceneBarsPub=(ui::sceneBars.load()||ui::cine.load())?1:0;
+    static u32 pubReq=0,cutSeen=0,mountSeen=0,crawlSeen=0;const u32 hostBlack=S?(u32)S->sceneFadeBlack:0;
     const bool cut=transition.step(kind==scripted_activity::Cutscene,pubReq&&hostBlack==pubReq?transition.request:0,now,!g_playFlat&&S&&hostFresh());
     if(transition.request!=cutSeen){cutSeen=transition.request;if(++pubReq==0)++pubReq;}
     const u32 mountReq=g_mountReq.load();if(mountReq!=mountSeen){mountSeen=mountReq;if(++pubReq==0)++pubReq;}
-    if(pubReq&&hostBlack==pubReq)g_mountBlack=mountReq;
+    const u32 crawlReq=g_crawlReq.load();if(crawlReq!=crawlSeen){crawlSeen=crawlReq;if(++pubReq==0)++pubReq;}
+    if(pubReq&&hostBlack==pubReq){g_mountBlack=mountReq;g_crawlBlack=crawlReq;}
     const auto effective=cut?scripted_activity::Cutscene:(kind==scripted_activity::Cutscene?scripted_activity::None:kind);
     if(S&&!g_playFlat){InterlockedExchange(&S->sceneFadeRequest,(LONG)pubReq);
-        if(cut==(kind==scripted_activity::Cutscene)&&g_mountReleased.load()==mountReq)InterlockedExchange(&S->sceneFadeApplied,(LONG)pubReq);}
+        if(cut==(kind==scripted_activity::Cutscene)&&g_mountReleased.load()==mountReq&&g_crawlReleased.load()==crawlReq)InterlockedExchange(&S->sceneFadeApplied,(LONG)pubReq);}
     if(!g_playFlat&&g_activityMode.load()==scripted_activity::Cutscene&&effective!=scripted_activity::Cutscene)vrin::sceneFacingPending=true;
     g_activityMode=g_playFlat?scripted_activity::None:effective;
 }
@@ -21085,7 +21165,7 @@ static bool aliveC(u8 *c) { u64 vt = 0; if (!c || ((u64)c & 7) || !cpyMem(&vt, c
     if (!vtOk(f, 6) || f[0] != 0xB8 || f[5] != 0xC3) return false; const int k = *(const int *)(f + 1); float hp = 0; return (k == 14 || k == 16) && cpyMem(&hp, c + 0x1974, 4) && hp > 0.0f; }
 static float rdF3C(const u8 *m, float *p) { float M[16]; if (!m || !cpyMem(M, m + 0x150, 64)) return 0; p[0] = M[12]; p[1] = M[13]; p[2] = M[14]; return std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]) ? 1.0f : 0.0f; }
 static u64 vtHealth = 0, vtAware = 0; static std::atomic<u64> nPub{0}, nPubEl{0}, nMissAnchor{0}, nMissEnemy{0}, nNoMap{0}; static u64 vtMapIcon = 0;   // 0.22.89 CMapIconMarker (kind 11: the anchor rule is not known yet - tabled in VR, not placed)
-static std::atomic<u64> nCapped{0}, nFar{0}, nHbLinked{0}, nHbMapped{0}, nHbPub{0}, nNotKnown{0}, nOnBody{0}; static volatile u64 unkVt[12]; static volatile LONG unkN[12];   /* 0.22.236 the canvas classes the placement does not know, counted by class for the 10 s line */ static std::atomic<u64> nIconEdgeCut{0}, nIconWp{0};   /* 0.22.91 */   // 0.22.89 (docs/WORLD_UI_ICONS_AND_HEALTHBARS.md 1.4) the rest of the chain
+static std::atomic<u64> nCapped{0}, nFar{0}, nHbLinked{0}, nHbMapped{0}, nHbPub{0}, nNotKnown{0}, nOnBody{0}, nOnOther{0}, nHbFar{0};   /* 0.22.237 markers on another world object / far health bars at the limit */ static volatile u64 unkVt[12]; static volatile LONG unkN[12];   /* 0.22.236 the canvas classes the placement does not know, counted by class for the 10 s line */ static std::atomic<u64> nIconEdgeCut{0}, nIconWp{0};   /* 0.22.91 */   // 0.22.89 (docs/WORLD_UI_ICONS_AND_HEALTHBARS.md 1.4) the rest of the chain
 struct Assoc { u64 el; u8 *en; u64 at; }; static Assoc asc[64]; static std::atomic<u64> nAssoc{0}, nNoAssoc{0}; static float aboveH = 30.0f, aboveA = 55.0f;
 typedef void (*FnWM)(u8 *); static FnWM oWM = nullptr; static bool hooked = false, tried = false; static u64 vtPrompt = 0; static u64 vtAction = 0;   /* 0.22.236 CStepActionMarker (class 58) */ static void cfgLoad();
 struct Seen { volatile LONG64 obj; volatile u64 vt; volatile u64 at; };
@@ -21098,7 +21178,7 @@ static bool vtKnown(u64 vt) { return vt && ((vtPrompt && vt == vtPrompt) || (vtH
 // 0.22.89 (1.4) the first health-bar candidate of every 10 s, in VR: its canvas place, its slot's age, whether it was linked, where it went and how far
 static void hbFirst(u64 o, float x, float y, u64 now, bool linked, const float *w, float d) { static u64 at = 0; if (g_playFlat || now - at < 10000) return; at = now;
     u64 age = 0; for (int i = 0; i < NSEEN; i++) if ((u64)seen[i].obj == o) { age = now - seen[i].at; break; }
-    if (linked) logf("WORLD UI HB: first bar of 10 s %p at canvas %.0f %.0f (slot %llu ms old) - linked, anchored at %.2f %.2f %.2f in the room, %.1f m from your head%s", (void *)o, x, y, (unsigned long long)age, w[0], w[1], w[2], d, d < 0.3f || d > 60.0f ? " (out of 0.3-60 m: not placed)" : "");
+    if (linked) logf("WORLD UI HB: first bar of 10 s %p at canvas %.0f %.0f (slot %llu ms old) - linked, anchored at %.2f %.2f %.2f in the room, %.1f m from your head%s", (void *)o, x, y, (unsigned long long)age, w[0], w[1], w[2], d, d < 0.3f ? " (nearer than 0.3 m: not placed)" : d > 60.0f ? " (beyond 60 m: drawn at 60 m in its direction)" : "");
     else logf("WORLD UI HB: first bar of 10 s %p at canvas %.0f %.0f (slot %llu ms old) - NO enemy linked (stays on the HUD)", (void *)o, x, y, (unsigned long long)age); }
 static void note(u8 *o) {
     const float *p = (const float *)(o + 0x180); const float x = p[0], y = p[1], z = p[2];
@@ -21210,7 +21290,8 @@ static void tick() {
             s0 = s1; o0 = o1; k0 = k1; m0 = m1; b0 = b1; t0 = t1; h0 = h1; }
         {   // 0.22.236 what stays in the HUD image, by class (the next icon that slides on the HUD panel is named here)
             char ln[640]; int k = 0; u64 tot = 0; ln[0] = 0; for (int q = 0; q < 12; q++) { const u64 vt = unkVt[q]; const LONG n = InterlockedExchange(&unkN[q], 0); if (!vt || n <= 0) continue; tot += (u64)n; if (k < 560) k += snprintf(ln + k, sizeof ln - (size_t)k, " %d(vt 0x%llX) x%ld", assn::clsOfVt(vt), (unsigned long long)(vt - (u64)g_base), (long)n); }
-            const u64 ob = nOnBody.exchange(0); if (tot || ob) logf("WORLD UI/10s: canvas classes NOT placed in the world, class id (vtable rva) x placements:%s | elements put on a body on the ground %llu", ln[0] ? ln : " none", (unsigned long long)ob); } }
+            const u64 ob = nOnBody.exchange(0); if (tot || ob) logf("WORLD UI/10s: canvas classes NOT placed in the world, class id (vtable rva) x placements:%s | elements put on a body on the ground %llu", ln[0] ? ln : " none", (unsigned long long)ob);
+            { const u64 oo = nOnOther.exchange(0), hf = nHbFar.exchange(0); if (oo || hf) logf("WORLD UI/10s: markers placed on another world object (a grapple site, ...) %llu | far health bars drawn at the limit in their enemy's direction %llu", (unsigned long long)oo, (unsigned long long)hf); } } }
       return; }
     struct E { u8 *e; float px[2]; }; E en[cbt::NR]; int ne = 0;   /* 0.22.90 every registered character (24 left the village's merchant out: the census read 0% beside a head while the anchor fit was 1 px) */ const float s = g_cfg.unitsPerM * 0.01f; u8 *hero = fp::heroPtr(); float jp[3] = {0, 0, 0}; const bool jOk = hero && rdF3C(hero, jp);
     for (int i = 0; i < cbt::NR && ne < cbt::NR; i++) { u8 *e = cbt::reg[i]; if (!e || !aliveC(e)) continue; float p[3]; if (!rdF3C(e, p)) continue; if (jOk) { const float dx = (p[0] - jp[0]) / s, dy = (p[1] - jp[1]) / s; if (dx * dx + dy * dy > 2500.0f * 2500.0f) continue; }
@@ -21407,13 +21488,30 @@ static u64 iconSite(u64 o, int *cls) { u64 u = 0, st = 0; if (!ReadProcessMemory
     u64 vt = 0; if (!ReadProcessMemory(GetCurrentProcess(), (void *)u, &vt, 8, nullptr) || vt != (u64)g_base + 0x120ADD0) return 0;
     if (!ReadProcessMemory(GetCurrentProcess(), (void *)(u + 0x1C0), &st, 8, nullptr) || !st || (st & 7) || !readable((void *)st, 0x190)) return 0; const int id = fp::kids::classId((u8 *)st);
     if (cls) *cls = id; return (id >= 205 && id <= 208) || (id >= 14 && id <= 16) ? st : 0; }
+// 0.22.237 (owner, 15 Nov: "the grapple point icon was not locked to world space"; his log: 34 - 131 markers a 10 s "left on the HUD (no enemy linked)" round
+// every grapple, none placed). The prompt rule knew three kinds of thing a prompt / marker can name (+0x7F8): a prompt site or interactable (classes 205 -
+// 208), a character (14 - 16) - anything else stayed on the HUD panel. A grapple point is a CGrappleSite (class 146), and there are more site classes
+// (220 - 249). Now ANY other world object counts: its position is the same +0x180 the game's position routine writes for every object; it must be within
+// 200 m of Jin and not one of the canvas classes (45 - 85). Each (marker class, named class) pair is logged once, placed or not, so a log names what is
+// still left on the HUD.
+static void noteNamed(u64 o, u64 ob, int id, float m, bool placed) {
+    static volatile LONG seenPair[24]; static volatile LONG nPair = 0; const int mk = wscan::objClass(o); const LONG key = (LONG)(((mk & 0x7FF) << 12) | ((id + 2) & 0xFFF)) | (placed ? 0x1000000 : 0);
+    const LONG n = nPair; for (LONG i = 0; i < n && i < 24; i++) if (seenPair[i] == key) return; if (n >= 24) return;
+    seenPair[n] = key; InterlockedIncrement(&nPair); const char *a = wscan::clsName(mk), *c = wscan::clsName(id);
+    if (!ob) logf("WORLD UI: a %s (class %d) names no object (+0x7F8 empty) - it stays on the HUD panel", a ? a : "?", mk);
+    else if (placed) logf("WORLD UI: a %s (class %d) names a %s (class %d) %.0f m from Jin - placed in the world on it", a ? a : "?", mk, c ? c : "?", id, m);
+    else logf("WORLD UI: a %s (class %d) names a %s (class %d)%s - not a world object near Jin: it stays on the HUD panel", a ? a : "?", mk, c ? c : "?", id, m >= 0.0f ? "" : " with no position"); }
 static bool assocAnchor(int kind, u64 o, float w[3], u64 now) {
     const float s = g_cfg.unitsPerM * 0.01f;
-    if (kind == 1) { u64 ob = 0; if (!ReadProcessMemory(GetCurrentProcess(), (void *)(o + 0x7F8), &ob, 8, nullptr) || !ob) return false; const int id = wscan::objClass(ob);
+    if (kind == 1) { u64 ob = 0; if (!ReadProcessMemory(GetCurrentProcess(), (void *)(o + 0x7F8), &ob, 8, nullptr) || !ob) { noteNamed(o, 0, -2, -1.0f, false); return false; } const int id = wscan::objClass(ob);
         float p[3]; if (!ReadProcessMemory(GetCurrentProcess(), (void *)(ob + 0x180), p, 12, nullptr) || !std::isfinite(p[0] + p[1] + p[2])) return false;
         if (id >= 205 && id <= 208) { memcpy(w, p, 12); return true; }
         if (id == 14 || id == 15 || id == 16) { float hp = 1.0f; if (cpyMem(&hp, (const void *)(ob + 0x1974), 4) && !(hp > 0.0f)) { w[0] = p[0]; w[1] = p[1]; w[2] = p[2] + 50.0f * s; nOnBody++; return true; }   /* 0.22.236 a body on the ground (its loot): 50 cm above it - the head-top rule read "no skeleton: a standing human" (175 cm) for a lying body */
             w[0] = p[0]; w[1] = p[1]; w[2] = p[2] + (headTopCm((u8 *)ob, p, now) + 20.0f) * s; return true; }
+        { u8 *hero = fp::heroPtr(); float jp[3]; float m = -1.0f;   // 0.22.237 any other world object (a grapple site, ...): at its own position
+          if (id >= 0 && !(id >= 45 && id <= 85) && hero && rdF3C(hero, jp) && (fabsf(p[0]) > 1.0f || fabsf(p[1]) > 1.0f)) { const float dx = (p[0] - jp[0]) / s, dy = (p[1] - jp[1]) / s, dz = (p[2] - jp[2]) / s; m = sqrtf(dx * dx + dy * dy + dz * dz) * 0.01f;
+              if (std::isfinite(m) && m < 200.0f) { memcpy(w, p, 12); nOnOther++; noteNamed(o, ob, id, m, true); return true; } }
+          noteNamed(o, ob, id, m, false); }
         return false; }
     if (kind >= 12 && kind < 12 + nXrow) { const XRow &X = xrow[kind - 12]; const int sub = X.rule == 1 ? 1 : X.rule == 3 ? 11 : 2;   // a row: an existing rule, its own height
         const float a0 = aboveI, h0 = aboveH, s0 = aboveSite; aboveI = X.above; aboveH = X.above; aboveSite = X.above; const bool ok = assocAnchor(sub, o, w, now); aboveI = a0; aboveH = h0; aboveSite = s0; return ok; }
@@ -21458,6 +21556,10 @@ static void publish(int k, u32 frame) {
             float L[3]; if (!(space.valid ? wmap::toLocalIn(imageAnchor,w,L) : wmap::toLocalAt(frame,w,L))) { nNoMap++; continue; } if (c[i].kind == 2) nHbMapped++;
             const float dx = L[0] - hd.p[0], dy = L[1] - hd.p[1], dz = L[2] - hd.p[2], d0 = sqrtf(dx * dx + dy * dy + dz * dz); if (c[i].kind == 2) hbFirst(c[i].o, c[i].x, c[i].y, now, true, L, d0); const bool xk = c[i].kind >= 12 && c[i].kind < 12 + nXrow; float d = d0; const float mx = c[i].kind == 11 ? iconMaxM : xk ? xrow[c[i].kind - 12].maxM : 60.0f;
             if (lastWp && hv && pullTo(hd.p, L, mx)) { d = mx; nIconWp++; } else if (lastWp) nIconWp++;   // 0.22.91 a far objective: at maxM in its direction
+            // 0.22.237 (owner, 15 Nov: "random enemy health bars that were fighting far away appeared on the screen-space HUD - that shouldn't happen"; his log: bars
+            // linked to their enemies 65 - 138 m off, "out of 0.3-60 m: not placed" - left on the HUD panel): a bar the game shows beyond the limit is drawn at the
+            // limit in its enemy's direction, the same angle across as the game gives it - in the world like the near ones
+            else if (c[i].kind == 2 && hv && pullTo(hd.p, L, mx)) { d = mx; nHbFar++; }
             if (!hv || d < 0.3f || d > mx) { nFar++; continue; }
             const float *r = c[i].kind == 1 ? rcP : c[i].kind == 2 ? rcH : c[i].kind == 11 ? rcI : xk ? xrow[c[i].kind - 12].rc : rcA;
             const float ang = r[2] / 1920.0f * hudDeg * wScale / 57.2957795f, wm = 2.0f * d * tanf(ang * 0.5f), hm = wm * r[3] / r[2];
@@ -24508,7 +24610,27 @@ static bool stMythLock() {   // 0.22.27 the mythic chords only for moves the gam
 static bool stBowAnchor() {   // 0.22.27 t6: nocked, the bow faces from the arrow hand through the bow hand (never turned round); the index wraps a held arrow
     bool ok = bow::selfTestAimLine(); if (!ok) logf("SELFTEST bowanchor: the nocked aim line - FAIL");
     { const bool tv = traversal::selfTest(); logf("traversal test (wall climb = mode 4 with a hand up / 20, grapple 18 / 12, crawlspace 7; one eased turn onto Jin's facing, never re-aimed, dropped on leaving): %s", tv ? "PASS" : "FAIL"); ok &= tv; }
-    { const bool hv = horse_mount::selfTest(); logf("horse mount test (the switch into Jin's mode 15 from on foot only; the seat, the black, one recentre; no mount from a load, a cutscene or a horse's jump): %s", hv ? "PASS" : "FAIL"); ok &= hv; }
+    { const bool hv = horse_mount::selfTest(); logf("horse mount test (the switch into Jin's mode 15 from on foot only; the black once his facing stands still, one recentre; no mount from a load, a cutscene or a horse's jump; the view follows the horse unarmed, from the facing it was set to - not from where the head looks): %s", hv ? "PASS" : "FAIL"); ok &= hv; }
+    { const bool cv = fade_hold::selfTest(); logf("crawlspace fade test (black while mode 7 runs, one turn as it ends; a shrine's bars let it go; never longer than the limit): %s", cv ? "PASS" : "FAIL"); ok &= cv; }
+    {   // 0.22.237 the reins: who holds them
+        using fp::reinPlanFor; const int S0 = sword::S_SHEATHED, S1 = sword::S_DRAWN; bool rv = reinPlanFor(false, S0, 0, 0, 0, false, false, false, 1, 1) == 0 && reinPlanFor(true, S0, 0, 0, 0, false, false, false, 0, 1) == 0;   // on foot / fp_ride_fists 0: nothing
+        rv &= reinPlanFor(true, S0, 0, 0, 0, false, false, false, 1, 1) == 3;    // riding, hands free: the left hand holds them, the right hand's sockets ride it
+        rv &= reinPlanFor(true, S1, 0, 0, 0, false, false, false, 1, 1) == 1 && reinPlanFor(true, S0, 1, 0, 0, false, false, false, 1, 1) == 1 && reinPlanFor(true, S0, 0, 0, 0, false, false, true, 1, 1) == 1;   // the katana drawn / the right hand on the hilt / something to throw in it: the left hand still holds them, the right hand's sockets are its own
+        rv &= reinPlanFor(true, S0, 0, 1, 0, false, false, false, 1, 1) == 0 && reinPlanFor(true, S1, 0, 0, 1, false, false, false, 1, 1) == 0 && reinPlanFor(true, S0, 0, 0, 0, false, true, false, 1, 1) == 0;   // the left hand on the sheath / on the hilt too / throwing: it is busy
+        rv &= reinPlanFor(true, S0, 0, 0, 0, true, false, false, 1, 1) == 4 && reinPlanFor(true, S1, 0, 0, 0, true, false, false, 1, 1) == 4;   // the bow / blowgun up: neither hand
+        rv &= reinPlanFor(true, S0, 0, 0, 0, false, false, false, 1, 0) == 8 && reinPlanFor(true, S1, 0, 0, 0, false, false, false, 1, 0) == 0 && reinPlanFor(true, S0, 0, 0, 0, true, false, false, 1, 0) == 0;   // fp_ride_rein_left_only 0: as before
+        {   // the sockets: a hand with two sockets, one with a child, and a finger - the centre of the two, all three non-finger joints moved, the finger and the hand not
+            static float P[8 * 16]; memset(P, 0, sizeof P); for (int j = 0; j < 8; j++) { P[j * 16] = P[j * 16 + 5] = P[j * 16 + 10] = P[j * 16 + 15] = 1.0f; P[j * 16 + 12] = (float)j; }
+            fing::Hand H; H.ok = true; H.nq = 5; const int q[5] = {2, 3, 4, 5, 6}, pr[5] = {-1, 0, 0, 1, 0}; const bool isf[5] = {false, false, true, false, false}; for (int i = 0; i < 5; i++) { H.q[i] = (uint16_t)q[i]; H.par[i] = (int16_t)pr[i]; H.isF[i] = isf[i]; }
+            float c[3]; const bool sc = fing::socketCentre(P, H, c) && fabsf(c[0] - 4.5f) < 1e-5f && c[1] == 0.0f; const float d[3] = {10.0f, 1.0f, -2.0f}; const int n = fing::moveSockets(P, H, d);
+            rv &= sc && n == 3 && P[3 * 16 + 12] == 13.0f && P[5 * 16 + 12] == 15.0f && P[6 * 16 + 12] == 16.0f && P[6 * 16 + 13] == 1.0f && P[6 * 16 + 14] == -2.0f && P[4 * 16 + 12] == 4.0f && P[2 * 16 + 12] == 2.0f && P[7 * 16 + 12] == 7.0f;
+            fing::Hand N; rv &= !fing::socketCentre(P, N, c) && fing::moveSockets(P, N, d) == 0; }
+        logf("reins test (the left hand holds them; the right hand's sockets ride it while that hand is free; neither hand with the bow up; the sockets alone move): %s", rv ? "PASS" : "FAIL"); ok &= rv; }
+    {   // 0.22.237 the LOD field-of-view factor, the game's own formula
+        bool lv = fabsf(lodFovKFor(2.199f, 1.1f, true, false) - 0.9f / (2.199f / 1.1f)) < 1e-5f && fabsf(0.7f * lodFovKFor(2.199f, 1.1f, true, false) - 0.3151f) < 0.001f;   // the owner's log: 0.7 at the game's own view, 0.3151 in the headset
+        lv &= lodFovKFor(1.0f, 1.1f, true, false) == 1.0f && lodFovKFor(1.21f, 1.1f, true, false) == 1.0f && lodFovKFor(2.199f, 1.1f, false, false) == 1.0f && lodFovKFor(2.199f, 1.1f, true, true) == 1.0f;   // inside 0.5 .. 1.1, the flag off, the pointer set: untouched
+        lv &= fabsf(lodFovKFor(0.44f, 1.1f, true, false) - (0.9f / 0.4f - 0.72f)) < 1e-4f && lodFovKFor(2.199f, 0.0f, true, false) == 1.0f && lodFovKFor(0.0f, 1.1f, true, false) == 1.0f;   // a zoom: the game's other branch; bad numbers: 1
+        logf("LOD field-of-view test (the game's factor from its own numbers; 0.45 for the headset's frustum, undone by x 2.22): %s", lv ? "PASS" : "FAIL"); ok &= lv; }
     {   // 0.22.234 the steady aim's lag: the steady lag while still, the bow's own weight when swinging, in between monotonic; off (steady <= weight) = the weight
         const float a = vrin::bowSteadyTau(0.03f, 0.14f, 0.0f, 6.0f, 45.0f), b = vrin::bowSteadyTau(0.03f, 0.14f, 6.0f, 6.0f, 45.0f), m = vrin::bowSteadyTau(0.03f, 0.14f, 25.0f, 6.0f, 45.0f), f = vrin::bowSteadyTau(0.03f, 0.14f, 45.0f, 6.0f, 45.0f), g = vrin::bowSteadyTau(0.03f, 0.14f, 400.0f, 6.0f, 45.0f), o = vrin::bowSteadyTau(0.08f, 0.0f, 0.0f, 6.0f, 45.0f);
         const bool st = fabsf(a - 0.14f) < 1e-5f && fabsf(b - 0.14f) < 1e-5f && m < 0.14f && m > 0.03f && fabsf(f - 0.03f) < 1e-5f && fabsf(g - 0.03f) < 1e-5f && fabsf(o - 0.08f) < 1e-5f;

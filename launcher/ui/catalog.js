@@ -84,6 +84,9 @@ window.GOTVR_SETTINGS = [
     help: 'Quality keeps detail; Performance renders less. Applies at next launch.', locked: s => s.vr_aa !== 'DLSS' ? 'Choose NVIDIA DLSS first.' : ''}),
   G('render_size_dynamic', {id: 'render_size_dynamic', label: 'Adaptive resolution', category: 'Picture', type: 'toggle', help: 'Let the mod lower the render size under sustained load. The selected resolution is its ceiling.'}),
   G('foveated_rendering', {id: 'foveated_rendering', label: 'Fixed foveated shading', category: 'Picture', type: 'select', options: [['0', 'Off'], ['1', 'Light'], ['2', 'Medium'], ['3', 'Strong']], help: 'Shades less near the edges of each eye. Separate from Cheeky foveated DLSS.'}),
+  G('vr_lod_fov_fix', {id: 'vr_lod_fov_fix', label: 'Distant detail in VR', category: 'Picture', type: 'select', fallback: '1',
+    options: [['1', 'Full · the flat game’s distances'], ['0.75', 'High · three quarters of the way'], ['0.5', 'Medium · half way'], ['0.25', 'Low · a quarter of the way'], ['0', 'Off · the game’s own cut for a wide view (fastest)']],
+    help: 'The game draws distant things in less detail - or not at all - the wider the picture is, and the headset’s picture is very wide: far objects vanish or turn into rough shapes. Full gives them the distances of the flat game. Lower settings are faster.'}),
   // Picture · frame generation and foveated DLSS
   G('vr_frame_generation', {id: 'vr_frame_generation', group: 'Frame generation', label: 'Frame generation (OFXR)', category: 'Picture', type: 'select', options: [['0', 'Off'], ['1', 'OFXR optical flow'], ['2', 'OFXR DLSSG · compatible GPU']],
     help: 'Generated frames between the game\'s frames, inside the VR host. Native same-frame stereo only; the host turns it off in AER, AFW and menus.',
