@@ -738,11 +738,13 @@ static void frame() {
     const u64 frameWaitDone = GetTickCount64();
     // 0.22.253 (owner: "test why 3x OFXR wasn't working"; the 10:01 session of 16 Nov: OFXR was set to 3x in every file and the host's loop still ran at half the
     // headset's rate, and nothing in this log said what OFXR itself was doing): the frame period the layer reports to this host says it - OFXR multiplies the
-    // headset's period by 3 while its 3x is live (djules_application_period) and by 2 on its doubled 2x route. The shortest period seen is the headset's own
+    // headset's period by 3 while its 3x is live (djules_application_period) and by 2 on its doubled 2x route. The shortest period seen is the headset's own.
+    // The simulator run of the same day: 3x came on (this host's loop 30 of 90, the runtime shown 89 frames a second) and OFXR reported 3 x for a moment, then
+    // the headset's own period again while it kept generating - so 1 x does not say "off"; the host's loop (PACE in gotvr.log) is the measure
     {   static double base = 0; static int was = 0, told = 0; const double p = (double)fs.predictedDisplayPeriod / 1e6;
         if (p >= 2.0 && p <= 100.0) { if (base <= 0 || p < base) base = p; const int m = (int)(p / base + 0.5);
             if (m != was && told < 40) { told++; logf("FRAME PERIOD: the runtime / OFXR gives this host %.2f ms a frame = %d x the headset's %.2f ms%s (frame generation %s, vr_frame_generation %d)", p, m, base,
-                m == 3 ? " - OFXR 3x is live (two generated frames per real one)" : m == 2 ? " - OFXR's doubled 2x period" : m == 1 ? " - the headset's own period (no generated frames, or OFXR's 2x director, which reports the headset's)" : "",
+                m == 3 ? " - OFXR's 3x period (two generated frames per real one)" : m == 2 ? " - OFXR's doubled 2x period" : m == 1 ? " - the headset's own period (no generated frames, or an OFXR route that reports the headset's while it generates: see PACE in gotvr.log for this host's loop)" : "",
                 render_bridge::active ? "bridge active" : "bridge not active", render_bridge::cfg.frameGen); was = m; } } }
     // publish the pose packet for the game: predicted for this display time + the pipeline lead (v11)
     if (S->poseLeadCfgMs == 0.0f) leadNs = 0; else if (S->poseLeadCfgMs > 0) leadNs = (double)S->poseLeadCfgMs * 1e6;

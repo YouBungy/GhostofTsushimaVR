@@ -2867,7 +2867,9 @@ static u32 dispatchEye(void *c, const DispatchUp *in, int e) {
     // alternate-eye / AFW: each eye's context is dispatched every second tick - it is told the time since ITS previous dispatch (dlss_frame_delta)
     { LARGE_INTEGER qn, qf; QueryPerformanceCounter(&qn); QueryPerformanceFrequency(&qf); const double nowMs = (double)qn.QuadPart * 1000.0 / (double)qf.QuadPart; static double lastMs[2] = {0, 0};
       const double dms = lastMs[e] > 0.0 ? nowMs - lastMs[e] : 0.0; lastMs[e] = nowMs;
-      if (g_dlssFrameDelta && g_zPhase.load() < 0 && dms >= 2.0 && dms <= 200.0) { d.frameMs = (float)dms; nFt++; }
+      // 0.22.253 (the simulator run, 16 Nov, same-frame stereo: "frame time told" 18 - 48 ms for the left eye and 0.10 ms for the right - the game times one
+      // dispatch after the other, and the right eye's follows the left's at once): in same-frame stereo too, each eye's context is told its own interval
+      if (g_dlssFrameDelta && dms >= 2.0 && dms <= 200.0) { d.frameMs = (float)dms; nFt++; }
       // an eye that was not drawn for a while (a menu, the theatre screen, a load: only one view is rendered there) comes back with a history from before it
       if (dms > 250.0 && !d.reset) { d.reset = 1; const u64 k = nStale++; if (k < 10 || k % 50 == 0) logf("fsr: the %s eye's FSR history was %.0f ms old - reset (%llu so far)", e ? "right" : "left", dms, (unsigned long long)k + 1); } }
     const float toldX = d.jit[0], toldY = d.jit[1];
