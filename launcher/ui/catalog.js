@@ -10,25 +10,24 @@
 window.GOTVR_HEADSETS = {
   quest3:  {name: 'Meta Quest 3', panel: [2064, 2208], hz: [72, 80, 90, 120], scheme: 'touch'},
   quest3s: {name: 'Meta Quest 3S', panel: [1832, 1920], hz: [72, 80, 90, 120], scheme: 'touch'},
-  quest2:  {name: 'Meta Quest 2', panel: [1832, 1920], hz: [72, 80, 90, 120], scheme: 'touch'},
-  questpro:{name: 'Meta Quest Pro', panel: [1800, 1920], hz: [72, 90], scheme: 'touch'},
-  pico4:   {name: 'Pico 4 / 4 Ultra', panel: [2160, 2160], hz: [72, 90], scheme: 'touch'},
   index:   {name: 'Valve Index', panel: [1440, 1600], hz: [80, 90, 120, 144], scheme: 'index'},
   frame:   {name: 'Steam Frame', panel: [2160, 2160], hz: [72, 80, 90, 120, 144], scheme: 'frame'},
   psvr2:   {name: 'PlayStation VR2', panel: [2000, 2040], hz: [90, 120], scheme: 'sense'},
+  crystal: {name: 'Pimax Crystal / Crystal Light', panel: [2880, 2880], hz: [72, 90, 120], scheme: 'pimax'},
+  crystalsuper: {name: 'Pimax Crystal Super', panel: [3840, 3840], hz: [72, 90], scheme: 'pimax'},
   dreamair:{name: 'Pimax Dream Air', panel: [3840, 3552], hz: [72, 90], scheme: 'pimax'},
   other:   {name: 'Other OpenXR headset', panel: null, hz: null, scheme: 'touch'},
 };
-window.GOTVR_HEADSET_ORDER = ['quest3', 'quest3s', 'quest2', 'questpro', 'index', 'frame', 'psvr2', 'pico4', 'dreamair', 'other'];
+// The supported headsets (owner, 16 Nov): Quest 3 / 3S, Valve Index, Steam Frame, PlayStation VR2, the Pimax Crystal and Dream Air series. Anything else is "Other".
+window.GOTVR_HEADSET_ORDER = ['quest3', 'quest3s', 'index', 'frame', 'psvr2', 'crystal', 'crystalsuper', 'dreamair', 'other'];
 // A name reported by Windows, the runtime or SteamVR -> headset id.
 window.GOTVR_HEADSET_FROM_NAME = name => {
   const n = String(name || '').toLowerCase();
   if (/quest\s*3\s*s/.test(n)) return 'quest3s';
   if (/quest\s*3/.test(n)) return 'quest3';
-  if (/quest\s*pro/.test(n)) return 'questpro';
-  if (/\bpico\b/.test(n)) return 'pico4';
-  if (/quest\s*2/.test(n)) return 'quest2';
   if (/dream\s*air/.test(n)) return 'dreamair';
+  if (/crystal\s*super/.test(n)) return 'crystalsuper';
+  if (/pimax.*crystal|crystal\s*light/.test(n)) return 'crystal';
   if (/steam\s*frame/.test(n)) return 'frame';
   if (/(playstation|ps)\s*vr\s*2|psvr\s*2/.test(n)) return 'psvr2';   // a full product name only: a bare "vr2" matched other peripherals (a Quest 3 read as a PS VR2)
   if (/valve\s*index|index\s*hmd/.test(n)) return 'index';
@@ -48,8 +47,8 @@ window.GOTVR_SCHEMES = {
     note: 'The lower button works as Quest X / A and the upper as Y / B on each hand. Index has no menu button (its system button belongs to SteamVR), so the pause menu is a firm press of the left trackpad. The grips answer to a squeeze (their force sensor), not to a hand merely resting on them; Settings › Controls sets how hard.', needsNewHost: true},
   frame: {name: 'Steam Frame controllers', labels: {LX: 'D-pad down', LY: 'D-pad up (or left / right)', LM: 'View', RA: 'A', RB: 'B (or X / Y)', LT: 'Left trigger', RT: 'Right trigger', LG: 'Left grip', RG: 'Right grip', LS: 'Left stick', RS: 'Right stick', LSC: 'Left stick click', RSC: 'Right stick click', RECENTER: 'Recenter in SteamVR, or F11'},
     note: 'Laid out the way SteamVR itself maps Touch games onto the Frame controller: the D-pad\'s bottom button is X and its other three are Y; View is the menu; A is A and the other three right buttons are B. The bumpers are free.', needsNewHost: true},
-  pimax: {name: 'Pimax controllers', labels: {LX: 'X (lower left button)', LY: 'Y (upper left button)', LM: 'Menu: assign in SteamVR', RA: 'A (lower right button)', RB: 'B (upper right button)', LT: 'Left trigger', RT: 'Right trigger', LG: 'Left grip', RG: 'Right grip', LS: 'Left stick', RS: 'Right stick', LSC: 'Left stick click', RSC: 'Right stick click', RECENTER: 'Recenter in Pimax Play / SteamVR, or F11'},
-    note: 'SteamVR presents Pimax\'s controllers to games as Index controllers, so the lower and upper buttons work as on Index. They have no trackpad: give "Menu button" a button in SteamVR → Manage controller bindings → Ghost of Tsushima VR.'},
+  pimax: {name: 'Pimax controllers', labels: {LX: 'X (lower left button)', LY: 'Y (upper left button)', LM: 'Menu: the two-hand gesture', RA: 'A (lower right button)', RB: 'B (upper right button)', LT: 'Left trigger', RT: 'Right trigger', LG: 'Left grip', RG: 'Right grip', LS: 'Left stick', RS: 'Right stick', LSC: 'Left stick click', RSC: 'Right stick click', RECENTER: 'Recenter in Pimax Play / SteamVR, or F11'},
+    note: 'SteamVR presents Pimax\'s controllers to games as Index controllers, so the lower and upper buttons work as on Index. They have no trackpad, so the pause menu is the two-hand gesture: empty hands in front of your face, both grips and both triggers held for two seconds (on by itself with SteamVR; otherwise turn on Pause menu by gesture under Settings › Controls). You can also give "Menu button" a button in SteamVR → Manage controller bindings → Ghost of Tsushima VR. If the grips do not answer, set Index / Steam Frame grip force to 0 there.'},
 };
 // What each canonical control does (summary for the diagram).
 window.GOTVR_BUTTON_JOBS = {
@@ -153,9 +152,9 @@ window.GOTVR_SETTINGS = [
     help: 'The controllers\' vibration. 0 = off.'}),
   // Controls
   G('menu_gesture', {id: 'menu_gesture', label: 'Pause menu by gesture', category: 'Controls', type: 'toggle', fallback: '0',
-    help: 'Off by default. On: with nothing in your hands, hold both grips and both triggers for two seconds with both hands in front of your face to open the pause menu. The menu button keeps working either way. Vive wands and Windows Mixed Reality controllers have no button for the pause menu here, so the gesture is always on with them.'}),
+    help: 'Off by default. On: with nothing in your hands, hold both grips and both triggers for two seconds with both hands in front of your face to open the pause menu. The menu button keeps working either way.'}),
   G('menu_gesture_steamvr', {id: 'menu_gesture_steamvr', label: 'Pause menu by gesture on SteamVR', category: 'Controls', type: 'toggle', fallback: '1',
-    help: 'On by default. SteamVR keeps the left menu button of Quest-type (Touch) controllers for its own dashboard, so the game never gets it. With SteamVR as the runtime, the gesture above opens the pause menu even when it is switched off (Index controllers excepted: a firm press of the left trackpad is their pause button). Other runtimes are not affected.'}),
+    help: 'On by default. SteamVR keeps the left menu button of Quest-type (Touch) controllers for its own dashboard, so the game never gets it. Pimax controllers have no pause button of their own either. With SteamVR as the runtime, the gesture above opens the pause menu even when it is switched off. Other runtimes are not affected.'}),
   G('index_grip_force_full', {id: 'index_grip_force_full', label: 'Index / Steam Frame grip force', category: 'Controls', type: 'number', min: 0, max: 1, step: 0.05, fallback: '0.45',
     help: 'Valve Index and Steam Frame controllers only. How hard a squeeze counts as a full grip (0.45 by default: a normal squeeze). Lower = lighter. 0 = use the touch-sensitive grip value instead, which already reads as gripping when you merely hold the controller.'}),
   // System

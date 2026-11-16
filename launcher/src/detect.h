@@ -63,7 +63,7 @@ inline void steamvrLog(json::Writer &w) {
     if (fi.present && win::readFile(log, t)) {
         if (t.size() > (512u << 10)) t = t.substr(t.size() - (512u << 10));
         std::string lt = lowerA(t);
-        static const char *names[] = {"steam frame", "valve index", "index hmd", "playstation vr2", "ps vr2", "psvr2", "dream air", "pimax", "quest 3s", "quest 3", "quest 2", "quest pro", "meta quest", "pico"};
+        static const char *names[] = {"steam frame", "valve index", "index hmd", "playstation vr2", "ps vr2", "psvr2", "dream air", "crystal super", "crystal light", "pimax crystal", "pimax", "quest 3s", "quest 3", "quest 2", "quest pro", "meta quest"};
         size_t best = std::string::npos; std::string bestName;
         for (auto n : names) { size_t p = lt.rfind(n); if (p != std::string::npos && (best == std::string::npos || p > best)) { best = p; bestName = n; } }
         w.kv("modified", fi.modified).kv("model", bestName).kvInt("ageSec", (int)fi.ageSeconds());

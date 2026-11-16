@@ -65,12 +65,6 @@ static const Bind kFrame[] = {
     B(A_GRIP, 2, "/input/grip/pose"), B(A_AIM, 2, "/input/aim/pose"), B(A_HAPTIC, 2, "/output/haptic"),
     B(A_THUMBTOUCH, 2, "/input/thumbstick/touch"), B(A_THUMBTOUCH, 0, "/input/dpad_up/touch"), B(A_THUMBTOUCH, 0, "/input/dpad_down/touch"), B(A_THUMBTOUCH, 1, "/input/a/touch"),
     B(A_THUMBTOUCH, 1, "/input/b/touch"), B(A_TRIGTOUCH, 2, "/input/trigger/touch"), B(A_SQZFORCE, 2, "/input/squeeze/force")};
-// 0.22.250 HTC Vive Cosmos and Vive Focus 3 (XR_HTC_vive_cosmos_controller_interaction / XR_HTC_vive_focus3_controller_interaction): laid out like Touch -
-// left X / Y / menu, right A / B (the right system button belongs to the runtime); only the paths both profiles have.
-static const Bind kHtc[] = {
-    B(A_STICK, 2, "/input/thumbstick"), B(A_STICKCLICK, 2, "/input/thumbstick/click"), B(A_TRIGGER, 2, "/input/trigger/value"), B(A_SQUEEZE, 2, "/input/squeeze/click"),
-    B(A_PRIMARY, 0, "/input/x/click"), B(A_SECONDARY, 0, "/input/y/click"), B(A_MENU, 0, "/input/menu/click"), B(A_PRIMARY, 1, "/input/a/click"), B(A_SECONDARY, 1, "/input/b/click"),
-    B(A_GRIP, 2, "/input/grip/pose"), B(A_AIM, 2, "/input/aim/pose"), B(A_HAPTIC, 2, "/output/haptic"), B(A_THUMBTOUCH, 2, "/input/thumbstick/touch")};
 // PlayStation VR2 Sense controllers have no OpenXR profile of their own: SteamVR presents them as Touch controllers (kTouch), so
 // square / triangle = Quest X / Y and cross / circle = Quest A / B, as SteamVR maps them.
 static const Bind kSimple[] = {
@@ -87,13 +81,11 @@ static const Profile kProfiles[] = {
     P("/interaction_profiles/microsoft/motion_controller", nullptr, kWmr),
     P("/interaction_profiles/hp/mixed_reality_controller", "XR_EXT_hp_mixed_reality_controller", kHp),
     P("/interaction_profiles/bytedance/pico4_controller", "XR_BD_controller_interaction", kPico),
-    P("/interaction_profiles/htc/vive_cosmos_controller", "XR_HTC_vive_cosmos_controller_interaction", kHtc),
-    P("/interaction_profiles/htc/vive_focus3_controller", "XR_HTC_vive_focus3_controller_interaction", kHtc),
     P("/interaction_profiles/khr/simple_controller", nullptr, kSimple),
 };
 #undef P
 static const int NPROF = (int)(sizeof kProfiles / sizeof kProfiles[0]);
-static const char *kWantExt[] = {"XR_VALVE_frame_controller_interaction", "XR_META_touch_controller_plus", "XR_FB_touch_controller_pro", "XR_EXT_hp_mixed_reality_controller", "XR_BD_controller_interaction", "XR_HTC_vive_cosmos_controller_interaction", "XR_HTC_vive_focus3_controller_interaction", "XR_FB_display_refresh_rate", "XR_KHR_composition_layer_depth"};   // 0.15.10: + the depth layer (xr_depth_layer)   // 0.15.9: + the display refresh rate (host, xr_display_hz)
+static const char *kWantExt[] = {"XR_VALVE_frame_controller_interaction", "XR_META_touch_controller_plus", "XR_FB_touch_controller_pro", "XR_EXT_hp_mixed_reality_controller", "XR_BD_controller_interaction", "XR_FB_display_refresh_rate", "XR_KHR_composition_layer_depth"};   // 0.15.10: + the depth layer (xr_depth_layer)   // 0.15.9: + the display refresh rate (host, xr_display_hz)
 
 static PFN_xrStringToPath sToPath; static PFN_xrPathToString sPathToStr; static PFN_xrCreateActionSet sCreateSet; static PFN_xrCreateAction sCreateAct;
 static PFN_xrSuggestInteractionProfileBindings sSuggest; static PFN_xrAttachSessionActionSets sAttach; static PFN_xrSyncActions sSync;
