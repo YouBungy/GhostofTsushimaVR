@@ -96,6 +96,7 @@ typedef u64(WINAPI *FG)(u64, u64, u64, u64);
 // xr=4: during the frozen (right-eye) tick the game must not consume a pad change it cannot act on -> it is shown
 // the previous state again and sees the change one tick later, on the next simulated (left-eye) tick.
 static std::atomic<int> g_freezeNow{0};
+static int g_chainFace = 1;   // 0.22.247 assassinate_chain_face (1): at a chain assassination press the view turns onto the enemy it takes
 // 0.22.244 (owner, 16 Nov: "fix AER with those native patches"): the two fixes of the same-frame right render, for alternate-eye's frozen right tick, which has
 // the same zero effects step - the wind update repeats the left tick's step (stereo_aer_wind_fix, 1; see windfix) and the view set-up gets the left tick's own
 // effects time step instead of zero (stereo_aer_view_step, 1; see hFrameView). Read only, no key written. NOT YET SEEN IN THE HEADSET.
@@ -963,7 +964,7 @@ static void loadConfig() {
         g_horseMaxMs = (int)fl(L"horse_mount_max_ms", 2500.0f, 700.0f, 6000.0f); g_horseFollow = fl(L"horse_view_follow", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseFollowDeg = fl(L"horse_view_follow_deg", 40.0f, 5.0f, 170.0f); g_horseFollowDps = fl(L"horse_view_follow_dps", 120.0f, 10.0f, 720.0f);
         g_crawlFade = fl(L"crawl_fade", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_crawlMaxMs = (int)fl(L"crawl_fade_max_ms", 2200.0f, 300.0f, 6000.0f); g_reinLeftOnly = fl(L"fp_ride_rein_left_only", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;
         g_reinRestFwd = fl(L"fp_ride_rein_rest_fwd_cm", 35.0f, -100.0f, 100.0f); g_reinRestUp = fl(L"fp_ride_rein_rest_up_cm", 5.0f, -100.0f, 100.0f); g_lodFovFix = fl(L"vr_lod_fov_fix", 1.0f, 0.0f, 1.0f);   /* 0.22.237 */
-        g_horseEarly = fl(L"horse_mount_early", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseSeatYaw = fl(L"horse_seat_yaw_deg", 0.0f, -180.0f, 180.0f); g_horseFollowAccel = fl(L"horse_view_follow_accel", 600.0f, 60.0f, 5000.0f); g_horseFollowSettle = fl(L"horse_view_follow_settle_s", 1.5f, 0.0f, 10.0f);   /* 0.22.243 */ g_horseAtOnce = fl(L"horse_mount_at_once", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_reinHorse = fl(L"fp_ride_rein_horse", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_rideUpright = fl(L"ride_upright", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;
+        g_horseEarly = fl(L"horse_mount_early", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseSeatYaw = fl(L"horse_seat_yaw_deg", 0.0f, -180.0f, 180.0f); g_horseFollowAccel = fl(L"horse_view_follow_accel", 600.0f, 60.0f, 5000.0f); g_horseFollowSettle = fl(L"horse_view_follow_settle_s", 1.5f, 0.0f, 10.0f); g_chainFace = fl(L"assassinate_chain_face", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;   /* 0.22.247 */   /* 0.22.243 */ g_horseAtOnce = fl(L"horse_mount_at_once", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_reinHorse = fl(L"fp_ride_rein_horse", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_rideUpright = fl(L"ride_upright", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;
         g_reinSockets = fl(L"fp_ride_rein_sockets", 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_unlockWatch = fl(L"debug_unlock_watch", g_unlockWatch ? 1.0f : 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;   /* 0.22.238 */   /* 0.22.236 */ g_psSubIni = fl(L"debug_particle_systems", 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_psSubLog = g_psSubIni; g_travOn = fl(L"fp_traversal", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_travFaceDeg = fl(L"fp_traversal_face_deg", 20.0f, 0.0f, 180.0f);   /* 0.22.234 */
         g_fp.bodyTurnSpeed = fl(L"fp_body_turn_speed", 1440.0f, 0.0f, 5000.0f); /* 0.18.23: 540 -> 1440 deg/s */ g_fp.bodyMaxSpeed = fl(L"fp_body_follow_max_speed", 30.0f, 0.5f, 100.0f);   /* 0.22.137 8 -> 30 m/s (owner: "make sure the dodge and dodgeroll animations face the headset direction too"): a dodge / roll (8-16 m/s) no longer hands the body to the game's direction */
         g_fp.hideRadiusCm = fl(L"fp_hide_radius_cm", 22.0f, 5.0f, 60.0f); g_fp.vertTau = fl(L"fp_vertical_smoothing_s", 0.35f, 0.0f, 3.0f);
@@ -3151,8 +3152,12 @@ static void paceAdapt(bool adapt) {   // 0.22.58 adapt = false (AFW pacing owns 
     // went down to its minimum, 36 a second, and stayed (lowered 2 / raised 0), so 36 real + 36 generated = 72). With optical frame generation chosen
     // (vr_frame_generation 1) in same-frame stereo the host's loop below the display rate IS the rate to feed: the cap follows it (its rate + 1, a change of
     // 2 or more), never below 20. (OFXR DLSSG, vr_frame_generation 2, follows the host's tickets instead and never comes here.)
-    if (g_fgOptical && g_zSF && g_zPhase.load() >= 0 && hfps >= 15.0 && hfps < dh - 4.0) { int want = (int)(hfps + 0.5) + 1; if (want > g_pairCapMax) want = g_pairCapMax; if (want < 20) want = 20;
-        if (abs(want - g_pairCap) >= 2) { static int told = 0; if (told++ < 20) logf("PACE: optical frame generation - the host's loop runs %.0f a second of %.0f; the pair cap follows it: %d -> %d pairs/s", hfps, (double)dh, g_pairCap, want); g_pairCap = want; }
+    // 0.22.247 (owner: "when I turned my head, the UI icons would jitter"; his log: the cap moved 42 .. 48 from second to second after the host's own measured
+    // loop - a cadence that keeps changing makes the world-placed UI step unevenly, 0.18.66): with the host's loop near half or a third of the display rate
+    // (OFXR's 2x / 3x) the cap is that fraction + 1 and only moves for a change of 3 or more
+    if (g_fgOptical && g_zSF && g_zPhase.load() >= 0 && hfps >= 15.0 && hfps < dh - 4.0) { const double r2 = dh / 2.0, r3 = dh / 3.0; const bool lock = fabs(hfps - r2) <= 7.0 || fabs(hfps - r3) <= 4.0;
+        int want = (int)((fabs(hfps - r2) <= 7.0 ? r2 : fabs(hfps - r3) <= 4.0 ? r3 : hfps) + 0.5) + 1; if (want > g_pairCapMax) want = g_pairCapMax; if (want < 20) want = 20;
+        if (abs(want - g_pairCap) >= (lock ? 3 : 2)) { static int told = 0; if (told++ < 20) logf("PACE: optical frame generation - the host's loop runs %.0f a second of %.0f; the pair cap follows it: %d -> %d pairs/s", hfps, (double)dh, g_pairCap, want); g_pairCap = want; }
         return; }
     static int bad = 0; const int was = g_pairCap; g_pairCap = paceStep(g_pairCap, g_pairCapMax, g_pairCapMin, hfps, dh, pps, bad, good);
     if (g_pairCap < was) g_capDowns++; else if (g_pairCap > was) g_capUps++;
@@ -4218,6 +4223,17 @@ static void bodyStep(const float *root, const float *U, const float *F, bool was
             if (addH != 0.0f) { vrin::holdAdd(addH); nHorseFollow++; if (vrin::moveYawOk.load()) vrin::moveYaw = traversal::wrap180(vrin::moveYaw.load() + addH); }   // the stick's forward (when it is not your head's) turns with the view
             if (hf.began) { vrin::turnSeq++; static u64 told = 0; if (hf.turns != t0 && (hf.turns <= 6 || now - told > 10000)) { told = now; logf("HORSE: the horse faces %.0f deg, %.0f deg from where your view was last set to it; your head looks %.0f deg (%.0f deg from the horse's forward) - the view turns, never past your head facing the horse's forward (turn %u; horse_view_follow_deg %.0f, %.0f deg/s)", nyH, traversal::wrap180(nyH - hf.ref), hyH, traversal::wrap180(nyH - hyH), hf.turns, g_horseFollowDeg, g_horseFollowDps); } } }
         rein::stats(now, jmH); (void)horseP; }
+    {   // 0.22.247 (owner, 16 Nov: "just like standoff, could you rotate the player towards the enemy when they do a chain assassinate"): at the chain press
+        // (the left Y sent as Triangle while the game offers one) the view turns at once onto the enemy the chain takes - the nearest offer on another person
+        // than the one just assassinated (wui::assn), else the nearest offer. Your head's own direction is what turns: the enemy ends up straight ahead of
+        // where you look. Nothing turns when no such enemy is known. assassinate_chain_face 0 = off
+        static u64 doneAt = 0; const u64 pa = vrin::assnChainPressAt.load();
+        if (pa && pa != doneAt) { doneAt = pa; const u64 tg = vrin::assnChainTarget.load(); u8 *hr = fp::heroPtr(); float mj[16], mt[16];
+            if (g_chainFace && wasActive && !g_playFlat && headOk && tg && !(tg & 7) && hr && cpyMem(mj, hr + 0x150, 64) && cpyMem(mt, (const u8 *)tg + 0x150, 64) && std::isfinite(mt[12] + mt[13] + mj[12] + mj[13]) && (fabsf(mt[12] - mj[12]) > 1.0f || fabsf(mt[13] - mj[13]) > 1.0f)) {
+                const float tgt = atan2f(mt[13] - mj[13], mt[12] - mj[12]) * D, hyK = atan2f(headF[1], headF[0]) * D, dK = traversal::wrap180(tgt - hyK), su2 = g_cfg.unitsPerM * 0.01f, mK = sqrtf((mt[12] - mj[12]) * (mt[12] - mj[12]) + (mt[13] - mj[13]) * (mt[13] - mj[13])) / su2 * 0.01f;
+                if (fabsf(dK) > 3.0f) { vrin::holdAdd(dK); vrin::turnSeq++; if (vrin::moveYawOk.load()) vrin::moveYaw = traversal::wrap180(vrin::moveYaw.load() + dK); }
+                logf("CHAIN: the chain assassination pressed - the view turned %.0f deg onto its enemy %p (%.1f m off, at %.0f deg; your head looked %.0f deg) (assassinate_chain_face 1)", dK, (void *)tg, mK, tgt, hyK); }
+            else logf("CHAIN: the chain assassination pressed - the view not turned (%s)", !g_chainFace ? "assassinate_chain_face 0" : !tg ? "no enemy with the game's offer is known" : !headOk ? "your head's direction is not known" : "that enemy's place could not be read"); } }
     {   // 0.22.237 a crawlspace's way in / out (fade_hold.h): black while Jin's "use" animation (mode 7) runs, the view onto his facing as it ends
         static fade_hold::State cf; static int jmPrev = -1; const int jmC = g_jinMode.load(); const bool hostOkC = !g_playFlat && S && hostFresh(), onC = g_crawlFade && wasActive && !g_playFlat;
         if (onC && jmC == 7 && jmPrev == 1 && !cf.wantsBlack()) { cf.begin(now); logf("CRAWL: Jin's mode 1 -> 7 (a crawlspace's way in or out, or another thing he uses) - black asked of the headset (request %u), held while it runs, %d ms at most", cf.request, g_crawlMaxMs); }
@@ -21534,7 +21550,7 @@ static void describe(const char *why, u64 now, u8 *hero, const float *jp, bool d
     for (int q = 0; q < nc && k < (int)sizeof ln - 60; q++) k += snprintf(ln + k, sizeof ln - k, " %d(vt 0x%llX) x%d @%.0f,%.0f", clsOfVt(c[q].vt), (unsigned long long)(c[q].vt - (u64)g_base), c[q].n, c[q].x, c[q].y); logf("%s%s", ln, nc ? "" : " none"); }
 static void scan(u64 now) {
     if (now - lastScan < 60) return; lastScan = now; u8 *hero = fp::heroPtr(); float jp[3]; if (!vtPrompt || !hero || !rdF3C(hero, jp)) return; nScans++;
-    const float s = g_cfg.unitsPerM * 0.01f; const u64 pressAt = vrin::assnPressAt.load(), pressT = vrin::assnPressTarget.load(); u64 best = 0, bestPr = 0, other = 0; float bd = 1e30f; bool bestAct = false; int bestVia = 0, bestCnt = 0;
+    const float s = g_cfg.unitsPerM * 0.01f; const u64 pressAt = vrin::assnPressAt.load(), pressT = vrin::assnPressTarget.load(); u64 best = 0, bestPr = 0, other = 0; float bd = 1e30f, otherD = 1e30f; bool bestAct = false; int bestVia = 0, bestCnt = 0;
     // 0.22.246 plain markers on one hostile person, counted first: at his presses there were two together on the enemy, and one alone shows from 8 - 9 m (the
     // game's mark of whom the assassination would take) - two on the same person, or one within 3.5 m, is the offer; one alone farther off is not
     struct MkP { u64 ob; int n; }; MkP mkp[8]; int nMkp = 0;
@@ -21545,10 +21561,10 @@ static void scan(u64 now) {
         if (!aliveC((u8 *)ob) || clsOfObj(ob) != 14) { int how = 0; const u64 own = interactOwner(ob, seen[i], hero, jp, now, &how); if (!own) continue; ob = own; viaNow = how; }
         if (vtUiMarker && seen[i].vt == vtUiMarker) { const int at = cbt::attitude((u8 *)ob, hero); if (at >= 0 && at != 2) continue; viaNow = 3; }   /* 0.22.246 a plain marker: only on a hostile person */   /* 0.22.245 the prompt names an interact (CInteract): the living hostile person it belongs to */   /* a person (CStep, class 14): not the horse (CHorse, 16) and its mount marker */
         float p[3]; if (!rdF3C((u8 *)ob, p)) continue;
-        const float dx = (p[0] - jp[0]) / s, dy = (p[1] - jp[1]) / s, dz = (p[2] - jp[2]) / s, d = sqrtf(dx * dx + dy * dy + dz * dz); if (d > 800.0f) continue;
+        const float dx = (p[0] - jp[0]) / s, dy = (p[1] - jp[1]) / s, dz = (p[2] - jp[2]) / s, d = sqrtf(dx * dx + dy * dy + dz * dz); if (d > (viaNow == 3 ? 2500.0f : 800.0f)) continue;   /* 0.22.247 (owner: "the prompt was up, I couldn't assassinate, then I got closer and I could"; his log: both markers on enemies 8.5 and 9.3 m off, the rule stopped at 8 m): the marker pair counts as far as the game shows it (25 m at most) */
         if (viaNow == 3) { int cnt = 0; for (int q = 0; q < nMkp; q++) if (mkp[q].ob == named) cnt = mkp[q].n; if (cnt < 2 && d > 350.0f) continue; bestCnt = cnt; }
-        if (pressT && ob != pressT && pressAt && now - pressAt < 4000) other = ob; if (d < bd) { bd = d; best = ob; bestPr = o; bestAct = seen[i].vt != vtPrompt; bestVia = viaNow; } }
-    if (best) { vrin::assnTarget = best; vrin::assnOfferUntil = now + 250; } if (other) vrin::assnChainUntil = now + 250;
+        if (pressT && ob != pressT && pressAt && now - pressAt < 4000 && d < otherD) { other = ob; otherD = d; } if (d < bd) { bd = d; best = ob; bestPr = o; bestAct = seen[i].vt != vtPrompt; bestVia = viaNow; } }
+    if (best) { vrin::assnTarget = best; vrin::assnOfferUntil = now + 250; } if (other) vrin::assnChainUntil = now + 250; vrin::assnChainTarget = other ? other : best;   /* 0.22.247 whom a chain press should take: the nearest offer on another person than the one just pressed, else the nearest offer */
     if (best && bestVia && !upSince) logf("ASSN: %s (plain markers on that person: %d)", bestVia == 3 ? "that offer is a plain marker (CUiMarker, class 53) on a hostile person (0.22.246)" : bestVia == 1 ? "that prompt names an interact, not the person - its person found by a pointer inside the interact (0.22.245)" : "that prompt names an interact, not the person - its person found as the living hostile person nearest the prompt's own anchor (0.22.245)", bestCnt);
     if (best && bestVia == 3 && !upSince) { static int nMk = 0; if (nMk < 3) { nMk++; hexRows("ASSN MARKER", bestPr, 0x900); } }   // what tells it from other plain markers, for a narrower rule later
     if (vrin::assnWhy.exchange(0)) { static int nWhy = 0; if (nWhy < 10) { nWhy++; logf("ASSN: the left Y was pressed and the mod saw no offer (%s) - everything on the canvas right now follows (%d of 10)", best ? "an offer came up just after" : "none now either", nWhy); describe("Y PRESSED, NO OFFER", now, hero, jp, true); } }
