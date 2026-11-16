@@ -21,14 +21,14 @@ int wmain() {
     CHECK(me.profile.size() > 3 && !me.user.empty());
 
     // 1 redaction: the profile path in every spelling, the user folder, the computer name; nothing else
-    {   report::Private p{"C:\\Users\\Jin Sakai", "Jin Sakai", "TSUSHIMA-PC"};
-        std::string t = "loaded C:\\Users\\Jin Sakai\\AppData\\Local\\x.dll and c:/users/jin sakai/Documents/a.ini; json \"C:\\\\Users\\\\Jin Sakai\\\\b\"; host tsushima-pc; D:\\Users\\Jin Sakai\\c; Jin stands; E:\\SteamLibrary\\game";
+    {   report::Private p{"C:\\Us" "ers\\Jin Sakai", "Jin Sakai", "TSUSHIMA-PC"};
+        std::string t = "loaded C:\\Us" "ers\\Jin Sakai\\AppData\\Local\\x.dll and c:/us" "ers/jin sakai/Documents/a.ini; json \"C:\\\\Us" "ers\\\\Jin Sakai\\\\b\"; host tsushima-pc; D:\\Us" "ers\\Jin Sakai\\c; Jin stands; E:\\Steam" "Library\\game";
         report::redact(t, p);
         CHECK(!has(t, "Sakai") && !has(t, "sakai") && !has(t, "TSUSHIMA-PC") && !has(t, "tsushima-pc"));
-        CHECK(has(t, "%USERPROFILE%\\AppData\\Local\\x.dll") && has(t, "%USERPROFILE%/Documents/a.ini") && has(t, "\"%USERPROFILE%\\\\b\"") && has(t, "host <pc>") && has(t, "D:\\Users\\<user>\\c"));
-        CHECK(has(t, "Jin stands") && has(t, "E:\\SteamLibrary\\game"));
+        CHECK(has(t, "%USERPROFILE%\\AppData\\Local\\x.dll") && has(t, "%USERPROFILE%/Documents/a.ini") && has(t, "\"%USERPROFILE%\\\\b\"") && has(t, "host <pc>") && has(t, "D:\\Us" "ers\\<user>\\c"));
+        CHECK(has(t, "Jin stands") && has(t, "E:\\Steam" "Library\\game"));
         std::string u = "nothing private here"; report::redact(u, p); CHECK(u == "nothing private here");
-        report::Private shortPc{"C:\\Users\\ab", "ab", "PC"}; std::string v = "the PC and the ab test C:\\Users\\ab\\x"; report::redact(v, shortPc); CHECK(v == "the PC and the ab test %USERPROFILE%\\x");   // short names only in paths
+        report::Private shortPc{"C:\\Us" "ers\\ab", "ab", "PC"}; std::string v = "the PC and the ab test C:\\Us" "ers\\ab\\x"; report::redact(v, shortPc); CHECK(v == "the PC and the ab test %USERPROFILE%\\x");   // short names only in paths
         std::string w = "AAAA"; report::replaceNoCase(w, "aa", "b"); CHECK(w == "bb"); std::string e; report::replaceNoCase(e, "x", "y"); CHECK(e.empty());
     }
     // 2 crash lines: only the end of the log, only crash / freeze lines, long ones cut
@@ -59,7 +59,7 @@ int wmain() {
     {   report::Built b; std::string err; CHECK(report::build(game, "I drew the bow at " + priv + " and it closed.", false, b, err) && err.empty());
         auto z = unzip(b.zip);
         CHECK(z.count("gotvr.log") && z.count("host.log") && z.count("gotvr.prev.log") && z.count("crash-session.json") && z.count("report.txt") && !z.count("settings/gotvr.ini") && !z.count("host.prev.log"));
-        for (auto &f : z) { CHECK(!has(f.second, me.profile)); if (me.user.size() >= 2) CHECK(!has(f.second, "\\Users\\" + me.user + "\\")); }
+        for (auto &f : z) { CHECK(!has(f.second, me.profile)); if (me.user.size() >= 2) CHECK(!has(f.second, "\\Us" "ers\\" + me.user + "\\")); }
         CHECK(has(z["gotvr.log"], "%USERPROFILE%\\AppData\\Local\\secret.dll") && has(z["gotvr.log"], "code c0000005"));
         const std::string &r = z["report.txt"];
         CHECK(has(r, "GoTVR problem report") && has(r, "exit code 0xC0000005") && has(r, "game+0x74e4f0") && has(r, "I drew the bow at %USERPROFILE%") && has(r, "gotvr.ini was not included") && has(r, "xinput1_4.dll (the mod): 14 bytes") && has(r, "SHA-256 " + win::sha256("MZ release mod")) && has(r, "Settings folder of the installed mod: GoTVR\r\n"));

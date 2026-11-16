@@ -33,7 +33,7 @@ inline void replaceNoCase(std::string &t, const std::string &what, const std::st
     }
     t.swap(out);
 }
-struct Private { std::string profile, user, computer; };   // C:\Users\name, name, PC name (UTF-8)
+struct Private { std::string profile, user, computer; };   // the profile folder, the user's name, the PC's name (UTF-8)
 inline Private whoAmI() {
     Private p; wchar_t b[512]; DWORD n = 512;
     if (GetEnvironmentVariableW(L"USERPROFILE", b, 512)) p.profile = win::utf8(b);

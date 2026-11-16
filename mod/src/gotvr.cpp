@@ -46,6 +46,7 @@
 #include "horse_mount.h"
 #include "fade_hold.h"
 #include "ride_upright.h"
+#include "rein_follow.h"
 #include "traversal.h"
 #include "native_glyph_probe.h"
 #include "world_ui_frame.h"
@@ -110,7 +111,7 @@ static float g_horseFollowDeg = 30.0f, g_horseFollowDps = 120.0f, g_reinRestFwd 
 // the horse object's, checked on every mount and saved when it is off); a smoother follow (horse_view_follow_omega 3); upright in the saddle (ride_upright 1:
 // ride_upright.h); the game's own marker anchor (world_ui_game_anchor 1); the rein socket moves off (fp_ride_rein_sockets 0 - they did not move the reins) with
 // a REIN census in the log instead; the unlock watch for a new save (debug_unlock_watch; on in the isolated test build)
-static std::atomic<u64> g_horseNamed{0}, g_horseNamedAt{0}; static int g_horseEarly = 1, g_rideUpright = 1, g_reinSockets = 0; static float g_horseSeatYaw = 0.0f, g_horseFollowOmega = 3.0f;
+static std::atomic<u64> g_horseNamed{0}, g_horseNamedAt{0}; static int g_horseEarly = 1, g_rideUpright = 1, g_reinSockets = 0; static float g_horseSeatYaw = 0.0f, g_horseFollowAccel = 600.0f; static int g_horseAtOnce = 1, g_reinHorse = 1;   /* 0.22.239 fp_ride_rein_horse: the rein ends handled on the horse's own pose (rein_follow.h); horse_mount_at_once: black on the tick the mount begins; horse_view_follow_accel (deg/s^2) */
 #ifdef GOTVR_ISOLATED_VR_TEST
 static int g_unlockWatch = 1;
 #else
@@ -958,7 +959,7 @@ static void loadConfig() {
         g_horseMaxMs = (int)fl(L"horse_mount_max_ms", 2500.0f, 700.0f, 6000.0f); g_horseFollow = fl(L"horse_view_follow", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseFollowDeg = fl(L"horse_view_follow_deg", 30.0f, 5.0f, 170.0f); g_horseFollowDps = fl(L"horse_view_follow_dps", 120.0f, 10.0f, 720.0f);
         g_crawlFade = fl(L"crawl_fade", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_crawlMaxMs = (int)fl(L"crawl_fade_max_ms", 2200.0f, 300.0f, 6000.0f); g_reinLeftOnly = fl(L"fp_ride_rein_left_only", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;
         g_reinRestFwd = fl(L"fp_ride_rein_rest_fwd_cm", 35.0f, -100.0f, 100.0f); g_reinRestUp = fl(L"fp_ride_rein_rest_up_cm", 5.0f, -100.0f, 100.0f); g_lodFovFix = fl(L"vr_lod_fov_fix", 1.0f, 0.0f, 1.0f);   /* 0.22.237 */
-        g_horseEarly = fl(L"horse_mount_early", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseSeatYaw = fl(L"horse_seat_yaw_deg", 0.0f, -180.0f, 180.0f); g_horseFollowOmega = fl(L"horse_view_follow_omega", 3.0f, 0.5f, 20.0f); g_rideUpright = fl(L"ride_upright", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;
+        g_horseEarly = fl(L"horse_mount_early", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseSeatYaw = fl(L"horse_seat_yaw_deg", 0.0f, -180.0f, 180.0f); g_horseFollowAccel = fl(L"horse_view_follow_accel", 600.0f, 60.0f, 5000.0f); g_horseAtOnce = fl(L"horse_mount_at_once", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_reinHorse = fl(L"fp_ride_rein_horse", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_rideUpright = fl(L"ride_upright", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;
         g_reinSockets = fl(L"fp_ride_rein_sockets", 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_unlockWatch = fl(L"debug_unlock_watch", g_unlockWatch ? 1.0f : 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;   /* 0.22.238 */   /* 0.22.236 */ g_psSubIni = fl(L"debug_particle_systems", 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_psSubLog = g_psSubIni; g_travOn = fl(L"fp_traversal", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_travFaceDeg = fl(L"fp_traversal_face_deg", 20.0f, 0.0f, 180.0f);   /* 0.22.234 */
         g_fp.bodyTurnSpeed = fl(L"fp_body_turn_speed", 1440.0f, 0.0f, 5000.0f); /* 0.18.23: 540 -> 1440 deg/s */ g_fp.bodyMaxSpeed = fl(L"fp_body_follow_max_speed", 30.0f, 0.5f, 100.0f);   /* 0.22.137 8 -> 30 m/s (owner: "make sure the dodge and dodgeroll animations face the headset direction too"): a dodge / roll (8-16 m/s) no longer hands the body to the game's direction */
         g_fp.hideRadiusCm = fl(L"fp_hide_radius_cm", 22.0f, 5.0f, 60.0f); g_fp.vertTau = fl(L"fp_vertical_smoothing_s", 0.35f, 0.0f, 3.0f);
@@ -3992,8 +3993,8 @@ static std::atomic<u64> bodyAlignUntil{0}, nBodyAligned{0}; static std::atomic<i
 static void bodyAlignArm(int why) { bodyAlignWhy = why; bodyAlignUntil = GetTickCount64() + bodyAlignMs; }
 static float bodyYawCur = 0; static std::atomic<float> bodyYaw{0}; static u64 bodyLastMs = 0; static float lastRoot[3] = {0, 0, 0}; static bool lastRootOk = false;
 static int lone[16]; static int nLone = 0;
-static std::atomic<u64> nBodyFrames{0}, nBodyRiding{0}, nBodyFast{0}, nBodyRefused{0}, nBodyJobs{0}; static void reinCensus(u64 now, int jmH, bool horseOk, u8 *horseP);   /* 0.22.238 below (the arms / fingers) */ static bool rideUnarmedNow();   /* 0.22.237 below (the sword state) */ static std::atomic<u64> nHorseFollow{0}, nReinMoved[2]{}; static int reinPlan();
-static std::atomic<float> rideFix[3]; static std::atomic<u64> rideFixAt{0}, nRideUpright{0}, nRideEye{0}; static std::atomic<float> rideLeanDeg{0.0f};   // 0.22.238 ride_upright.h: where the upright neck is minus where the leaning one is (model space), for the eye anchor
+static std::atomic<u64> nBodyFrames{0}, nBodyRiding{0}, nBodyFast{0}, nBodyRefused{0}, nBodyJobs{0}; static void reinCensus(u64 now, int jmH, bool horseOk, u8 *horseP); namespace rein { static void stats(u64 now, int jm); static void publish(const float *pose, int cnt); }   /* 0.22.239 the reins on the horse's own pose (before hAnimJob) */   /* 0.22.238 below (the arms / fingers) */ static bool rideUnarmedNow();   /* 0.22.237 below (the sword state) */ static std::atomic<u64> nHorseFollow{0}, nReinMoved[2]{}; static int reinPlan();
+static std::atomic<float> rideFix[3]; static std::atomic<u64> rideFixAt{0}, nRideUpright{0}, nRideEye{0}, nRideSeat{0}; static std::atomic<float> rideLeanDeg{0.0f};   // 0.22.238 ride_upright.h: where the upright neck is minus where the leaning one is (model space), for the eye anchor
 static std::atomic<float> bodyDeg{0}, facingDeg{0}, speedMs{0}, rootVel[2]; static std::atomic<float> nodeYawDeg{0}; static std::atomic<u64> nodeYawAt{0};   /* 0.19.27 Jin's node yaw (world, deg) */   // rootVel: 0.18.72 Jin's root velocity, world units / s
 static bool soWide() { return g_fp.soFaceHead && g_mythStandoff.load() != 0; }   /* 0.19.74 fp_standoff_face_head */
 static float jobApplied = 0, jobPivot[2] = {0, 0};
@@ -4175,10 +4176,10 @@ static void bodyStep(const float *root, const float *U, const float *F, bool was
                 if (!std::isfinite(l0 + dx + dy + dz) || l0 < 0.5f || l0 > 2.0f || dx * dx + dy * dy + dz * dz > 600.0f * 600.0f || dx * dx + dy * dy + dz * dz < 25.0f * 25.0f || m[0] * m[0] + m[1] * m[1] < 0.04f) continue;   // a level-ish forward, within 6 m of Jin - and not at Jin's own place (something of his own)
                 horseYaw = atan2f(m[1], m[0]) * D; horseOk = true; horseVia = v; horseP = q; } }
         const bool blackH = hm.wantsBlack() && (!hostOkH || g_mountBlack.load() == hm.request); const int phH = (int)hm.phase; const u32 m0 = hm.mounts, d0 = hm.dropped;
-        const bool goH = hm.step(now, jmH, nyH, blackH, g_horseFade && wasActive && !g_playFlat, g_horseMaxMs, 700, 700, 300, 8.0f, horseOk);
+        const bool goH = hm.step(now, jmH, nyH, blackH, g_horseFade && wasActive && !g_playFlat, g_horseMaxMs, 700, 700, 300, 8.0f, horseOk, 250, g_horseAtOnce != 0);   // 0.22.239 (owner: "the horse fade needs to begin WHEN I HIT THE BUTTON TO GET ON"): black asked on the tick the mode changes, held until Jin has settled
         static u64 chkAt = 0, chkStill = 0; static float chkYaw = 0.0f;   // after an early mount: Jin's seated facing against the horse's
-        if (hm.mounts != m0) logf("HORSE: getting on (Jin's mode -> 15, the game's Horse mode; mount %u) - a short fade to black %s", hm.mounts, horseOk ? "at once, onto the horse's own facing" : "once his facing has settled on the horse's (the horse object is not at hand yet)");
-        if (phH == (int)horse_mount::State::Seat && hm.phase == horse_mount::State::Dark) logf("HORSE: %s after %d ms (Jin faces %.0f deg; the horse %s %.0f deg, object %p by %s) - black asked of the headset (request %u)", hm.early ? "the horse's own facing is known" : hm.seatedAfter >= g_horseMaxMs ? "his facing never stood still" : "his facing has settled", hm.seatedAfter, nyH, horseOk ? "faces" : "- not found -", horseYaw, (void *)horseP, horseVia == 0 ? "Jin's parent" : horseVia == 1 ? "his node's parent" : horseVia == 2 ? "the mount prompt" : "nothing", hm.request);
+        if (hm.mounts != m0) logf("HORSE: getting on (Jin's mode -> 15, the game's Horse mode; mount %u) - %s", hm.mounts, hm.held ? "black asked of the headset now, held until his facing has settled on the horse's" : horseOk ? "a short fade to black at once, onto the horse's own facing" : "a short fade to black once his facing has settled on the horse's");
+        if (phH == (int)horse_mount::State::Seat && hm.phase == horse_mount::State::Dark) logf("HORSE: %s after %d ms (Jin faces %.0f deg; the horse %s %.0f deg, object %p by %s) - black asked of the headset (request %u)", hm.early ? "the horse's own facing is known" : hm.seatedAfter >= g_horseMaxMs ? "his facing never stood still" : "his facing has settled", hm.seatedAfter, nyH, horseOk ? "faces" : "- not found -", horseYaw, (void *)horseP, horseVia == 0 ? "Jin's parent" : horseVia == 1 ? "his node's parent" : horseVia == 2 ? "the mount prompt" : "nothing", hm.request); if (phH == (int)horse_mount::State::Seat && hm.phase == horse_mount::State::Dark && g_horseAtOnce) logf("HORSE: (the black has been up since the mount began - %s)", blackH ? "the headset shows it" : "not yet confirmed by the headset");
         if (goH) { const bool useHorse = hm.early && horseOk; const float tgt = useHorse ? traversal::wrap180(horseYaw + g_horseSeatYaw) : nyH, dH = headOk ? traversal::wrap180(tgt - hyH) : 0.0f; if (headOk && dH != 0.0f) { vrin::holdAdd(dH); vrin::turnSeq++; } m_recenterPos = 1; hf.align(tgt); vrin::moveYaw = tgt; vrin::moveYawOk = 1;   /* the stick's forward: the horse's facing */
             chkAt = useHorse ? now : 0; chkStill = now; chkYaw = nyH;
             logf("HORSE: black%s - the view turned %.0f deg onto %s (%.0f deg; Jin faces %.0f deg, your head looked %.0f deg), your position recentred over Jin; fading back in", blackH ? "" : " (not confirmed by the headset in time)", dH, useHorse ? "the horse's own facing" : "Jin's settled facing", tgt, nyH, hyH); }
@@ -4196,10 +4197,10 @@ static void bodyStep(const float *root, const float *U, const float *F, bool was
         {   // 0.22.237 unarmed in the saddle the view follows the horse (horse_mount.h Follow): the katana sheathed with no hand on it, no bow, nothing to throw
             const bool unarmedH = rideUnarmedNow();
             const bool ridH = g_horseFollow && jmH == 15 && !hm.busy() && wasActive && !g_playFlat; const u32 t0 = hf.turns;
-            const float addH = hf.step(ridH, unarmedH, nyH, headOk, hyH, dt, g_horseFollowDeg, g_horseFollowDps, g_horseFollowOmega);
+            const float addH = hf.step(ridH, unarmedH, nyH, headOk, hyH, dt, g_horseFollowDeg, g_horseFollowDps, g_horseFollowAccel);
             if (addH != 0.0f) { vrin::holdAdd(addH); nHorseFollow++; if (vrin::moveYawOk.load()) vrin::moveYaw = traversal::wrap180(vrin::moveYaw.load() + addH); }   // the stick's forward (when it is not your head's) turns with the view
-            if (hf.began) { vrin::turnSeq++; static u64 told = 0; if (hf.turns != t0 && (hf.turns <= 6 || now - told > 10000)) { told = now; logf("HORSE: the horse faces %.0f deg, %.0f deg from where your view was last set to it - the view follows (turn %u; horse_view_follow_deg %.0f, a spring of %.1f /s, at most %.0f deg/s)", nyH, traversal::wrap180(nyH - hf.ref), hf.turns, g_horseFollowDeg, g_horseFollowOmega, g_horseFollowDps); } } }
-        reinCensus(now, jmH, horseOk, horseP); }
+            if (hf.began) { vrin::turnSeq++; static u64 told = 0; if (hf.turns != t0 && (hf.turns <= 6 || now - told > 10000)) { told = now; logf("HORSE: the horse faces %.0f deg, %.0f deg from where your view was last set to it; your head looks %.0f deg (%.0f deg from the horse's forward) - the view turns, never past your head facing the horse's forward (turn %u; horse_view_follow_deg %.0f, %.0f deg/s)", nyH, traversal::wrap180(nyH - hf.ref), hyH, traversal::wrap180(nyH - hyH), hf.turns, g_horseFollowDeg, g_horseFollowDps); } } }
+        rein::stats(now, jmH); (void)horseP; }
     {   // 0.22.237 a crawlspace's way in / out (fade_hold.h): black while Jin's "use" animation (mode 7) runs, the view onto his facing as it ends
         static fade_hold::State cf; static int jmPrev = -1; const int jmC = g_jinMode.load(); const bool hostOkC = !g_playFlat && S && hostFresh(), onC = g_crawlFade && wasActive && !g_playFlat;
         if (onC && jmC == 7 && jmPrev == 1 && !cf.wantsBlack()) { cf.begin(now); logf("CRAWL: Jin's mode 1 -> 7 (a crawlspace's way in or out, or another thing he uses) - black asked of the headset (request %u), held while it runs, %d ms at most", cf.request, g_crawlMaxMs); }
@@ -6477,11 +6478,14 @@ static void hideInPose(u8 *nd, float *pose) {
                 static ride_upright::State ru; const bool onR = g_rideUpright && ready && chain.n > 0 && s > 0.0f && ridingNow.load() && g_jinMode.load() == 15 && GetTickCount64() >= g_mythAnimUntil.load();
                 if (onR) { const float *hL = pose + (size_t)hl * 16 + 12, *hR = pose + (size_t)hr * 16 + 12, *nk = pose + (size_t)p.target * 16 + 12;
                     const float pv[3] = {0.5f * (hL[0] + hR[0]), 0.5f * (hL[1] + hR[1]), 0.5f * (hL[2] + hR[2])}, dn[3] = {nk[0] - pv[0], nk[1] - pv[1], nk[2] - pv[2]}; const float knee = rideKneeCm.load(); float R[9], fx[3];
-                    if (ru.step(dn, knee > 0.0f && knee <= 23.0f, dts, R, fx) && ride_upright::rotate(pose, parents, cnt, chain.joint[0], pv, R, spScratch) > 0) {
-                        spineMoved = true; nRideUpright++; rideFix[0] = fx[0]; rideFix[1] = fx[1]; rideFix[2] = fx[2]; rideFixAt = GetTickCount64(); }
+                    bool any = ru.step(dn, knee > 0.0f && knee <= 23.0f, dts, R, fx) && ride_upright::rotate(pose, parents, cnt, chain.joint[0], pv, R, spScratch) > 0; if (!any) fx[0] = fx[1] = fx[2] = 0.0f;
+                    {   // 0.22.239 (owner: "jin's chest still moved forward when sprinting with the horse"): the hips back to where they are when he sits - the whole body moved by it, the view with it
+                        float tr[3]; if (ru.seat(pv, dts, tr, 60.0f * s)) { for (int j = 0; j < cnt; j++) { float *M = pose + (size_t)j * 16; M[12] += tr[0]; M[13] += tr[1]; M[14] += tr[2]; } fx[0] += tr[0]; fx[1] += tr[1]; fx[2] += tr[2]; any = true; nRideSeat++; } }
+                    if (any) { spineMoved = true; nRideUpright++; rideFix[0] = fx[0]; rideFix[1] = fx[1]; rideFix[2] = fx[2]; rideFixAt = GetTickCount64(); }
                     rideLeanDeg = ru.lastDeg;
                     { static u64 told = 0; static bool learned = false; const u64 tn = GetTickCount64(); if (ru.refLearned && !learned) { learned = true; told = tn; logf("RIDE UPRIGHT: seated - upright is the line hips -> neck now (%.0f deg from straight up)", acosf(fminf(1.0f, ru.ref[2])) * 57.2957795f); }
-                      if (ru.lastDeg > 15.0f && tn - told > 15000) { told = tn; logf("RIDE UPRIGHT: Jin leans %.0f deg from upright (thigh: knee %.0f cm below the hip) - the body above the pelvis turned back by it, the view taken from the upright head (%.0f cm back, %.0f cm up); %llu poses so far", ru.lastDeg, knee, -fx[0] / s, fx[2] / s, (unsigned long long)nRideUpright.load()); } }
+                      const float shiftCm = sqrtf(ru.lastShift[0] * ru.lastShift[0] + ru.lastShift[1] * ru.lastShift[1] + ru.lastShift[2] * ru.lastShift[2]) / s;
+                      if ((ru.lastDeg > 15.0f || shiftCm > 6.0f) && tn - told > 15000) { told = tn; logf("RIDE UPRIGHT: Jin leans %.0f deg from upright, his hips are %.0f cm from where they are when he sits (%.0f forward, %.0f to the left, %.0f up; thigh: knee %.0f cm below the hip; the seat %s) - the body above the pelvis turned back, the whole body moved back onto the seat, the view with it (%.0f cm along x, %.0f along y, %.0f up); %llu poses turned, %llu moved", ru.lastDeg, shiftCm, -ru.lastShift[0] / s, -ru.lastShift[1] / s, -ru.lastShift[2] / s, knee, ru.pvLearned ? "is known" : "is NOT known yet - he has not been seen sitting", fx[0] / s, fx[1] / s, fx[2] / s, (unsigned long long)nRideUpright.load(), (unsigned long long)nRideSeat.load()); } }
                 } else { ru.off(); rideLeanDeg = 0.0f; }
             }
         }
@@ -6512,6 +6516,7 @@ static void hideInPose(u8 *nd, float *pose) {
         if (moved) { worldFromPose(nd, pose, cnt, p, poseFrame, poseEpoch, handTime); g_rgWorldTick = g_simTicks.load(); }   // 0.22.77 rigidmv: which tick the arms' world matrices are from
         if (moved) nock::place(nd, pose, cnt);   // 0.19.69 the nocked arrow entity follows its joint as drawn
         if (moved) hlock::place(nd, pose, cnt);   // 0.22.102 a held throwable's model onto the hand as drawn
+        rein::publish(pose, cnt);   // 0.22.239 Jin's hands and hips as drawn, for the reins
         kids::scan(nd, pose, cnt);   // 0.19.79 the arrow research log (KIDS)
         {   // 0.22.30 SNAPTRACE (diagnostic; owner: "snap turning still has a delay on the body turn"): for 0.6 s after each snap / smooth turn, every pose
             // job: the drawn hips' world yaw against your view's yaw (the camera's last), the turn this job used and what the body step had seen
@@ -6809,6 +6814,55 @@ static void worldOne(u8 *nd, const float *pose, int j) {   // 0.19.2 one joint's
 // the job's previous-pose buffer (job+0xD8: the motion vectors; the sun-shadow mask's temporal pass reprojects with them) holds what the mod wrote last
 // update - unless the game's own job rewrites it. Snapshotted before the job and compared after it (near.txt "prevdiag 1")
 static std::atomic<int> g_prevDiag{0}; static std::atomic<u64> pvJobs{0}, pvChanged{0}, pvNoBuf{0}; static std::atomic<int> pvMaxJ{-1}, pvBig{0}; static std::atomic<float> pvMaxCm{0};
+// 0.22.239 the reins (rein_follow.h; owner: "fix the reins" - the left hand holds them, never the right; none in a hand with the bow up). The rein ends are
+// joints of the HORSE's pose that the game brings to Jin's hands. Every other model's pose job beside the rider is looked at: a joint that comes along with
+// one of Jin's hands is a rein end; after the game's job it is put onto the left hand (the right hand's end) or over the saddle (both: the bow up, or the
+// left hand busy with the sheath / a two-handed grip / something to throw), in the render pose and the world matrix. fp_ride_rein_horse 0 = off.
+namespace rein {
+static int &on = g_reinHorse; static std::atomic<float> handM[2][3], hipM[3]; static std::atomic<u64> pubAt{0};
+static SRWLOCK lk = SRWLOCK_INIT; static rein_follow::Track trk[4];
+static std::atomic<u64> nJobs{0}, nToLeft{0}, nToRest{0}; static std::atomic<int> nowL{0}, nowR{0}, told{0}; static std::atomic<u32> everOk{0}, everCrowded{0};
+static void publish(const float *pose, int cnt) {   // Jin's own job, at its end: his hands and hip centre as drawn, his model space
+    const int hl = armsD[0].hand, hr = armsD[1].hand; if (!pose || hl < 0 || hr < 0 || hl >= cnt || hr >= cnt) return; const float u = g_cfg.unitsPerM * 0.01f;
+    for (int k = 0; k < 3; k++) { handM[0][k] = pose[(size_t)hl * 16 + 12 + k]; handM[1][k] = pose[(size_t)hr * 16 + 12 + k]; }
+    const int a = legsD[0].hip, c = legsD[1].hip, sl = armsD[0].sh, sr = armsD[1].sh;
+    if (legsReady.load() && a >= 0 && c >= 0 && a < cnt && c < cnt) for (int k = 0; k < 3; k++) hipM[k] = 0.5f * (pose[(size_t)a * 16 + 12 + k] + pose[(size_t)c * 16 + 12 + k]);
+    else if (sl >= 0 && sr >= 0 && sl < cnt && sr < cnt) for (int k = 0; k < 3; k++) hipM[k] = 0.5f * (pose[(size_t)sl * 16 + 12 + k] + pose[(size_t)sr * 16 + 12 + k]) - (k == 2 ? 45.0f * u : 0.0f);
+    else return;
+    pubAt = GetTickCount64(); }
+static inline void toWorld(const float *N, const float *v, float *o) { for (int c = 0; c < 3; c++) o[c] = v[0] * N[c] + v[1] * N[4 + c] + v[2] * N[8 + c] + N[12 + c]; }
+static inline bool toModel(const float *N, const float *w, float *o) { const float d[3] = {w[0] - N[12], w[1] - N[13], w[2] - N[14]};   // the node's rows are at right angles (a turn and one scale)
+    for (int r = 0; r < 3; r++) { const float *a = N + 4 * r; const float l2 = a[0] * a[0] + a[1] * a[1] + a[2] * a[2]; if (!(l2 > 1e-8f) || !std::isfinite(l2)) return false; o[r] = (d[0] * a[0] + d[1] * a[1] + d[2] * a[2]) / l2; } return true; }
+static void other(u8 *nd, u8 *job) {   // any character's pose job, after the game's own
+    if (!on || g_playFlat || !ridingNow.load() || g_jinMode.load() != 15 || !g_rideFists || !g_reinLeftOnly) return;
+    u8 *jn = node; if (!jn || nd == jn) return; const u64 now = GetTickCount64(); if (now - pubAt.load() > 500) return;
+    const float *Nh = (const float *)(nd + 0x150), *Nj = (const float *)(jn + 0x150); const float u = g_cfg.unitsPerM * 0.01f; if (!(u > 0.0f)) return;
+    { const float dx = Nh[12] - Nj[12], dy = Nh[13] - Nj[13], dz = Nh[14] - Nj[14], r = 400.0f * u; if (!(dx * dx + dy * dy + dz * dz <= r * r)) return; }   // within 4 m of Jin (and not NaN)
+    float *pz = *(float **)(job + 0xA8); int cnt = 0; if (pz) for (int q = 0; q < 2; q++) if (*(float **)(nd + 0x508 + q * 0x18) == pz) cnt = *(int *)(nd + 0x510 + q * 0x18);
+    if (!pz || cnt < 2 || cnt > JOINT_CAP) return;
+    nJobs++;
+    float hm[2][3], rest[3]; for (int k = 0; k < 3; k++) { hm[0][k] = handM[0][k].load(); hm[1][k] = handM[1][k].load(); rest[k] = hipM[k].load(); } rest[0] += g_reinRestFwd * u; rest[2] += g_reinRestUp * u;   // forward is the model's x, up its z
+    if (cnt > 1024) return; float *pj = (float *)__builtin_alloca((size_t)cnt * 3 * sizeof(float));   // at most 12 KB of the job thread's stack
+    for (int j = 0; j < cnt; j++) { float w[3]; toWorld(Nh, pz + (size_t)j * 16 + 12, w); if (!toModel(Nj, w, pj + (size_t)j * 3)) return; }
+    uint16_t oj[rein_follow::MaxEnt]; uint8_t os[rein_follow::MaxEnt]; int newly = 0, n = 0, cl = 0, cr = 0;
+    {   AcquireSRWLockExclusive(&lk); rein_follow::Track *t = nullptr; for (auto &x : trk) if (x.node == nd) { t = &x; break; }
+        if (!t) { t = &trk[0]; for (auto &x : trk) if (x.used < t->used) t = &x; *t = rein_follow::Track(); t->node = nd; }
+        const u32 c0 = t->crowded; n = t->see(pj, cnt, hm, now, u, oj, os, rein_follow::MaxEnt, &newly); if (t->crowded != c0) everCrowded++;
+        ReleaseSRWLockExclusive(&lk); }
+    for (int i = 0; i < n; i++) { if (os[i]) cr++; else cl++; } if (n || newly) { nowL = cl; nowR = cr; } everOk += (u32)newly;
+    if (!n) return;
+    const int plan = reinPlan(); const bool toRest = !(plan == 1 || plan == 3); int moved = 0;
+    for (int i = 0; i < n; i++) { const int j = oj[i]; float tg[3], w[3], m[3]; if (!rein_follow::target(os[i], toRest, pj + (size_t)j * 3, hm, rest, tg)) continue;
+        toWorld(Nj, tg, w); if (!toModel(Nh, w, m) || !std::isfinite(m[0] + m[1] + m[2])) continue; float *M = pz + (size_t)j * 16; M[12] = m[0]; M[13] = m[1]; M[14] = m[2]; worldOne(nd, pz, j); moved++; }
+    if (moved) { if (toRest) nToRest += (u64)moved; else nToLeft += (u64)moved; }
+    if (newly && told.fetch_add(1) < 16) { char ln[400]; int o = 0; ln[0] = 0; for (int i = 0; i < n && o < 360; i++) { const float *p = pj + (size_t)oj[i] * 3; const float *h = hm[os[i]]; o += snprintf(ln + o, sizeof ln - (size_t)o, " %d(%s, %.0f cm from the wrist)", oj[i], os[i] ? "right" : "left", sqrtf((p[0] - h[0]) * (p[0] - h[0]) + (p[1] - h[1]) * (p[1] - h[1]) + (p[2] - h[2]) * (p[2] - h[2])) / u); }
+        logf("REIN: model %p beside Jin (%d joints) - joints that come along with your hands, the rein ends:%s | now: %s (plan %d)", (void *)nd, cnt, ln, toRest ? "both put over the saddle" : "the right hand's put onto the left hand", plan); }
+}
+static void stats(u64 now, int jm) { static u64 last = 0, j0 = 0, l0 = 0, r0 = 0; if (jm != 15 || !on) { last = now; return; } if (now - last < 10000) return; last = now;
+    const u64 j = nJobs, l = nToLeft, r = nToRest;
+    logf("   REIN/10s: pose jobs of other models within 4 m of Jin %llu | rein ends followed now: left hand %d, right hand %d (believed so far %u; a whole body at a hand, left alone: %u) | put onto the left hand %llu, over the saddle %llu (fp_ride_rein_horse %d)",
+         (unsigned long long)(j - j0), nowL.load(), nowR.load(), everOk.load(), everCrowded.load(), (unsigned long long)(l - l0), (unsigned long long)(r - r0), on); j0 = j; l0 = l; r0 = r; }
+}
 static void hAnimJob(u8 *job) {
     static float pvSnap[700 * 16]; float *pv = nullptr; int pvc = 0;
     if (g_prevDiag.load() && job) { u8 *pnd = *(u8 **)(job + 0xE8); HidePub hcopy_kk{}; const int kk = hideSnapshot(hcopy_kk) ? 0 : -1;
@@ -6856,6 +6910,7 @@ static void hAnimJob(u8 *job) {
             if (cc > 0 && cc <= 700) { memcpy(origSnap, cb, (size_t)cc * 64); origBuf = cb; origCnt = cc; memcpy(lastJob, job, 0xF0); pnodeLast = pnd; } } }
     if (!job) return;
     u8 *nd = *(u8 **)(job + 0xE8); if (!nd) return;
+    rein::other(nd, job);   // 0.22.239 the horse's rein ends (another model's job; Jin's own is left at once)
     if (g_playFlat && nd == g_flatJin.load(std::memory_order_relaxed)) {   // 0.18.93 flat draw scan: the game's sword state from Jin's own pose (read only)
         const float *pz = *(const float **)(job + 0xA8); int cnt = 0; if (pz) for (int b = 0; b < 2; b++) if (*(float **)(nd + 0x508 + b * 0x18) == pz) cnt = *(int *)(nd + 0x510 + b * 0x18);
         const int a = g_flatKJ.load(), g = g_flatGB.load(); if (pz && a >= 0 && g >= 0 && cnt > a && cnt > g && cnt < 4096) { const float *A = pz + (size_t)a * 16 + 12, *G = pz + (size_t)g * 16 + 12;
@@ -22843,7 +22898,9 @@ static void install(const wchar_t *ini) {
         // research found buffers picked by the frame id's parity that the right render rewrites while the left eye's GPU work may still read them (spot
         // shadow records 0x1433B3310, the AA object's instance streams). stereo_sf_gpu_sync = 1 waits for the left eye's GPU work before the right render
         // (0.22.2's test, costs a few ms a pair) - if the flicker goes with it, that class is the cause. Default 0. Ctrl+Alt+F12 still resets it to 0.
-        zSync = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_gpu_sync", 0, ini) ? 1 : 0; if (zSync) logf("SAME-FRAME: stereo_sf_gpu_sync 1 - the right render waits for the left eye's GPU work (SYNC test)");
+        // 0.22.239 default 1 (owner, 15 Nov, after a session with it off: "getting rid of the gpu sync setting brought back the shadow flicker, we need it back ...
+        // on by default in the release build"): the flicker IS that class. Until the right render has buffers of its own this wait is the fix; it costs ~16 ms a pair.
+        zSync = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_gpu_sync", 1, ini) ? 1 : 0; logf("SAME-FRAME: stereo_sf_gpu_sync %d - the right render %s for the left eye's GPU work (on: no shadow flicker, slower pairs)", zSync, zSync ? "waits" : "does NOT wait");
         sfTail = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_tail", 1, ini) ? 1 : 0; sfBank = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_bank", 1, ini) ? 1 : 0; tailOk = tailCheck();
         logf("SAME-FRAME: tail between the eyes %s (%d calls checked %s), bank of %d used-up values %s", sfTail ? "on" : "off", (int)(sizeof kTail / sizeof kTail[0]), tailOk ? "OK" : "FAILED - off", (int)NBANK, sfBank ? "on" : "off"); }
     if (vrsf) { const MH_STATUS fb = MH_CreateHook(g_base + 0x577920, (void *)hFB, (void **)&oFB); if (fb != MH_OK) { oFB = nullptr; logf("ZDIFF: the FrameBegin hook failed (%s) - Ctrl+Alt+Home does nothing", MH_StatusToString(fb)); }
@@ -24756,6 +24813,7 @@ static bool stBowAnchor() {   // 0.22.27 t6: nocked, the bow faces from the arro
     { const bool tv = traversal::selfTest(); logf("traversal test (wall climb = mode 4 with a hand up / 20, grapple 18 / 12, crawlspace 7; one eased turn onto Jin's facing, never re-aimed, dropped on leaving): %s", tv ? "PASS" : "FAIL"); ok &= tv; }
     { const bool hv = horse_mount::selfTest(); logf("horse mount test (the switch into Jin's mode 15 from on foot only; the black once his facing stands still, one recentre; no mount from a load, a cutscene or a horse's jump; the view follows the horse unarmed, from the facing it was set to - not from where the head looks): %s", hv ? "PASS" : "FAIL"); ok &= hv; }
     { const bool uv = ride_upright::selfTest(); logf("ride upright test (the lean taken out about the hips, the pelvis and legs untouched; what upright is, learned sitting; where the neck goes, for the view; not in the mount, not a fall): %s", uv ? "PASS" : "FAIL"); ok &= uv; }
+    { const bool rv = rein_follow::selfTest(); logf("rein follow test (a joint of the horse that comes along with a moving hand is a rein end, a mane joint the hand passes is not; the right end onto the left hand, both over the saddle with the bow): %s", rv ? "PASS" : "FAIL"); ok &= rv; }
     { const bool cv = fade_hold::selfTest(); logf("crawlspace fade test (black while mode 7 runs, one turn as it ends; a shrine's bars let it go; never longer than the limit): %s", cv ? "PASS" : "FAIL"); ok &= cv; }
     {   // 0.22.237 the reins: who holds them
         using fp::reinPlanFor; const int S0 = sword::S_SHEATHED, S1 = sword::S_DRAWN; bool rv = reinPlanFor(false, S0, 0, 0, 0, false, false, false, 1, 1) == 0 && reinPlanFor(true, S0, 0, 0, 0, false, false, false, 0, 1) == 0;   // on foot / fp_ride_fists 0: nothing

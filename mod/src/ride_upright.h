@@ -30,15 +30,30 @@ inline int rotate(float *pose, const int16_t *parents, int cnt, int top, const f
         for (int r = 0; r < 3; r++) { float o[3]; mul(R, M + 4 * r, o); M[4 * r] = o[0]; M[4 * r + 1] = o[1]; M[4 * r + 2] = o[2]; }
         const float d[3] = {M[12] - pivot[0], M[13] - pivot[1], M[14] - pivot[2]}; float o[3]; mul(R, d, o); M[12] = pivot[0] + o[0]; M[13] = pivot[1] + o[1]; M[14] = pivot[2] + o[2]; n++; }
     return n; }
+// 0.22.239 (owner, after build 238: "jin's chest still moved forward when sprinting with the horse which is bad"): the turn alone left the hips where the
+// gallop puts them - Jin stands in the stirrups, hips up and forward of the saddle - and the chest went forward with them. The hip centre's place while he
+// SITS is learned too (refPv, with ref), and seat() gives the move that puts the hips back there; the caller moves the whole body by it and the view with it.
 struct State {
     float ref[3] = {0.0f, 0.0f, 1.0f}, t = 0.0f, w = 0.0f, lastDeg = 0.0f; bool refLearned = false; uint32_t applied = 0;
-    void off() { t = 0.0f; w = 0.0f; lastDeg = 0.0f; }
+    float refPv[3] = {0.0f, 0.0f, 0.0f}, lastShift[3] = {0.0f, 0.0f, 0.0f}; bool pvLearned = false, sitting = false;
+    void off() { t = 0.0f; w = 0.0f; lastDeg = 0.0f; sitting = false; lastShift[0] = lastShift[1] = lastShift[2] = 0.0f; }
+    // call after step(), same tick. pv: the hip centre now (model space). tr: the move for the whole body (already faded with w). maxLen: the longest move
+    // believed (model units) - beyond it nothing is moved (not a rider's rise: a fall, a dismount). Returns true when there is something to move.
+    bool seat(const float *pv, float dt, float tr[3], float maxLen) {
+        tr[0] = tr[1] = tr[2] = 0.0f; if (!pv || !std::isfinite(pv[0] + pv[1] + pv[2])) return false; if (!(dt > 0.0f) || !std::isfinite(dt)) dt = 0.0f; if (dt > 0.05f) dt = 0.05f;
+        if (sitting) { const float a = pvLearned ? 1.0f - std::exp(-dt / 0.5f) : 1.0f; for (int k = 0; k < 3; k++) refPv[k] += (pv[k] - refPv[k]) * a; pvLearned = true; }
+        if (!pvLearned || w <= 0.0f) { lastShift[0] = lastShift[1] = lastShift[2] = 0.0f; return false; }
+        const float d[3] = {refPv[0] - pv[0], refPv[1] - pv[1], refPv[2] - pv[2]}; const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        for (int k = 0; k < 3; k++) lastShift[k] = d[k];
+        if (!(len > 1e-4f) || len > maxLen) return false;
+        for (int k = 0; k < 3; k++) tr[k] = d[k] * w; return true; }
     // d: hips -> neck (model space). seated: Jin sits (the thigh near level). Returns true with R to apply and fix = where the neck goes minus where it is.
     bool step(const float *d, bool seated, float dt, float R[9], float fix[3], float startS = 1.2f, float fadeS = 0.4f, float maxDeg = 75.0f) {
         fix[0] = fix[1] = fix[2] = 0.0f; if (!(dt > 0.0f) || !std::isfinite(dt)) dt = 0.0f; if (dt > 0.05f) dt = 0.05f; t += dt;
         float n[3] = {d[0], d[1], d[2]}; if (!norm(n)) return false;
         { float k = (t - startS) / (fadeS > 0.01f ? fadeS : 0.01f); k = k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k; w = k * k * (3.0f - 2.0f * k); }
-        if (seated && t > startS + fadeS && n[2] > 0.906f) {   // sitting, within 25 deg of straight up: this is "upright"
+        sitting = seated && t > startS + fadeS && n[2] > 0.906f;
+        if (sitting) {   // sitting, within 25 deg of straight up: this is "upright"
             const float a = refLearned ? 1.0f - std::exp(-dt / 0.5f) : 1.0f; for (int k = 0; k < 3; k++) ref[k] += (n[k] - ref[k]) * a; if (!norm(ref)) { ref[0] = ref[1] = 0.0f; ref[2] = 1.0f; } refLearned = true; }
         if (w <= 0.0f) { lastDeg = 0.0f; return false; }
         float ang = 0.0f; if (!between(n, ref, w, maxDeg, R, &ang)) { lastDeg = ang <= maxDeg ? 0.0f : ang; return false; }
@@ -70,5 +85,14 @@ inline bool selfTest() {
         for (int i = 0; i < 300; i++) s.step(seat, true, 0.011f, R, fix); ok &= s.refLearned && std::fabs(std::atan2(s.ref[0], s.ref[2]) * D - 8.0f) < 0.05f && !s.step(seat, true, 0.011f, R, fix);
         ok &= s.step(run, false, 0.011f, R, fix) && std::fabs(s.lastDeg - 32.0f) < 0.1f; float o[3]; mul(R, run, o); ok &= std::fabs(std::atan2(o[0], o[2]) * D - 8.0f) < 0.1f;
         ok &= !s.step(fall, false, 0.011f, R, fix) && fix[0] == 0.0f; s.off(); ok &= s.w == 0.0f && !s.step(run, false, 0.011f, R, fix); }
+    {   // the seat: the hips' place is learned while he sits; in the stirrups (hips 14 forward, 9 up) the move puts them back; a fall (hips a metre off) moves nothing
+        State s; float R[9], fx[3], tr[3]; const float up[3] = {0.0f, 0.0f, 50.0f}, sit[3] = {2.0f, 0.0f, 90.0f}, rise[3] = {16.0f, 0.0f, 99.0f}, fall[3] = {2.0f, 100.0f, 30.0f};
+        for (int i = 0; i < 300; i++) { s.step(up, true, 0.011f, R, fx); s.seat(sit, 0.011f, tr, 60.0f); }
+        ok &= s.pvLearned && std::fabs(s.refPv[0] - 2.0f) < 0.01f && std::fabs(s.refPv[2] - 90.0f) < 0.01f && tr[0] == 0.0f && tr[2] == 0.0f;
+        s.step(up, false, 0.011f, R, fx); ok &= s.seat(rise, 0.011f, tr, 60.0f) && std::fabs(tr[0] + 14.0f) < 0.05f && std::fabs(tr[2] + 9.0f) < 0.05f && std::fabs(s.refPv[0] - 2.0f) < 0.01f;   // not sitting: the reference stays
+        s.step(up, false, 0.011f, R, fx); ok &= !s.seat(fall, 0.011f, tr, 60.0f) && tr[0] == 0.0f && tr[1] == 0.0f;
+        State n; n.step(up, false, 0.011f, R, fx); ok &= !n.seat(rise, 0.011f, tr, 60.0f) && !n.pvLearned;   // never seen sitting: nothing is known, nothing moves
+        State f; for (int i = 0; i < 300; i++) { f.step(up, true, 0.011f, R, fx); f.seat(sit, 0.011f, tr, 60.0f); } f.off(); f.step(up, false, 0.011f, R, fx); ok &= !f.seat(rise, 0.011f, tr, 60.0f);   // riding begins again: faded in from nothing
+        float last = 0.0f; bool grew = true; for (int i = 0; i < 200; i++) { f.step(up, false, 0.011f, R, fx); f.seat(rise, 0.011f, tr, 60.0f); if (-tr[0] < last - 1e-4f) grew = false; last = -tr[0]; } ok &= grew && std::fabs(last - 14.0f) < 0.05f; }
     return ok; }
 }

@@ -25,20 +25,25 @@ struct State {
     enum Phase { Idle = 0, Seat = 1, Dark = 2 }; Phase phase = Idle; int mode = -1; uint64_t footAt = 0, horseLeftAt = 0, since = 0, stillSince = 0; uint32_t request = 0, released = 0, mounts = 0, applied = 0, dropped = 0, timeouts = 0, unsettled = 0; int seatedAfter = 0; float stillYaw = 0;
     // one game tick. jinYawDeg: Jin's facing. black: the host showed black for this request (or there is no host to wait for). Returns true on the one tick the view is to be recentred.
     bool early = false;   // the last black was asked for on the horse's own facing
-    bool step(uint64_t now, int jinMode, float jinYawDeg, bool black, bool on, int maxMs = 2500, int darkMs = 700, int minMs = 700, int stillMs = 300, float stillDeg = 8.0f, bool known = false, int earlyMs = 250) {
+    bool held = false;    // black is being asked for since the mode change (immediate), before the facing has settled
+    // immediate (0.22.239): black is asked for on the tick the mode changes - the press of the mount button - and held while the mount animation turns Jin;
+    // the recentre comes when his facing has settled (or maxMs), as before. known / earlyMs then no longer end the wait early: the black hides the animation.
+    bool step(uint64_t now, int jinMode, float jinYawDeg, bool black, bool on, int maxMs = 2500, int darkMs = 700, int minMs = 700, int stillMs = 300, float stillDeg = 8.0f, bool known = false, int earlyMs = 250, bool immediate = false) {
         const int was = mode; mode = jinMode; if (jinMode == ModeMove) footAt = now; if (was == ModeHorse && jinMode != ModeHorse) horseLeftAt = now;
-        if (!on) { if (phase == Dark) released = request; phase = Idle; return false; }
-        if (phase == Idle) { if (jinMode == ModeHorse && was != ModeHorse && was != -1 && footAt && now - footAt <= 2500 && (!horseLeftAt || now - horseLeftAt >= 1000)) { phase = Seat; since = now; stillSince = now; stillYaw = jinYawDeg; mounts++; } return false; }
-        if (jinMode != ModeHorse) { if (phase == Dark) released = request; phase = Idle; dropped++; return false; }
+        if (!on) { if (phase == Dark || held) released = request; held = false; phase = Idle; return false; }
+        if (phase == Idle) { if (jinMode == ModeHorse && was != ModeHorse && was != -1 && footAt && now - footAt <= 2500 && (!horseLeftAt || now - horseLeftAt >= 1000)) { phase = Seat; since = now; stillSince = now; stillYaw = jinYawDeg; mounts++;
+                if (immediate) { held = true; askedAt = now; if (++request == 0) ++request; } } return false; }
+        if (jinMode != ModeHorse) { if (phase == Dark || held) released = request; held = false; phase = Idle; dropped++; return false; }
         if (phase == Seat) {
             if (std::fabs(wrap180(jinYawDeg - stillYaw)) > stillDeg) { stillYaw = jinYawDeg; stillSince = now; }
             const bool settled = now - since >= (uint64_t)(minMs > 0 ? minMs : 0) && now - stillSince >= (uint64_t)(stillMs > 0 ? stillMs : 0), late = now - since >= (uint64_t)(maxMs > 0 ? maxMs : 0);
-            const bool fast = known && now - since >= (uint64_t)(earlyMs > 0 ? earlyMs : 0);
-            if (settled || late || fast) { if (!settled && !fast) unsettled++; early = fast && !settled; seatedAfter = (int)(now - since); phase = Dark; since = now; if (++request == 0) ++request; }
+            const bool fast = !held && known && now - since >= (uint64_t)(earlyMs > 0 ? earlyMs : 0);
+            if (settled || late || fast) { if (!settled && !fast) unsettled++; early = fast && !settled; seatedAfter = (int)(now - since); phase = Dark; since = now; if (!held) { askedAt = now; if (++request == 0) ++request; } }
             return false; }
-        if (black || now - since >= (uint64_t)(darkMs > 0 ? darkMs : 0)) { if (!black) timeouts++; phase = Idle; released = request; applied++; return true; }
+        if (black || now - askedAt >= (uint64_t)(darkMs > 0 ? darkMs : 0)) { if (!black) timeouts++; phase = Idle; held = false; released = request; applied++; return true; }
         return false; }
-    bool wantsBlack() const { return phase == Dark; }
+    uint64_t askedAt = 0;
+    bool wantsBlack() const { return phase == Dark || held; }
     bool busy() const { return phase != Idle; }
 };
 // 0.22.237 (owner: "when unarmed on horseback, could you make it so when the horse turns a certain amount away from the player's view, the player's view
@@ -46,29 +51,35 @@ struct State {
 // look, so looking round from the saddle turns nothing. ref is set by the mount's recentre (align), or - riding without one (a load on horseback, the fade
 // off) - is your head's direction when riding is first seen. Armed (a drawn sword, the bow, something to throw): nothing turns - what the horse turned
 // meanwhile is caught up once you are unarmed again.
-// 0.22.238 (owner, after build 237: "make the tween to follow the horse smoother" - it started at full speed each time the horse was 30 deg off, slowed,
-// stopped, and started again: 11 starts in a minute's ride). The turn is now a critically damped spring: it starts from rest, speeds up and slows down
-// without a step in speed (omega 3 /s: a 30 deg turn takes about 1.5 s, at most ~33 deg/s on the way), never faster than maxDps. And it no longer stops
-// while the horse is still turning: once begun it keeps following until the horse's own turning has died down (under 4 deg/s) and the view is within
-// stopDeg - a long curve is one continuous follow.
+// 0.22.238 made the turn a damped spring - undone in 0.22.239 (owner: "nauseating with the springiness ... keeps turning me past the horse's forward
+// when my forward was different from the horse's forward when the horse turns").
+// 0.22.239: a plain turn again - it speeds up for a fifth of a second (accel), runs at maxDps, slows over its last degrees and stops; no swing, no tail.
+// It still does not stop and start in a long curve: once begun it goes on with the horse until the horse's own turning has died down (under 4 deg/s).
+// And it never takes your HEAD past the horse's forward: the view owes what the horse has turned since it was last set (ref), but each tick it turns no
+// further than the angle still between your head and the horse's facing, and not at all while your head is on the other side of it. Looking the way
+// the horse turns therefore needs little or no turn; looking away from the turn gets the whole of it (your look stays where it was, relative to the horse).
+// What is still owed is kept: when you look ahead again the view comes round (from resumeDeg on, no waiting for another 30 deg).
 struct Follow {
-    bool active = false, turning = false, began = false, haveLast = false; float ref = 0, turned = 0, vel = 0, lastHorse = 0, horseRate = 0; uint32_t turns = 0;
-    void align(float horseYawDeg) { ref = horseYawDeg; active = true; turning = false; vel = 0; }
+    bool active = false, turning = false, began = false, haveLast = false, owing = false; float ref = 0, turned = 0, vel = 0, lastHorse = 0, horseRate = 0; uint32_t turns = 0;
+    void align(float horseYawDeg) { ref = horseYawDeg; active = true; turning = false; owing = false; vel = 0; }
     // returns the degrees to add to the view's turn this tick. began: true on the tick a follow starts (one log line / one turn notice)
-    float step(bool riding, bool unarmed, float horseYawDeg, bool headOk, float headYawDeg, float dt, float startDeg = 30.0f, float maxDps = 120.0f, float omega = 3.0f, float stopDeg = 1.0f) {
+    float step(bool riding, bool unarmed, float horseYawDeg, bool headOk, float headYawDeg, float dt, float startDeg = 30.0f, float maxDps = 120.0f, float accel = 600.0f, float stopDeg = 1.0f, float resumeDeg = 5.0f) {
         began = false;
-        if (!riding) { active = false; turning = false; vel = 0; haveLast = false; horseRate = 0; return 0.0f; }
+        if (!riding) { active = false; turning = false; owing = false; vel = 0; haveLast = false; horseRate = 0; return 0.0f; }
         if (!(dt > 0.0f) || !std::isfinite(dt)) dt = 0.0f; if (dt > 0.05f) dt = 0.05f;
         if (haveLast && dt > 0.0f) { const float r = wrap180(horseYawDeg - lastHorse) / dt; horseRate += (r - horseRate) * (1.0f - std::exp(-dt / 0.3f)); } lastHorse = horseYawDeg; haveLast = true;
         if (!active) { if (!headOk) return 0.0f; ref = headYawDeg; active = true; vel = 0; }
-        const float err = wrap180(horseYawDeg - ref);
+        const float rem = wrap180(horseYawDeg - ref);   // what the view owes the horse
         if (!unarmed) { turning = false; vel = 0; return 0.0f; }
-        if (!turning) { if (std::fabs(err) < startDeg) return 0.0f; turning = true; began = true; turns++; vel = 0; }
-        if (std::fabs(err) <= stopDeg && std::fabs(vel) < 3.0f && std::fabs(horseRate) < 4.0f) { turning = false; vel = 0; return 0.0f; }
-        if (omega < 0.5f) omega = 0.5f;
-        vel += (omega * omega * err - 2.0f * omega * vel) * dt;   // critically damped toward the horse's facing
-        if (vel > maxDps) vel = maxDps; if (vel < -maxDps) vel = -maxDps;
-        float d = vel * dt; if ((err > 0.0f && d > err) || (err < 0.0f && d < err)) { d = err; }   // never past the horse's facing
+        float lim = rem;                                // what may be turned now: never past your head facing the horse's forward
+        if (headOk) { const float e = wrap180(horseYawDeg - headYawDeg); if ((e > 0.0f) != (rem > 0.0f) || e == 0.0f) lim = 0.0f; else if (std::fabs(e) < std::fabs(rem)) lim = e; }
+        if (std::fabs(rem) <= stopDeg) owing = false;
+        if (!turning) { if (std::fabs(rem) < startDeg && !(owing && std::fabs(lim) >= resumeDeg)) return 0.0f; if (std::fabs(lim) <= stopDeg) return 0.0f; turning = true; began = true; turns++; vel = 0; owing = true; }
+        if (std::fabs(lim) <= 0.02f) { if (std::fabs(horseRate) < 4.0f) { turning = false; vel = 0; } return 0.0f; }   // there (or your head is): wait while the horse still turns, end when it does not
+        if (accel < 60.0f) accel = 60.0f; if (maxDps < 10.0f) maxDps = 10.0f;
+        vel += accel * dt; if (vel > maxDps) vel = maxDps;
+        float v = vel; { const float slow = std::fabs(lim) * 8.0f < 30.0f ? 30.0f : std::fabs(lim) * 8.0f; if (v > slow) v = slow; }   // the last ~15 deg: slower, down to 30 deg/s - and then it is there
+        float d = v * dt; if (d > std::fabs(lim)) d = std::fabs(lim); if (lim < 0.0f) d = -d;
         ref = wrap180(ref + d); turned += d; return d; }
 };
 inline bool selfTest() {
@@ -105,24 +116,46 @@ inline bool selfTest() {
         ok &= s.step(t += 11, 15, yaw, true, true, 2500, 700, 700, 300, 8.0f, true) && s.applied == 1;
         State u; t = 0; u.step(t += 11, 1, 0.0f, false, true); u.step(t += 11, 15, 0.0f, false, true); n = 0; yaw = 0; for (int i = 0; i < 50; i++) { yaw += 1.0f; u.step(t += 11, 15, yaw, false, true); } ok &= u.phase == State::Seat;
         u.step(t += 11, 15, yaw, false, true, 2500, 700, 700, 300, 8.0f, true); ok &= u.phase == State::Dark && u.early; }
-    {   // the view follow: aligned at the mount; the horse turns 20 deg - nothing; past 30 - the view follows smoothly: from rest, no step in speed, onto the horse's facing, never past it
-        Follow f; f.align(90.0f); float sum = 0; bool mono = true, smooth = true; float mx = 0, last = 0;
-        for (int i = 0; i < 100; i++) sum += f.step(true, true, 110.0f, true, -40.0f, 0.011f); ok &= sum == 0.0f && f.turns == 0;   // your head looks 130 deg away: still nothing
-        for (int i = 0; i < 500; i++) { const float d = f.step(true, true, 150.0f, true, 0.0f, 0.011f); if (d < -1e-5f) mono = false; if (std::fabs(d - last) > 0.08f) smooth = false;   /* per 11 ms tick: the speed changes by under 7.3 deg/s a tick */ if (d > mx) mx = d; last = d; sum += d; }
-        ok &= mono && smooth && std::fabs(sum - 60.0f) <= 1.05f && f.turns == 1 && !f.turning && mx / 0.011f < 75.0f && mx / 0.011f > 40.0f;   // 60 deg: peaks near 0.37 x 3 x 60 = 66 deg/s
-        const float rest = sum; for (int i = 0; i < 100; i++) sum += f.step(true, true, 170.0f, true, 0.0f, 0.011f); ok &= sum == rest;   // 21 deg more: under the start angle again
-        for (int i = 0; i < 600; i++) sum += f.step(true, true, -170.0f, true, 0.0f, 0.011f); ok &= std::fabs(wrap180(f.ref + 170.0f)) <= 1.05f && f.turns == 2;   // across +/-180 the short way
-        ok &= std::fabs(sum - 100.0f) <= 2.1f; }
-    {   // a long curve (the horse turning 25 deg/s for 6 s): ONE follow, the view going round with it - no stop and start
-        Follow f; f.align(0.0f); float yaw = 0, sum = 0; bool mono = true; int stops = 0; bool was = false;
-        for (int i = 0; i < 545; i++) { yaw += 25.0f * 0.011f; const float d = f.step(true, true, wrap180(yaw), true, 0.0f, 0.011f); if (d < -1e-5f) mono = false; if (was && !f.turning) stops++; was = f.turning; sum += d; }
-        ok &= f.turns == 1 && stops == 0 && mono && sum > 100.0f && sum < yaw;
-        for (int i = 0; i < 400; i++) sum += f.step(true, true, wrap180(yaw), true, 0.0f, 0.011f); ok &= std::fabs(sum - yaw) <= 1.05f && !f.turning; }
-    {   // armed: nothing, and what the horse turned is caught up when unarmed again; riding without a mount recentre: your head's direction is the start; off the horse: reset
-        Follow f; f.align(0.0f); float sum = 0; for (int i = 0; i < 200; i++) sum += f.step(true, false, 80.0f, true, 0.0f, 0.011f); ok &= sum == 0.0f && f.turns == 0;
-        for (int i = 0; i < 600; i++) sum += f.step(true, true, 80.0f, true, 0.0f, 0.011f); ok &= std::fabs(sum - 80.0f) <= 1.05f && f.turns == 1;
-        Follow g; float s2 = 0; for (int i = 0; i < 600; i++) s2 += g.step(true, true, 50.0f, true, 5.0f, 0.011f); ok &= std::fabs(s2 - 45.0f) <= 1.05f;
+    {   // black at once (0.22.239): asked on the tick of the mode change, held while Jin turns, one recentre once his facing has settled; never a second request
+        State s; uint64_t t = 1000; for (int i = 0; i < 50; i++) { t += 11; ok &= !s.step(t, 1, 10.0f, false, true, 2500, 700, 700, 300, 8.0f, false, 250, true); } ok &= !s.wantsBlack() && s.request == 0;
+        t += 11; ok &= !s.step(t, 15, 10.0f, false, true, 2500, 700, 700, 300, 8.0f, false, 250, true) && s.wantsBlack() && s.request == 1 && s.phase == State::Seat;
+        float yaw = 10.0f; bool fired = false; int n = 0; uint64_t t0 = t;
+        for (int i = 0; i < 400 && !fired; i++) { t += 11; if (i >= 40 && i < 100) yaw += 1.05f; fired = s.step(t, 15, yaw, i > 20 /* the host shows black 0.2 s in */, true, 2500, 700, 700, 300, 8.0f, false, 250, true); if (!fired) ok &= s.wantsBlack() && s.request == 1; n++; }
+        ok &= fired && t - t0 >= 1300 && t - t0 <= 1450 && s.request == 1 && s.released == 1 && !s.wantsBlack() && s.applied == 1 && s.timeouts == 0;
+        State k; t = 0; k.step(t += 11, 1, 0.0f, false, true, 2500, 700, 700, 300, 8.0f, true, 250, true); k.step(t += 11, 15, 0.0f, false, true, 2500, 700, 700, 300, 8.0f, true, 250, true); float y2 = 0; bool f2 = false;   // the horse known: still held until Jin has settled
+        for (int i = 0; i < 60 && !f2; i++) { y2 += 1.0f; f2 = k.step(t += 11, 15, y2, true, true, 2500, 700, 700, 300, 8.0f, true, 250, true); } ok &= !f2 && k.wantsBlack();
+        State d; t = 0; d.step(t += 11, 1, 0.0f, false, true, 2500, 700, 700, 300, 8.0f, false, 250, true); d.step(t += 11, 15, 0.0f, false, true, 2500, 700, 700, 300, 8.0f, false, 250, true); ok &= d.wantsBlack();   // off again before it settled: let go, nothing turned
+        ok &= !d.step(t += 11, 2, 0.0f, true, true, 2500, 700, 700, 300, 8.0f, false, 250, true) && !d.wantsBlack() && d.released == d.request && d.applied == 0;
+        State o; t = 0; o.step(t += 11, 1, 0.0f, false, true, 2500, 700, 700, 300, 8.0f, false, 250, true); o.step(t += 11, 15, 0.0f, false, true, 2500, 700, 700, 300, 8.0f, false, 250, true); ok &= !o.step(t += 11, 15, 0.0f, false, false, 2500, 700, 700, 300, 8.0f, false, 250, true) && !o.wantsBlack() && o.released == o.request;   // the feature switched off mid-way
+        State h; t = 0; h.step(t += 11, 1, 0.0f, false, true, 2500, 700, 700, 300, 8.0f, false, 250, true); h.step(t += 11, 15, 0.0f, false, true, 2500, 700, 700, 300, 8.0f, false, 250, true); bool f3 = false; uint64_t t3 = t;   // no black from the host: the recentre still comes once settled
+        for (int i = 0; i < 400 && !f3; i++) f3 = h.step(t += 11, 15, 0.0f, false, true, 2500, 700, 700, 300, 8.0f, false, 250, true); ok &= f3 && h.timeouts == 1 && t - t3 >= 700 && t - t3 < 760; }
+    {   // the view follow, your head looking where the view was set: under 30 deg nothing; past it one turn - from rest, steady, slowing at the end, exactly onto the horse's facing
+        Follow f; f.align(90.0f); float sum = 0, head = 90.0f; bool mono = true; float mx = 0, first = -1;
+        for (int i = 0; i < 100; i++) sum += f.step(true, true, 110.0f, true, head, 0.011f); ok &= sum == 0.0f && f.turns == 0;
+        int ticks = 0; for (int i = 0; i < 300; i++) { const float d = f.step(true, true, 150.0f, true, head, 0.011f); if (d < 0.0f) mono = false; if (d > 0.0f) { if (first < 0) first = d; ticks++; } if (d > mx) mx = d; sum += d; head += d; }
+        ok &= mono && std::fabs(sum - 60.0f) < 0.01f && f.turns == 1 && !f.turning && !f.owing && first < 0.1f && std::fabs(mx / 0.011f - 120.0f) < 1.0f && ticks < 90;   // 60 deg in under a second; the first tick is slow, the top speed 120
+        const float rest = sum; for (int i = 0; i < 200; i++) { const float d = f.step(true, true, 150.0f, true, head, 0.011f); sum += d; head += d; } ok &= sum == rest;   // there: nothing more, no swing back
+        for (int i = 0; i < 100; i++) sum += f.step(true, true, 170.0f, true, head, 0.011f); ok &= sum == rest;   // 20 deg more: under the start angle
+        for (int i = 0; i < 400; i++) { const float d = f.step(true, true, -170.0f, true, head, 0.011f); sum += d; head += d; } ok &= std::fabs(wrap180(f.ref + 170.0f)) < 0.01f && f.turns == 2 && std::fabs(sum - 100.0f) < 0.02f; }   // across +/-180 the short way
+    {   // the owner's case: your head already looks 20 deg the way the horse turns; the horse turns 40 - the view turns 20, your head ends ON the horse's forward, not 20 past it
+        Follow f; f.align(0.0f); float head = 20.0f, sum = 0, worst = 0;
+        for (int i = 0; i < 300; i++) { const float d = f.step(true, true, 40.0f, true, head, 0.011f); sum += d; head += d; if (head - 40.0f > worst) worst = head - 40.0f; }
+        ok &= std::fabs(sum - 20.0f) < 0.01f && std::fabs(head - 40.0f) < 0.01f && worst < 0.01f && !f.turning && f.owing;
+        for (int i = 0; i < 200; i++) sum += f.step(true, true, 40.0f, true, head, 0.011f); ok &= std::fabs(sum - 20.0f) < 0.01f;   // looking along the horse: the 20 still owed are not turned
+        head -= 20.0f; for (int i = 0; i < 300; i++) { const float d = f.step(true, true, 40.0f, true, head, 0.011f); sum += d; head += d; } ok &= std::fabs(sum - 40.0f) < 0.01f && std::fabs(head - 40.0f) < 0.01f && !f.owing && f.turns == 2;   // you look ahead again (20 back): the rest comes, and no further
+        Follow g; g.align(0.0f); head = 60.0f; sum = 0; for (int i = 0; i < 300; i++) { const float d = g.step(true, true, 40.0f, true, head, 0.011f); sum += d; head += d; } ok &= sum == 0.0f && g.turns == 0;   // your head already past the horse's new forward: nothing
+        Follow h; h.align(0.0f); head = -25.0f; sum = 0; for (int i = 0; i < 300; i++) { const float d = h.step(true, true, 40.0f, true, head, 0.011f); sum += d; head += d; } ok &= std::fabs(sum - 40.0f) < 0.01f && std::fabs(head - 15.0f) < 0.01f; }   // looking 25 deg the other way: the whole 40, your look kept 25 deg off the horse
+    {   // a long curve (the horse turning 25 deg/s for 6 s): ONE follow that stays with the horse - no stop and start, never ahead of it
+        Follow f; f.align(0.0f); float yaw = 0, sum = 0, head = 0; bool mono = true, ahead = false; int stops = 0; bool was = false;
+        for (int i = 0; i < 545; i++) { yaw += 25.0f * 0.011f; const float d = f.step(true, true, wrap180(yaw), true, wrap180(head), 0.011f); if (d < 0.0f) mono = false; if (was && !f.turning) stops++; was = f.turning; sum += d; head += d; if (sum > yaw + 0.01f) ahead = true; }
+        ok &= f.turns == 1 && stops == 0 && mono && !ahead && sum > yaw - 31.0f;
+        for (int i = 0; i < 300; i++) { const float d = f.step(true, true, wrap180(yaw), true, wrap180(head), 0.011f); sum += d; head += d; } ok &= std::fabs(sum - yaw) < 0.05f && !f.turning; }
+    {   // armed: nothing, and what the horse turned is caught up when unarmed again; riding without a mount recentre: your head's direction is the start; no head direction: the plain turn; off the horse: reset
+        Follow f; f.align(0.0f); float sum = 0, head = 0; for (int i = 0; i < 200; i++) sum += f.step(true, false, 80.0f, true, head, 0.011f); ok &= sum == 0.0f && f.turns == 0;
+        for (int i = 0; i < 400; i++) { const float d = f.step(true, true, 80.0f, true, head, 0.011f); sum += d; head += d; } ok &= std::fabs(sum - 80.0f) < 0.02f && f.turns == 1;
+        Follow g; float s2 = 0; head = 5.0f; for (int i = 0; i < 400; i++) { const float d = g.step(true, true, 50.0f, true, head, 0.011f); s2 += d; head += d; } ok &= std::fabs(s2 - 45.0f) < 0.02f;
         Follow h; s2 = 0; for (int i = 0; i < 50; i++) s2 += h.step(true, true, 50.0f, false, 0.0f, 0.011f); ok &= s2 == 0.0f && !h.active;   // no head direction yet: waits
+        Follow n; n.align(0.0f); s2 = 0; for (int i = 0; i < 400; i++) s2 += n.step(true, true, 50.0f, false, 0.0f, 0.011f); ok &= std::fabs(s2 - 50.0f) < 0.02f;   // aligned, the head direction lost: what the horse turned
         ok &= g.step(false, true, 50.0f, true, 5.0f, 0.011f) == 0.0f && !g.active; }
     return ok; }
 }
