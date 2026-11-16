@@ -48,7 +48,7 @@ window.GOTVR_SCHEMES = {
 // What each canonical control does (summary for the diagram).
 window.GOTVR_BUTTON_JOBS = {
   LX: 'Heal (tap) · item wheel (hold) · with a ranged weapon: bow ↔ blowgun',
-  LY: 'Quick attack / assassinate · with the bow: half bow ↔ long bow',
+  LY: 'Assassinate when the game offers it (no quick attack) · in menus: the game\'s Y · with the bow: half bow ↔ long bow',
   LM: 'Pause menu',
   RA: 'Jump',
   RB: 'Dodge · holding a throwable: next item',
@@ -127,8 +127,11 @@ window.GOTVR_SETTINGS = [
   // Combat
   G('stance_special', {id: 'stance_special', label: 'Stance specials (Y button)', category: 'Combat', type: 'toggle', fallback: '0',
     help: 'Off by default. On: with the katana in your right hand only, hold Y for the current stance\'s heavy special, press Y again soon after for its extension. Off: Y stays quick attack / assassinate.'}),
+  // Controls
+  G('menu_gesture', {id: 'menu_gesture', label: 'Pause menu by gesture', category: 'Controls', type: 'toggle', fallback: '0',
+    help: 'Off by default. On: with nothing in your hands, hold both grips and both triggers for two seconds with both hands in front of your face to open the pause menu. The menu button keeps working either way.'}),
   // System
-  G('vr_runtime', {id: 'vr_runtime', label: 'OpenXR runtime', category: 'System', type: 'select', options: [['auto', 'System default'], ['steamvr', 'SteamVR'], ['virtualdesktop', 'Virtual Desktop / VDXR'], ['oculus', 'Meta / Oculus'], ['custom', 'Custom manifest…']], help: 'For GoTVRHost only. Does not change Windows\' default runtime.'}),
+  G('vr_runtime', {id: 'vr_runtime', label: 'OpenXR runtime', category: 'System', type: 'select', options: [['auto', 'System default'], ['steamvr', 'SteamVR'], ['virtualdesktop', 'Virtual Desktop / VDXR'], ['oculus', 'Meta / Oculus'], ['custom', 'Custom manifest…']], help: 'For GoTVRHost only. Does not change Windows\' default runtime. With SteamVR chosen, Play starts SteamVR first when it is not running.'}),
   G('xr_runtime_json', {id: 'xr_runtime_json', label: 'Custom runtime manifest', category: 'System', type: 'text', help: 'Path to a runtime\'s manifest .json, used only with Custom.', locked: s => s.vr_runtime !== 'custom' ? 'Choose Custom manifest first.' : ''}),
   G('xr_display_hz', {id: 'xr_display_hz', label: 'Headset refresh rate', category: 'System', type: 'select', dynamicOptions: 'refresh', help: 'The rates your headset offers. The runtime confirms it at start.'}),
   // Graphics · the game's own graphics settings (its registry values under HKCU\...\Ghost of Tsushima DIRECTOR'S CUT\Graphics).
@@ -177,7 +180,7 @@ window.GOTVR_SETTINGS = [
     ];
   })(),
 ];
-window.GOTVR_CATEGORIES = ['Picture', 'Graphics', 'Comfort', 'VRIK / World', 'Combat', 'System'];
+window.GOTVR_CATEGORIES = ['Picture', 'Graphics', 'Comfort', 'VRIK / World', 'Combat', 'Controls', 'System'];
 
 // ---------------------------------------------------------------- the controls guide
 // {X} placeholders are canonical controls, shown with the selected headset's own button names.
@@ -192,12 +195,13 @@ window.GOTVR_CONTROLS = [
     ['Interact · pick up', 'Pull {RT} (the game\'s R2).'],
     ['Focus (listen)', 'Hold {LT} with nothing in your hands.'],
     ['Pause menu', 'Press {LM}.'],
+    ['Pause menu by gesture', 'With nothing in your hands, hold {LG}, {RG}, {LT} and {RT} together for two seconds with both hands in front of your face. Turn it on under Settings › Controls.'],
     ['Recenter your view', '{RECENTER}. F11 on the keyboard also works.'],
   ]},
   {id: 'items', title: 'Healing, items and gestures', items: [
     ['Heal', 'Tap {LX}.'],
     ['Item wheel', 'Hold {LX}, choose with {RS}, let go to confirm: Photo mode, Call horse, Play flute.'],
-    ['Quick attack · assassinate', 'Press {LY} (when stance specials are off).'],
+    ['Assassinate', 'Press {LY} when the game offers an assassination; press it twice for a chain. {LY} does no quick attack: swing the katana for that.'],
     ['Guiding wind', 'Raise your right hand to the side of your head and pull {RT}.'],
     ['Objective and HUD', 'Raise your left hand to the side of your head and pull {LT}.'],
   ]},

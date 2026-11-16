@@ -1,6 +1,7 @@
 // Native service tests (Windows exe; run under Wine or Windows) against a fake game folder - never the real one.
 #include "../src/services.h"
 #include "../src/inifiles.h"
+#include "../src/runtime.h"
 #include <cstdio>
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); ++fails; } } while (0)
@@ -144,6 +145,9 @@ int wmain(int argc, wchar_t **argv) {
         err = {}; svc::install(game, err); CHECK(err.code.empty());
         CHECK(!prof::isTest(game) && get(svc::iniPath(game)) == releaseIni && get(win::join(game, L"GoTVR-vr-test\\gotvr.ini")) == testIni);
         }
+
+    // SteamVR is started before the game only when it is GoTVR's chosen runtime and its server is not running
+    CHECK(rt::steamvrNeeded("steamvr", false) && !rt::steamvrNeeded("steamvr", true) && !rt::steamvrNeeded("auto", false) && !rt::steamvrNeeded("virtualdesktop", false) && !rt::steamvrNeeded("", false));
 
     printf(fails ? "%d FAILED\n" : "all service tests passed\n", fails);
     return fails != 0;

@@ -99,10 +99,24 @@ static std::string liveIni(const std::wstring &game, const char *key) {
 }
 
 static std::atomic<bool> g_companionBusy{false};
+static std::atomic<bool> g_launchBusy{false};   // SteamVR is being started for a launch
+static std::string launchGame(svc::Error &err);
 static std::atomic<bool> g_updateBusy{false};
 static HANDLE g_single = nullptr;   // the single-instance lock
 
 // Long actions run on a worker thread and answer later; the UI keeps working meanwhile.
+static std::string launchGame(svc::Error &err) {
+    if (!svc::modInstalled(g_gameDir) || svc::gameRunning()) return svc::launch(g_gameDir, err);
+    gamegfx::LaunchGraphics graphics;
+    std::string error;
+    if (!graphics.prepare(svc::iniPath(g_gameDir), win::join(svc::stateDir(), L"backups"), error)) {
+        err = {"graphics", error}; return "";
+    }
+    auto result = svc::launch(g_gameDir, err);
+    if (!result.empty()) graphics.commit();
+    return result;
+}
+
 static bool dispatchAsync(double id, const std::string &action, const json::Value &args) {
     std::wstring game = g_gameDir;
     if (action == "probeHeadset") {
@@ -116,6 +130,19 @@ static bool dispatchAsync(double id, const std::string &action, const json::Valu
             if (choice != "auto" && (manifest.empty() || !win::isFile(manifest))) { reply(id, false, "", {"noruntime", "The runtime selected for GoTVR (" + choice + ") is not installed at " + win::utf8(manifest) + "."}); return; }
             std::string e; std::string r = probe::run(svc::modDir(game), manifest, e);
             if (!e.empty()) reply(id, false, "", {"probe", e}); else reply(id, true, r, err);
+        }).detach();
+        return true;
+    }
+    if (action == "launch") {   // only when SteamVR is GoTVR's runtime and is not running: it is started first, then the game
+        if (g_launchBusy.exchange(true)) { reply(id, false, "", {"busy", "SteamVR is starting; the game follows it."}); return true; }
+        std::thread([id]() {
+            const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            const std::string sv = rt::startSteamVR(45000);
+            svc::Error err; std::string r = launchGame(err);
+            if (err.code.empty() && !r.empty() && r.back() == '}') r = r.substr(0, r.size() - 1) + ",\"steamvr\":\"" + sv + "\"}";
+            reply(id, err.code.empty(), r, err);
+            if (SUCCEEDED(co)) CoUninitialize();
+            g_launchBusy = false;
         }).detach();
         return true;
     }
@@ -198,15 +225,8 @@ static std::string dispatch(const std::string &action, const json::Value &args, 
         return svc::saveConfig(g_gameDir, *patch, args.str("revision"), err);
     }
     if (action == "launch") {
-        if (!svc::modInstalled(g_gameDir) || svc::gameRunning()) return svc::launch(g_gameDir, err);
-        gamegfx::LaunchGraphics graphics;
-        std::string error;
-        if (!graphics.prepare(svc::iniPath(g_gameDir), win::join(svc::stateDir(), L"backups"), error)) {
-            err = {"graphics", error}; return "";
-        }
-        auto result = svc::launch(g_gameDir, err);
-        if (!result.empty()) graphics.commit();
-        return result;
+        if (g_launchBusy.load()) { err = {"busy", "SteamVR is starting; the game follows it."}; return ""; }
+        return launchGame(err);
     }
     if (action == "openFolder") return svc::openFolder(g_gameDir, args.str("which"), err);
     if (action == "reportSession") return report::session(g_gameDir);   // what a problem report would hold, and the crash note if there is one
@@ -267,6 +287,8 @@ static void onMessage(const std::wstring &text) {
         dispatchAsync(id->n, action, a);
         return;
     }
+    if (action == "launch" && !g_gameDir.empty() && svc::modInstalled(g_gameDir) && !svc::gameRunning() && !g_launchBusy.load()
+        && rt::steamvrNeeded(liveIni(g_gameDir, "vr_runtime"), rt::steamvrRunning())) { dispatchAsync(id->n, action, a); return; }
     std::string r = dispatch(action, a, err);
     reply(id->n, err.code.empty(), r, err);
 }

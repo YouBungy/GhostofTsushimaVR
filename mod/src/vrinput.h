@@ -12,6 +12,7 @@
 #include "input_context.h"
 #include "bow.h"
 #include "throw.h"
+#include "menu_gesture.h"
 namespace vrin {
 static std::atomic<int> cleanFlickCfg{1},cleanFlickAllowed{0};static std::atomic<u64> cleanFlickAllowedAt{0};
 #ifdef GOTVR_ISOLATED_VR_TEST
@@ -180,7 +181,8 @@ static std::atomic<float> bowDraw{0}; static u64 bowTapR3Until = 0, bowTapSwUnti
 struct Cfg {
     Out out[C_N]; Out wheel[NWHEEL]; char wheelName[NWHEEL][32]; int nWheel = 5; Out wheelTap; int wheelHoldMs = 300;
     float dead = 0.2f, snapDeg = 30.0f, smoothGain = 1.0f, headM = 0.22f, rumble = 1.0f, fistGrip = 0.3f; int turnSmooth = 0, enabled = 1, debugOverlay = 1, fistOff = 1;
-    Out menuLPrimary{XB_Y};   // 0.18.81 Quest X in menus (fast travel = Triangle / Y)
+    Out menuLPrimary{XB_X}, menuLSecondary{XB_Y};   // 0.22.244 (owner, 16 Nov: "x and Y in the map screen have swapped functions"): in menus Quest X is the game's X and Quest Y its Y, as the prompts show them (0.18.81 had X = Y for the fast travel, and Y sent X)
+    int menuGest = 0, menuGestMs = 2000;   // 0.22.244 menu_gesture ([gotvr], 0): both grips + both triggers held with empty hands in front of your face opens the pause menu
     int viewHoldMoving = 1;   // 0.22.9 view_hold_moving
     int moveHead = 1; int crouchStopMs = 150; int ltStandoff = 1, ironWill = 1;   // 0.19.15 / 0.19.17 iron_will_button the left trigger first taps D-pad up (the standoff), Focus after 0.2 s   // 0.18.22 (owner: "movement totally headset oriented at all times"): the left stick's forward = where the headset looks NOW
 };
@@ -290,7 +292,10 @@ static void loadCfg(const wchar_t *ini) {
     str("view_hold_moving", "1", b, 128); cfg.viewHoldMoving = atoi(b) != 0;   /* 0.22.9: 1 = while the left stick is pushed the game camera's own turns stay out of the view (any sword state); 0 = only with the game's sword drawn (0.19.63) */   /* 0.18.22: 1 = forward is always the headset's forward; 0 = taken at move start / snap / menu (0.18.21) */
     // 0.18.81 (owner: "the fast travel button isn't working in the menu"): the map's fast travel is Triangle (Xbox Y), which no Quest
     // button sent - Quest Y is X (Square) and Quest X opens the item wheel, which menus don't have. In menus Quest X now sends Y.
-    str("menu_left_primary", "y", b, 128); cfg.menuLPrimary = parseOut(b);
+    // 0.22.244 (owner, 16 Nov: "x and Y in the map screen have swapped functions - fix that"): the prompts name X and Y, so in menus Quest X = X and Quest Y = Y
+    str("menu_left_primary", "x", b, 128); cfg.menuLPrimary = parseOut(b); str("menu_left_secondary", "y", b, 128); cfg.menuLSecondary = parseOut(b);
+    cfg.menuGest = GetPrivateProfileIntW(L"gotvr", L"menu_gesture", 0, ini) != 0; { const int ms = (int)GetPrivateProfileIntW(L"gotvr", L"menu_gesture_hold_ms", 2000, ini); cfg.menuGestMs = ms < 300 ? 300 : ms > 10000 ? 10000 : ms; }   // [gotvr], where the launcher writes it; off unless menu_gesture=1
+    logf("controls: menus - the left lower button (Quest X) sends mask 0x%08x, the upper (Quest Y) 0x%08x (menu_left_primary / menu_left_secondary) | the pause menu by both grips + both triggers held %d ms with empty hands in front of your face: %s (menu_gesture)", cfg.menuLPrimary.m, cfg.menuLSecondary.m, cfg.menuGestMs, cfg.menuGest ? "ON" : "off");
     str("gesture_indicator", "0", b, 128);   /* 0.18.20 owner: "remove the test hud that appears when raising hands" */ cfg.debugOverlay = atoi(b) != 0;
 }
 // ---------- state ----------
@@ -670,15 +675,16 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
         static gho::Chord ch; static bool lW = false, rW = false; if (lsc && !lW) l3At = now; if (rsc && !rW) r3At = now; lW = lsc; rW = rsc;
         bool fired = false; const bool hold = ch.step(lsc, rsc, now, ghostChordMs, 150, &fired); if (fired) logf("controls: both sticks pressed -> L3 + R3 (Ghost Stance)");
         if (hold) g.wButtons |= XB_L3 | XB_R3; }
-    const bool quietLeftSecondary = quietY(); bool lsecAssn = false;   /* 0.22.235 this pad build's left Y is an assassination press with the katana drawn */
+    const bool quietLeftSecondary = quietY() && !ctxFlat; bool lsecAssn = false;   /* 0.22.244 (owner, 16 Nov: "Y isn't working in menus now"): the quiet flag is set by the katana tick, which stands still in a menu - a flag left on from the gameplay before it silenced Y there. Never in the flat context */   /* 0.22.235 this pad build's left Y is an assassination press with the katana drawn */
     if (btn(0, GV_BTN_PRIMARY)) apply(cfg.out[C_LPRIMARY].m, g); { const bool secNow = btn(0, GV_BTN_SECONDARY) && !stanceY(); static bool secW = false; const u64 tc = GetTickCount64(); const bool secEdge = secNow && !secW;
-        static AssnY ay; const bool aOn = assnOn.load() != 0, oldChain = chainOpen(tc, chainUntil.load()), chainNow = oldChain || (aOn && chainOpen(tc, assnChainUntil.load())), offerNow = aOn && chainOpen(tc, assnOfferUntil.load());   // 0.22.235
+        static AssnY ay; const bool aOn = assnOn.load() != 0 && !ctxFlat, oldChain = !ctxFlat && chainOpen(tc, chainUntil.load()), chainNow = oldChain || (aOn && chainOpen(tc, assnChainUntil.load())), offerNow = aOn && chainOpen(tc, assnOfferUntil.load());   // 0.22.235
         const int ar = aOn ? ay.step(secNow, secEdge, offerNow, chainNow, tc, assnDoubleMs.load()) : 0; lsecAssn = (ar == 1 || (ar == 2 && secNow)) && quietLeftSecondary;   // the assassination (or its chain) with the katana drawn: the press hands the arms to the game's animation as with the katana sheathed
         if (secEdge && (!quietLeftSecondary || ar == 1)) lSecAt = tc;
         if (secEdge && ar == 1) { assnPressAt = tc; assnPressTarget = assnTarget.load(); const u64 n = ++nAssnY; if (n <= 40) logf("controls: the left Y button while the game offers an assassination (%s) -> its usual output, the assassination (%llu so far)", quietLeftSecondary ? "Y otherwise quiet" : "Y not quiet", (unsigned long long)n); }
         if (aOn && ay.dbl) { const u64 n = ++nAssnDouble; if (n <= 40) logf("controls: the left Y button tapped twice - Triangle (the chain assassination) is sent as soon as the game offers the chain, for up to %llu ms (%llu so far)", (unsigned long long)(ay.wantUntil > tc ? ay.wantUntil - tc : 0), (unsigned long long)n); }
         if (aOn && ay.pulsed) { if (!bowHeld.load()) animHold(1); const u64 n = ++nAssnChain; if (n <= 40) logf("controls: the double tap -> Triangle (the chain assassination, press %d of 3 at most; %s)", ay.pulses, oldChain ? "your kill's window" : "the game's prompt on another enemy"); }
         if (ar == 2 || (secNow && oldChain)) { g.wButtons |= XB_Y; if (secEdge) { nChainY++; logf("controls: the assassinate button -> Triangle (the chain assassination, %s)", oldChain ? "your kill's window" : "the game's prompt on another enemy"); } }
+        else if (secNow && ctxFlat) apply(cfg.menuLSecondary.m & ~(u32)(OX_WHEEL | OX_HUD | OX_RECENTER | OX_ANIM | OX_ANIMS), g);   // 0.22.244 a menu / the map: Quest Y = the game's Y
         else if (secNow) { if (!quietLeftSecondary || ar == 1) apply(cfg.out[C_LSECONDARY].m, g); else if (secEdge) { const u64 n = ++nYQuiet; if (n <= 20) logf("controls: the left Y button -> nothing (the game offers no assassination; assassinate_y_only / katana_y_attack 0) (%llu so far)", (unsigned long long)n); } }
         secW = secNow; } if (btn(0, GV_BTN_MENU)) apply(cfg.out[C_LMENU].m, g);
     if (btn(1, GV_BTN_PRIMARY)) apply(cfg.out[C_RPRIMARY].m, g); if (btn(1, GV_BTN_SECONDARY)) apply(cfg.out[C_RSECONDARY].m, g); if (btn(1, GV_BTN_MENU)) apply(cfg.out[C_RMENU].m, g);
@@ -704,6 +710,16 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
           flatArmReset = &armPrev; }
         if (btn(0, GV_BTN_PRIMARY)) apply(cfg.menuLPrimary.m & ~(u32)(OX_WHEEL | OX_HUD | OX_RECENTER | OX_ANIM | OX_ANIMS), g);   // 0.18.81 Quest X = Triangle (fast travel)
         return true;
+    }
+    {   // 0.22.244 menu_gesture (menu_gesture.h; off by default): both fists closed, empty hands in front of your face, held menu_gesture_hold_ms -> the game's menu button
+        static menu_gesture::Hold mg; static u64 nMgLog = 0;
+        const bool all4 = hd[0].squeeze > 0.6f && hd[1].squeeze > 0.6f && hd[0].trigger > 0.6f && hd[1].trigger > 0.6f;
+        const bool unarmed = thrKatanaFree.load() != 0 && thrLeftFree.load() != 0 && !bowHeld.load() && thrSys.h[0].held == thr::NONE && thrSys.h[1].held == thr::NONE;
+        const bool ok = cfg.menuGest && all4 && unarmed && hv && (hd[0].poseValid & 1) && (hd[1].poseValid & 1) && menu_gesture::inFront(head.p, head.q, hd[0].grip.p) && menu_gesture::inFront(head.p, head.q, hd[1].grip.p);
+        bool edge = false, started = false; const bool press = mg.step(cfg.menuGest && all4, ok, now, (u32)cfg.menuGestMs, &edge, &started);
+        if (started) { pulse(0, 0.15f, 20); pulse(1, 0.15f, 20); }
+        if (edge) { pulse(0, 0.6f, 60); pulse(1, 0.6f, 60); if (nMgLog++ < 40) logf("controls: both grips + both triggers held %d ms with empty hands in front of your face -> the menu button (menu_gesture; %u so far)", cfg.menuGestMs, mg.fires); }
+        if (press) g.wButtons |= XB_START;
     }
     // 0.18.74 a fist: the trigger is ignored from the moment the grip closes with it pulled until the trigger is let go
     // 0.19.77 (owner: "for focus mode, it isn't detecting my trigger input correctly - sometimes I have to hold it down, sometimes it doesn't register"): a

@@ -315,7 +315,8 @@
   async function launch(){
     if(afwOn()&&!sswAcked){sswWarning(launch);return;}
     if(dirty()&&!(await save()))return;
-    try{await withBusy('Asking Steam…',()=>N.call('launch'));notify('Launch requested through Steam. GoTVR starts with the game.');}
+    try{const sv=(draft.vr_runtime||'')==='steamvr';const r=await withBusy(sv?'Starting SteamVR if it is not running, then asking Steam…':'Asking Steam…',()=>N.call('launch'));
+      notify((r&&r.steamvr==='started'?'SteamVR was started first. ':r&&r.steamvr==='timeout'?'SteamVR was asked to start but was not seen running yet. ':r&&r.steamvr==='failed'?'SteamVR could not be started from here. ':'')+'Launch requested through Steam. GoTVR starts with the game.');}
     catch(e){failModal('Could not launch',e);}
   }
 
@@ -467,7 +468,7 @@
     return header('MAKE IT YOUR OWN','Your way through Tsushima.','Player settings, with room to breathe. Search by name or INI key; every key of every settings file is under All INI files.')+`<div class="page-body">${src}${dup}<div class="toolbar"><input class="search" id="search" aria-label="Search settings" placeholder="${category===RAW?'Search keys, values and comments…':'Search settings or INI keys…'}" value="${esc(query)}"><span class="badge">NEXT-LAUNCH SETTINGS</span></div><div class="tabs" aria-label="Setting categories">${[...window.GOTVR_CATEGORIES,RAW].map(c=>`<button data-category="${c}" aria-pressed="${c===category&&(!query||c===RAW)}">${c}</button>`).join('')}</div><div id="setting-rows">${settingRows()}</div>${category===RAW?'':savebar()}</div>`;}
 
   // ---------------------------------------------------------------- controls
-  const DIAGRAM_JOBS={LX:'Heal · item wheel',LY:'Quick attack',LM:'Pause menu',RA:'Jump',RB:'Dodge',LT:'Focus · standoff',RT:'Interact · heavy attack',LG:'Grab (bow, sheath)',RG:'Grab (katana, arrows)',LS:'Move · click: sprint',RS:'Turn · click: crouch'};
+  const DIAGRAM_JOBS={LX:'Heal · item wheel',LY:'Assassinate',LM:'Pause menu',RA:'Jump',RB:'Dodge',LT:'Focus · standoff',RT:'Interact · heavy attack',LG:'Grab (bow, sheath)',RG:'Grab (katana, arrows)',LS:'Move · click: sprint',RS:'Turn · click: crouch'};
   function controllerDiagram(sc){
     const L=sc.labels;
     const ctl=(x,mirror)=>`<g transform="translate(${x} 70)${mirror?' scale(-1 1) translate(-150 0)':''}"><ellipse cx="75" cy="70" rx="70" ry="74" stroke="#bcb79b" stroke-width="3" fill="none"/><path d="M33 88 Q22 66 40 51 Q70 32 108 55 Q124 74 112 99 L100 245 Q78 278 52 250Z" fill="url(#cg)" stroke="#a0ad8c" stroke-width="1.4"/><ellipse cx="68" cy="80" rx="18" ry="20" fill="#111b15" stroke="#a0ad8c"/><circle cx="96" cy="112" r="9" fill="#1b251d" stroke="#a0ad8c"/><circle cx="66" cy="126" r="9" fill="#1b251d" stroke="#a0ad8c"/><rect x="40" y="56" width="10" height="6" rx="3" fill="#1b251d" stroke="#a0ad8c"/><path d="M44 155L50 212M104 150L99 192" stroke="#c7b784" stroke-width="4"/></g>`;
@@ -483,7 +484,7 @@
     const h=headset(),sc=scheme(),hostOld=sc.needsNewHost&&inst?.installation&&!inst.installation.hostFrameLayout;
     const stanceOn=(draft.stance_special||'0')==='1';
     const jobs=Object.entries(window.GOTVR_BUTTON_JOBS).map(([k,j])=>`<div class="control-row"><p><kbd>${esc(sc.labels[k])}</kbd></p><p>${esc(j)}</p></div>`).join('')+`<div class="control-row"><p><kbd>${esc(sc.labels.LSC)}</kbd> + <kbd>${esc(sc.labels.RSC)}</kbd></p><p>Ghost Stance (when the meter is full)</p></div>`;
-    const sections=window.GOTVR_CONTROLS.map(sec=>`<details class="addons guide" ${sec.id==='basics'?'open':''}><summary>${esc(sec.title)} <small>${sec.items.length} ${sec.items.length===1?'move':'moves'}</small></summary>${sec.intro?`<p class="guide-intro">${esc(sec.intro)}</p>`:''}${sec.items.map(([t,d])=>{const st=/^Stance specials/.test(t)?` <span class="badge">${stanceOn?'ON IN YOUR INI':'OFF'}</span>`:'';return `<div class="control-row guide-row"><p><b>${esc(t)}</b>${st}</p><p>${fill(d,sc)}</p></div>`;}).join('')}</details>`).join('');
+    const sections=window.GOTVR_CONTROLS.map(sec=>`<details class="addons guide" ${sec.id==='basics'?'open':''}><summary>${esc(sec.title)} <small>${sec.items.length} ${sec.items.length===1?'move':'moves'}</small></summary>${sec.intro?`<p class="guide-intro">${esc(sec.intro)}</p>`:''}${sec.items.map(([t,d])=>{const st=/^Stance specials/.test(t)?` <span class="badge">${stanceOn?'ON IN YOUR INI':'OFF'}</span>`:/^Pause menu by gesture/.test(t)?` <span class="badge">${(draft.menu_gesture||'0')==='1'?'ON IN YOUR INI':'OFF'}</span>`:'';return `<div class="control-row guide-row"><p><b>${esc(t)}</b>${st}</p><p>${fill(d,sc)}</p></div>`;}).join('')}</details>`).join('');
     return header('LEARN THE WAY','Let instinct become movement.','Every control in GoTVR, shown with the buttons of your own headset.')+`<div class="page-body"><div class="toolbar">${headsetField('')}<span class="badge">${esc(sc.name.toUpperCase())}</span>${headsetChoice()==='auto'&&det?`<span class="badge" title="${esc(det.evidence)}">DETECTED</span>`:''}</div>
       ${h?'':'<p class="note">No headset detected yet. Showing the Meta Touch layout; choose your headset above.</p>'}
       <p class="note">${esc(sc.note)}</p>${hostOld?'<p class="note warn">Your installed GoTVRHost predates this layout. Until the next mod build is installed, SteamVR\'s own mapping applies: the Index trackpad press does not open the menu yet, and the Steam Frame controller works through SteamVR\'s Touch emulation.</p>':''}

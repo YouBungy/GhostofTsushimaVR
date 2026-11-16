@@ -96,6 +96,10 @@ typedef u64(WINAPI *FG)(u64, u64, u64, u64);
 // xr=4: during the frozen (right-eye) tick the game must not consume a pad change it cannot act on -> it is shown
 // the previous state again and sees the change one tick later, on the next simulated (left-eye) tick.
 static std::atomic<int> g_freezeNow{0};
+// 0.22.244 (owner, 16 Nov: "fix AER with those native patches"): the two fixes of the same-frame right render, for alternate-eye's frozen right tick, which has
+// the same zero effects step - the wind update repeats the left tick's step (stereo_aer_wind_fix, 1; see windfix) and the view set-up gets the left tick's own
+// effects time step instead of zero (stereo_aer_view_step, 1; see hFrameView). Read only, no key written. NOT YET SEEN IN THE HEADSET.
+static std::atomic<int> g_aerWindFix{1}, g_aerViewStep{1}; static std::atomic<u64> g_aerViewStepN{0}; static float g_aerTickDt = 0.0f;
 static u8 g_padLast[2][4][16]; static bool g_padHave[2][4];
 static bool g_playFlat = false;   // 0.18.24 play_mode=flat
 static bool g_diagnosticTest = false; // Dedicated, non-overlapping activity recorder keys.
@@ -716,7 +720,7 @@ static void loadConfig() {
            fade. Bars that are in the 3D picture / the camera's own letterbox are already as large as the view. 0 = as before. */
         { wchar_t t[8]; if (!GetPrivateProfileStringW(L"gotvr", L"ui_cutscene_full_needs_hud_bars", L"", t, 8, ini)) WritePrivateProfileStringW(L"gotvr", L"ui_cutscene_full_needs_hud_bars", L"1", ini); }
         { wchar_t t[16]; if (!GetPrivateProfileStringW(L"gotvr", L"cutscene_bars_scale", L"", t, 16, ini)) WritePrivateProfileStringW(L"gotvr", L"cutscene_bars_scale", L"1.5", ini); GetPrivateProfileStringW(L"gotvr", L"cutscene_bars_scale", L"1.5", t, 16, ini); const float v = (float)_wtof(t); g_lbScale = v >= 1.0f && v <= 4.0f ? v : 1.5f; }
-        g_cineHudOnly = GetPrivateProfileIntW(L"gotvr", L"ui_cutscene_full_needs_hud_bars", 1, ini) ? 1 : 0; g_eyeFlashIni = GetPrivateProfileIntW(L"gotvr", L"debug_eye_flash", 1, ini) ? 1 : 0; g_eyeFlashPicIni = GetPrivateProfileIntW(L"gotvr", L"debug_eye_flash_pictures", 1, ini) ? 1 : 0; g_windFix = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_wind_fix", 1, ini) ? 1 : 0; g_viewStep = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_view_step", 1, ini) ? 1 : 0; g_shadowOwner = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_shadow_owner", 0, ini) ? 1 : 0;   /* 0.22.230 read only (no key written) */   /* 0.22.227 read only (no key is written): 0 turns the EYE FLASH watch off */ logf("UI: a cutscene's HUD over the whole view %s (ui_cutscene_full_needs_hud_bars %d)", g_cineHudOnly ? "only while the HUD image itself shows bars or a fade - otherwise it stays the panel" : "always", g_cineHudOnly); }
+        g_cineHudOnly = GetPrivateProfileIntW(L"gotvr", L"ui_cutscene_full_needs_hud_bars", 1, ini) ? 1 : 0; g_eyeFlashIni = GetPrivateProfileIntW(L"gotvr", L"debug_eye_flash", 1, ini) ? 1 : 0; g_eyeFlashPicIni = GetPrivateProfileIntW(L"gotvr", L"debug_eye_flash_pictures", 1, ini) ? 1 : 0; g_windFix = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_wind_fix", 1, ini) ? 1 : 0; g_aerWindFix = GetPrivateProfileIntW(L"gotvr", L"stereo_aer_wind_fix", 1, ini) ? 1 : 0; g_aerViewStep = GetPrivateProfileIntW(L"gotvr", L"stereo_aer_view_step", 1, ini) ? 1 : 0; g_viewStep = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_view_step", 1, ini) ? 1 : 0; g_shadowOwner = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_shadow_owner", 0, ini) ? 1 : 0;   /* 0.22.230 read only (no key written) */   /* 0.22.227 read only (no key is written): 0 turns the EYE FLASH watch off */ logf("UI: a cutscene's HUD over the whole view %s (ui_cutscene_full_needs_hud_bars %d)", g_cineHudOnly ? "only while the HUD image itself shows bars or a fade - otherwise it stays the panel" : "always", g_cineHudOnly); }
         { auto fv = [&](const wchar_t *k, const wchar_t *d, float lo, float hi, float dv) { wchar_t t[32]; if (!GetPrivateProfileStringW(L"gotvr", k, L"", t, 32, ini)) WritePrivateProfileStringW(L"gotvr", k, d, ini); GetPrivateProfileStringW(L"gotvr", k, d, t, 32, ini); const float v = (float)_wtof(t); return std::isfinite(v) && v >= lo && v <= hi ? v : dv; };
           g_reinFwdCm = fv(L"fp_ride_rein_fwd_cm", L"3", -15.0f, 15.0f, 3.0f); g_reinDownCm = fv(L"fp_ride_rein_down_cm", L"3", -15.0f, 15.0f, 3.0f); }   /* 0.22.52 */
         g_fp.armsRaised = GetPrivateProfileIntW(L"gotvr", L"arms_game_when_raised", 2, ini); if (g_fp.armsRaised < 0 || g_fp.armsRaised > 2) g_fp.armsRaised = 2; g_fp.armsRiding = GetPrivateProfileIntW(L"gotvr", L"arms_game_when_riding", 0, ini) == 0;
@@ -3297,23 +3301,27 @@ static void psysReport() { psyssub::report(); }
 // stereo_sf_wind_fix 0 / near.txt windfix 0 = as before.
 namespace windfix {
 using Fn = void (*)(u8 *); static Fn o = nullptr; static u8 lPrev[0xA4], lCur[0xA4]; static bool lOk = false; static std::atomic<u64> nLeft{0}, nRight{0}, nOff{0};
-static std::atomic<u64> nLeftStill{0}, nRightStill{0}, nRightCurSame{0}, nOffStill{0};   // calls that ended with the previous block equal to the current one (no wind motion); right calls whose current block equals the left render's
+static std::atomic<u64> nFrozen{0};   /* 0.22.244 of the right updates with the fix: alternate-eye's frozen ticks */ static std::atomic<u64> nLeftStill{0}, nRightStill{0}, nRightCurSame{0}, nOffStill{0};   // calls that ended with the previous block equal to the current one (no wind motion); right calls whose current block equals the left render's
 static void stats() { static u64 last = 0, a0 = 0, b0 = 0, c0 = 0, d0 = 0, e0 = 0, f0 = 0, g0 = 0; const u64 now = GetTickCount64(); if (now - last < 10000) return; last = now;
     const u64 a = nLeft, b = nLeftStill, c = nRight, d = nRightStill, e = nRightCurSame, f = nOff, g = nOffStill;
-    if (a - a0) logf("   WIND/10s: left updates %llu (previous = current, no wind motion: %llu) | right with the fix %llu (no wind motion %llu, current block equal to the left render's %llu) | right as before %llu (no wind motion %llu) | stereo_sf_wind_fix %d",
-        (unsigned long long)(a - a0), (unsigned long long)(b - b0), (unsigned long long)(c - c0), (unsigned long long)(d - d0), (unsigned long long)(e - e0), (unsigned long long)(f - f0), (unsigned long long)(g - g0), g_windFix.load());
+    static u64 h0 = 0, i0 = 0; const u64 hh = nFrozen, ii = g_aerViewStepN;
+    if (a - a0) logf("   WIND/10s: left updates %llu (previous = current, no wind motion: %llu) | right with the fix %llu (no wind motion %llu, current block equal to the left render's %llu) | right as before %llu (no wind motion %llu) | stereo_sf_wind_fix %d | alternate-eye: frozen right ticks with the wind fix %llu (stereo_aer_wind_fix %d), view set-ups with the left tick's effects step %llu (stereo_aer_view_step %d, step %.4f s)",
+        (unsigned long long)(a - a0), (unsigned long long)(b - b0), (unsigned long long)(c - c0), (unsigned long long)(d - d0), (unsigned long long)(e - e0), (unsigned long long)(f - f0), (unsigned long long)(g - g0), g_windFix.load(), (unsigned long long)(hh - h0), g_aerWindFix.load(), (unsigned long long)(ii - i0), g_aerViewStep.load(), (double)g_aerTickDt);
+    h0 = hh; i0 = ii;
     a0 = a; b0 = b; c0 = c; d0 = d; e0 = e; f0 = f; g0 = g; }
 static void h(u8 *obj) {
     if (obj != g_base + 0x1498970 || !readable(obj + 0x2F0, 0x148)) { o(obj); return; }
-    if (g_zPhase.load() != 1) { o(obj); memcpy(lPrev, obj + 0x394, 0xA4); memcpy(lCur, obj + 0x2F0, 0xA4); lOk = true; nLeft++; if (!memcmp(lPrev, lCur, 0xA4)) nLeftStill++; stats(); return; }   // the tick's own (left) update: the blocks it ended with
-    if (!g_windFix.load(std::memory_order_relaxed) || !lOk || (g_sfClockKeep.load() & 8)) { nOff++; o(obj); if (!memcmp(obj + 0x394, obj + 0x2F0, 0xA4)) nOffStill++; return; }
+    const bool frozen = g_freezeNow.load(std::memory_order_relaxed) != 0 && g_zPhase.load() < 0;   // 0.22.244 alternate-eye's frozen right tick: the same clock as the same-frame right render (dt 1e-4, the effects steps zero)
+    if (g_zPhase.load() != 1 && !frozen) { o(obj); memcpy(lPrev, obj + 0x394, 0xA4); memcpy(lCur, obj + 0x2F0, 0xA4); lOk = true; nLeft++; if (!memcmp(lPrev, lCur, 0xA4)) nLeftStill++; stats(); return; }   // the tick's own (left) update: the blocks it ended with
+    if (!(frozen ? g_aerWindFix.load(std::memory_order_relaxed) : g_windFix.load(std::memory_order_relaxed)) || !lOk || (!frozen && (g_sfClockKeep.load() & 8)) || (frozen && (g_frozenKeep.load() & 8))) { nOff++; o(obj); if (!memcmp(obj + 0x394, obj + 0x2F0, 0xA4)) nOffStill++; return; }
+    if (frozen) nFrozen++;
     memcpy(obj + 0x2F0, lPrev, 0xA4);   // what this call copies into its previous block
     o(obj); nRight++; if (!memcmp(obj + 0x394, obj + 0x2F0, 0xA4)) nRightStill++; if (!memcmp(obj + 0x2F0, lCur, 0xA4)) nRightCurSame++;
 }
 static void install() {
     static const Sig fn{"wind update", 0x65BFE0, "48 8B C4 48 89 58 18 48 89 68 20 56 57 41 56 48 81 EC C0 00 00 00 0F 10"};
     const MH_STATUS st = checkSig(fn) ? MH_CreateHook(g_base + fn.rva, (void *)h, (void **)&o) : MH_ERROR_NOT_EXECUTABLE;
-    logf("WIND FIX: the right render's wind update repeats the left render's step - hook %s (stereo_sf_wind_fix %d)", MH_StatusToString(st), g_windFix.load());
+    logf("WIND FIX: the right render's wind update repeats the left render's step - hook %s (stereo_sf_wind_fix %d) | alternate-eye's frozen right tick the same (stereo_aer_wind_fix %d), and its view set-up gets the left tick's effects time step (stereo_aer_view_step %d)", MH_StatusToString(st), g_windFix.load(), g_aerWindFix.load(), g_aerViewStep.load());
 }
 }
 // 0.22.231 the right render's view set-up (second-half step 36, 5A07F0) gets the tick's own effects time step instead of zero.
@@ -3510,7 +3518,7 @@ static void hGameTickBody() {
     if (!freeze && g_afw.load() && S && S->afwOn) afwPace();   // 0.22.56 one AFW render per headset frame
     const u64 tC = afwt::us(); afwt::paceUs += tC - tB; afwt::mx(afwt::paceMax, tC - tB);
     if (freeze) fp::hlock::frozenSet();   // 0.22.116e the held models at the hand as drawn before the frozen tick remakes them
-    if (freeze) { memcpy(saved, clk, sizeof saved); clk[2] = 0; clk[6] = 0; clk[0xe] = 0; clk[0x12] = 0; g_lockGame = true; g_freezeNow = 1; g_frozenTicks++; }
+    if (freeze) { memcpy(saved, clk, sizeof saved); g_aerTickDt = saved[0x12]; clk[2] = 0; clk[6] = 0; clk[0xe] = 0; clk[0x12] = 0; g_lockGame = true; g_freezeNow = 1; g_frozenTicks++; }
     else g_simTicks++;
     if (!freeze) dlss::jit::tickStart(g_pairPhase);   // 0.22.77 dlss_jitter_pairs 3: this eye's row before the game's tick reads it
     if (!freeze && g_afw.load()) prepareEarlyPose(); else g_earlyPacketValid=false;
@@ -19306,7 +19314,11 @@ static void hFrameView(void *frame) {
     u64 a = camA();
     if (frameCtr() == g_curFrame) c_slot43BeforeFV++; else c_slot43AfterFV++;
     if (g_cfg.xr == 1 || g_cfg.xr == 2 || g_cfg.xr == 3 || g_cfg.xr == 4) { g_runEye = 0; if (isCam(a)) hSlot43((void *)a); }
-    { const LONGLONG a0 = tsp::eye >= 0 ? tsp::q() : 0; oFrameView(frame); if (tsp::eye >= 0) { const LONGLONG a1 = tsp::q(); if (!tsp::fv0) tsp::fv0 = a0; tsp::fv1 = a1; tsp::acc[tsp::eye][2] += (u64)(a1 - a0); } }   // 0.22.158 S1
+    // 0.22.244 alternate-eye's frozen right tick: the view set-up with the left tick's own effects time step (as the same-frame right render's step 36 since 0.22.231 -
+    // with zero the game marks this view "time is stopped", which the left view never is). Only for this call; the frozen tick's clock stays as it was
+    float *ckA = (float *)(g_base + RVA_CLOCK); const bool aerVs = g_freezeNow.load(std::memory_order_relaxed) != 0 && g_zPhase.load() < 0 && g_aerViewStep.load(std::memory_order_relaxed) != 0 && g_aerTickDt > 0.0f && g_aerTickDt < 0.5f && GetCurrentThreadId() == t_tick; const float ck18 = aerVs ? ckA[18] : 0.0f;
+    if (aerVs) { ckA[18] = g_aerTickDt; g_aerViewStepN.fetch_add(1, std::memory_order_relaxed); }
+    { const LONGLONG a0 = tsp::eye >= 0 ? tsp::q() : 0; oFrameView(frame); if (aerVs) ckA[18] = ck18; if (tsp::eye >= 0) { const LONGLONG a1 = tsp::q(); if (!tsp::fv0) tsp::fv0 = a0; tsp::fv1 = a1; tsp::acc[tsp::eye][2] += (u64)(a1 - a0); } }   // 0.22.158 S1
     u8 *f = (u8 *)frame;
 #ifdef GOTVR_ISOLATED_VR_TEST
     {
@@ -28531,8 +28543,12 @@ extern "C" __declspec(dllexport) int GoTVR_SelfTest(const wchar_t *exePath) {
         tNow += 10; vrin::build(g, true); ok &= g.bRightTrigger == 0 && g.sThumbRX > 20000;   // 0.22.120 a trigger already held as the menu opens sends nothing
         push([&] { fake.hand[1].trigger = 0.0f; }); tNow += 10; vrin::build(g, true); push([&] { fake.hand[1].trigger = 0.5f; });
         tNow += 10; vrin::build(g, true); ok &= g.bRightTrigger > 120 && g.sThumbRX > 20000;   // menus: plain pad (stick raw, trigger analog) - a new pull
-        { bool my = true; push([&] { fake.hand[0].buttons |= GV_BTN_PRIMARY; }); tNow += 10; vrin::build(g, true); my &= (g.wButtons & vrin::XB_Y) != 0;   // 0.18.81 menus: Quest X = Triangle (fast travel)
-          push([&] { fake.hand[0].buttons &= ~GV_BTN_PRIMARY; }); tNow += 10; vrin::build(g, true); my &= !(g.wButtons & vrin::XB_Y); if (!my) logf("   menu fast travel (Quest X = Y) FAIL"); ok &= my; }
+        { bool my = true; push([&] { fake.hand[0].buttons |= GV_BTN_PRIMARY; }); tNow += 10; vrin::build(g, true); my &= (g.wButtons & vrin::XB_X) != 0 && !(g.wButtons & vrin::XB_Y);   // 0.22.244 menus: Quest X = the game's X (0.18.81 had Triangle there)
+          push([&] { fake.hand[0].buttons &= ~GV_BTN_PRIMARY; }); tNow += 10; vrin::build(g, true); my &= !(g.wButtons & (vrin::XB_X | vrin::XB_Y));
+          { const int yq = vrin::yQuiet.load(); const u64 yqa = vrin::yQuietAt.load(); vrin::yQuiet = 1; vrin::yQuietAt = 0;   // the quiet flag left on from gameplay must not silence Y in a menu
+            push([&] { fake.hand[0].buttons |= GV_BTN_SECONDARY; }); tNow += 10; vrin::build(g, true); my &= (g.wButtons & vrin::XB_Y) != 0 && !(g.wButtons & vrin::XB_X);   // Quest Y = the game's Y (fast travel)
+            push([&] { fake.hand[0].buttons &= ~GV_BTN_SECONDARY; }); tNow += 10; vrin::build(g, true); my &= !(g.wButtons & (vrin::XB_X | vrin::XB_Y)); vrin::yQuiet = yq; vrin::yQuietAt = yqa; }
+          if (!my) logf("   menus: Quest X = X, Quest Y = Y (also with the gameplay quiet flag on) FAIL"); ok &= my; }
         tNow += 400; ok &= vrin::build(g, false) && g.wButtons == 0 && g.sThumbRX == 0 && g.bRightTrigger == 0;   // no new sample for 400 ms: neutral, still connected
         {   // 0.18.74 a fist never pulls the trigger: grip closed -> nothing until the trigger is let go; a half-closed grip waits 80 ms
             bool fz = true;

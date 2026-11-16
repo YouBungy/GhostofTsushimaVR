@@ -52,6 +52,31 @@ inline std::wstring hostManifest(const std::string &choice, const std::wstring &
     return L""; // auto: the loader's active runtime
 }
 
+// SteamVR as GoTVR's chosen runtime: started before the game when it is not running yet (owner, 16 Nov: "we need to make sure to launch
+// steamvr if it isn't already running if the runtime is selected in the launcher and the player clicks play").
+inline bool steamvrNeeded(const std::string &choice, bool vrserverRunning) { return choice == "steamvr" && !vrserverRunning; }
+inline bool steamvrRunning() { return win::processRunning(L"vrserver.exe"); }
+inline std::wstring steamvrStartup() {   // SteamVR's own starter, beside the manifest GoTVRHost uses
+    std::wstring steam = win::regString(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath");
+    std::wstring exe = steam.empty() ? L"" : win::join(steam, L"steamapps\\common\\SteamVR\\bin\\win64\\vrstartup.exe");
+    return !exe.empty() && win::isFile(exe) ? exe : L"";
+}
+// Asks SteamVR to start and waits until its server and compositor run (at most waitMs). Returns "started", "timeout" (asked, not
+// seen running in time - the game is launched anyway) or "failed" (it could not be asked).
+inline std::string startSteamVR(DWORD waitMs) {
+    const std::wstring exe = steamvrStartup();
+    HINSTANCE h = exe.empty() ? ShellExecuteW(nullptr, L"open", L"steam://rungameid/250820", nullptr, nullptr, SW_SHOWNORMAL)
+                              : ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, win::parent(exe).c_str(), SW_SHOWNORMAL);
+    if ((INT_PTR)h <= 32) return "failed";
+    const ULONGLONG t0 = GetTickCount64(); ULONGLONG serverAt = 0;
+    while (GetTickCount64() - t0 < waitMs) {
+        Sleep(250);
+        if (!serverAt && steamvrRunning()) serverAt = GetTickCount64();
+        if (serverAt && (win::processRunning(L"vrcompositor.exe") || GetTickCount64() - serverAt > 15000)) { Sleep(2000); return "started"; }   // the compositor is up: the headset was found
+    }
+    return serverAt ? "started" : "timeout";
+}
+
 inline std::wstring activeRuntime() {
     return win::regString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", L"ActiveRuntime");
 }
