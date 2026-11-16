@@ -47,8 +47,8 @@ window.GOTVR_SCHEMES = {
 };
 // What each canonical control does (summary for the diagram).
 window.GOTVR_BUTTON_JOBS = {
-  LX: 'Heal (tap) · item wheel (hold) · with a ranged weapon: bow ↔ blowgun',
-  LY: 'Assassinate when the game offers it (no quick attack) · in menus: the game\'s Y · with the bow: half bow ↔ long bow',
+  LX: 'Heal (tap) · item wheel (hold) · assassinate while the game offers it · with a ranged weapon: bow ↔ blowgun',
+  LY: 'Chain assassination while the game offers one (no quick attack) · in menus: the game\'s Y · with the bow: half bow ↔ long bow',
   LM: 'Pause menu',
   RA: 'Jump',
   RB: 'Dodge · holding a throwable: next item',
@@ -201,7 +201,7 @@ window.GOTVR_CONTROLS = [
   {id: 'items', title: 'Healing, items and gestures', items: [
     ['Heal', 'Tap {LX}.'],
     ['Item wheel', 'Hold {LX}, choose with {RS}, let go to confirm: Photo mode, Call horse, Play flute.'],
-    ['Assassinate', 'Press {LY} when the game offers an assassination; press it twice for a chain. {LY} does no quick attack: swing the katana for that.'],
+    ['Assassinate', 'While the game shows its assassination prompt, press {LX} to assassinate and {LY} for a chain assassination. {LX} neither heals nor opens the wheel while the prompt is up; {LY} does no quick attack: swing the katana for that.'],
     ['Guiding wind', 'Raise your right hand to the side of your head and pull {RT}.'],
     ['Objective and HUD', 'Raise your left hand to the side of your head and pull {LT}.'],
   ]},
