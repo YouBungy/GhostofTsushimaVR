@@ -472,7 +472,7 @@ static inline u64 chainAfterKill(u64 now, u64 lastPress, int ms) { return ms > 0
 // within 4 s of the assassination press) sends Triangle; a second tap within assassinate_double_ms (450) of the assassination press is remembered and sent as
 // Triangle (short presses, 3 at most) as soon as the chain is on offer. assassinate_y 0 = as before. NOT YET SEEN IN THE GAME: that the assassination prompt is
 // such a prompt - the ASSN log lines and the flat diagnostic marks (numpad 7 / Ctrl+numpad 7) answer it.
-static std::atomic<u64> assnOfferUntil{0}, assnChainUntil{0}, assnPressAt{0}, assnTarget{0}, assnPressTarget{0}, nAssnY{0}, nAssnChain{0}, nAssnDouble{0}; static std::atomic<int> assnOn{1}, assnDoubleMs{450};
+static std::atomic<int> assnWhy{0};   /* 0.22.245 a Y press that sent nothing: the game thread lists what is on the canvas (gotvr.cpp wui::assn) */ static std::atomic<u64> assnOfferUntil{0}, assnChainUntil{0}, assnPressAt{0}, assnTarget{0}, assnPressTarget{0}, nAssnY{0}, nAssnChain{0}, nAssnDouble{0}; static std::atomic<int> assnOn{1}, assnDoubleMs{450};
 struct AssnY { u64 lastAssn = 0, wantUntil = 0, pulseUntil = 0, nextPulse = 0; int pulses = 0, cur = 0; bool dbl = false, pulsed = false;
     // one pad build: down / edge = the left Y; offer / chain = what the game offers now. Returns 0 nothing of its own, 1 the assassination (the button's usual output), 2 Triangle
     int step(bool down, bool edge, bool offer, bool chain, u64 now, int dblMs) { dbl = false; pulsed = false;
@@ -685,7 +685,7 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
         if (aOn && ay.pulsed) { if (!bowHeld.load()) animHold(1); const u64 n = ++nAssnChain; if (n <= 40) logf("controls: the double tap -> Triangle (the chain assassination, press %d of 3 at most; %s)", ay.pulses, oldChain ? "your kill's window" : "the game's prompt on another enemy"); }
         if (ar == 2 || (secNow && oldChain)) { g.wButtons |= XB_Y; if (secEdge) { nChainY++; logf("controls: the assassinate button -> Triangle (the chain assassination, %s)", oldChain ? "your kill's window" : "the game's prompt on another enemy"); } }
         else if (secNow && ctxFlat) apply(cfg.menuLSecondary.m & ~(u32)(OX_WHEEL | OX_HUD | OX_RECENTER | OX_ANIM | OX_ANIMS), g);   // 0.22.244 a menu / the map: Quest Y = the game's Y
-        else if (secNow) { if (!quietLeftSecondary || ar == 1) apply(cfg.out[C_LSECONDARY].m, g); else if (secEdge) { const u64 n = ++nYQuiet; if (n <= 20) logf("controls: the left Y button -> nothing (the game offers no assassination; assassinate_y_only / katana_y_attack 0) (%llu so far)", (unsigned long long)n); } }
+        else if (secNow) { if (!quietLeftSecondary || ar == 1) apply(cfg.out[C_LSECONDARY].m, g); else if (secEdge) { assnWhy = 1; const u64 n = ++nYQuiet; if (n <= 20) logf("controls: the left Y button -> nothing (the game offers no assassination; assassinate_y_only / katana_y_attack 0) (%llu so far)", (unsigned long long)n); } }
         secW = secNow; } if (btn(0, GV_BTN_MENU)) apply(cfg.out[C_LMENU].m, g);
     if (btn(1, GV_BTN_PRIMARY)) apply(cfg.out[C_RPRIMARY].m, g); if (btn(1, GV_BTN_SECONDARY)) apply(cfg.out[C_RSECONDARY].m, g); if (btn(1, GV_BTN_MENU)) apply(cfg.out[C_RMENU].m, g);
     {   // 0.18.9: press edges of outputs that hand Jin's arms to the game's animation (anim / anim_short)

@@ -21397,7 +21397,7 @@ static bool aliveC(u8 *c) { u64 vt = 0; if (!c || ((u64)c & 7) || !cpyMem(&vt, c
     if (!vtOk(f, 6) || f[0] != 0xB8 || f[5] != 0xC3) return false; const int k = *(const int *)(f + 1); float hp = 0; return (k == 14 || k == 16) && cpyMem(&hp, c + 0x1974, 4) && hp > 0.0f; }
 static float rdF3C(const u8 *m, float *p) { float M[16]; if (!m || !cpyMem(M, m + 0x150, 64)) return 0; p[0] = M[12]; p[1] = M[13]; p[2] = M[14]; return std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]) ? 1.0f : 0.0f; }
 static u64 vtHealth = 0, vtAware = 0; static std::atomic<u64> nPub{0}, nPubEl{0}, nMissAnchor{0}, nMissEnemy{0}, nNoMap{0}; static u64 vtMapIcon = 0;   // 0.22.89 CMapIconMarker (kind 11: the anchor rule is not known yet - tabled in VR, not placed)
-static std::atomic<u64> nCapped{0}, nFar{0}, nHbLinked{0}, nHbMapped{0}, nHbPub{0}, nNotKnown{0}, nOnBody{0}, nOnOther{0}, nHbFar{0};   /* 0.22.237 markers on another world object / far health bars at the limit */ static volatile u64 unkVt[12]; static volatile LONG unkN[12];   /* 0.22.236 the canvas classes the placement does not know, counted by class for the 10 s line */ static std::atomic<u64> nIconEdgeCut{0}, nIconWp{0};   /* 0.22.91 */   // 0.22.89 (docs/WORLD_UI_ICONS_AND_HEALTHBARS.md 1.4) the rest of the chain
+static std::atomic<u64> nCapped{0}, nFar{0}, nHbLinked{0}, nHbMapped{0}, nHbPub{0}, nNotKnown{0}, nOnBody{0}, nOnOther{0}, nHbFar{0};   /* 0.22.237 markers on another world object / far health bars at the limit */ static volatile u64 unkVt[12]; static volatile LONG unkN[12];   /* 0.22.236 the canvas classes the placement does not know, counted by class for the 10 s line */ static std::atomic<u64> nIconFallback{0};   /* 0.22.245 map icons placed by iconFallback */ static std::atomic<u64> nIconEdgeCut{0}, nIconWp{0};   /* 0.22.91 */   // 0.22.89 (docs/WORLD_UI_ICONS_AND_HEALTHBARS.md 1.4) the rest of the chain
 struct Assoc { u64 el; u8 *en; u64 at; }; static Assoc asc[64]; static std::atomic<u64> nAssoc{0}, nNoAssoc{0}; static float aboveH = 30.0f, aboveA = 55.0f;
 typedef void (*FnWM)(u8 *); static FnWM oWM = nullptr; static bool hooked = false, tried = false; static u64 vtPrompt = 0; static u64 vtAction = 0;   /* 0.22.236 CStepActionMarker (class 58) */ static void cfgLoad();
 // 0.22.238 (owner, 15 Nov after build 237: "the crawl under UI, grapple UI, and horse mounting UI was not rendered world-locked"; his log: the crawl prompt
@@ -21431,7 +21431,7 @@ static void note(u8 *o) {
     if (!g_playFlat) { const u64 vt = *(const u64 *)o; if (!vtKnown(vt)) { nNotKnown++; for (int q = 0; q < 12; q++) { const u64 c = unkVt[q]; if (c == vt) { InterlockedIncrement(&unkN[q]); break; } if (!c) { unkVt[q] = vt; unkN[q] = 1; break; } } return; } }
     if (!g_playFlat && vtPrompt && *(const u64 *)o == vtPrompt && o[0x849]) { u8 *nm = *(u8 **)(o + 0x7F8); if (nm && !((u64)nm & 7) && readable(nm, 0x190) && fp::classId(nm) == 16) { g_horseNamed = (u64)nm; g_horseNamedAt = GetTickCount64(); } }   // 0.22.238 the horse the mount prompt names (the mount's black, bodyStep)
     alignas(16) float gw[4] = {0.0f, 0.0f, 0.0f, 0.0f}; LONG gok = 0;   // 0.22.238 the game's own anchor for this marker (see Seen)
-    if (!g_playFlat && mkPos && wGameAnchor) { const u64 vt = *(const u64 *)o; if (((vtPrompt && vt == vtPrompt) || xRowOf(vt) >= 0) && *(const u64 *)(vt + 67 * 8) == (u64)(void *)mkPos && o[0x849]) {
+    if (!g_playFlat && mkPos && wGameAnchor) { const u64 vt = *(const u64 *)o; if (((vtPrompt && vt == vtPrompt) || xRowOf(vt) >= 0 || (vtMapIcon && vt == vtMapIcon)) && *(const u64 *)(vt + 67 * 8) == (u64)(void *)mkPos && o[0x849]) {   /* 0.22.245 map icons too (the fallback of iconFallback) */
             mkPos(o, gw); gok = (std::isfinite(gw[0] + gw[1] + gw[2]) && (fabsf(gw[0]) > 1.0f || fabsf(gw[1]) > 1.0f)) ? 1 : 0; } }
     const u64 k = (u64)o, tn = GetTickCount64(); const u32 h0 = (u32)((k * 0x9E3779B97F4A7C15ull) >> 54) & (NSEEN - 1);
     // 0.22.52 (owner: "can you fix the health bars using last session's log?"; u0251: 565-1024 health-bar objects a 10 s seen by this routine, 0 offered for
@@ -21487,13 +21487,34 @@ static void hexRows(const char *tag, u64 o, int len) { static u8 b[0x900]; if (l
 static bool isOffer(u64 vt) { return vt && (vt == vtPrompt || (vtAction && vt == vtAction)); }   // 0.22.236 a prompt, or an action marker (CStepActionMarker, class 58) - which of the two the assassination's is, the log says
 static int clsOfVt(u64 vt) { const u8 *f = nullptr; if (!vt || !vtOk((void *)vt, 0x28) || !cpyMem(&f, (const void *)(vt + 0x20), 8) || !vtOk(f, 6) || f[0] != 0xB8 || f[5] != 0xC3) return -1; return *(const int *)(f + 1); }
 static int clsOfObj(u64 o) { u64 vt = 0; return o && !(o & 7) && cpyMem(&vt, (const void *)o, 8) ? clsOfVt(vt) : -1; }
+// 0.22.245 (owner, 16 Nov, build 244: "Y to assassinate / chain assassinate didn't work - the prompt appeared but Y didn't do anything"; his log: no offer in
+// the whole session, and the one prompt on the canvas at his first two Y presses named a CInteract (class 206), never a person). The assassination's prompt
+// names the enemy's interact. Its person: a pointer inside the interact's first 0x400 bytes to a living person (class 14) other than Jin - a hostile one
+// first - or, failing that, the living hostile person of the combat registry within 2.5 m (level) of the prompt's own anchor. Only for the interact
+// classes (CInteract 206, CSharedInteract 207). Remembered per interact for 500 ms. NOT YET SEEN IN THE GAME.
+static u64 interactOwner(u64 ob, const Seen &sn, u8 *hero, const float *jp, u64 now, int *how) {
+    const int cls = clsOfObj(ob); if (cls != 206 && cls != 207) return 0;
+    struct Memo { u64 ob, own, at; int how; }; static Memo memo[6]; for (auto &m : memo) if (m.ob == ob && now - m.at < 500) { if (how) *how = m.how; return m.own && aliveC((u8 *)m.own) ? m.own : 0; }
+    const float s = g_cfg.unitsPerM * 0.01f; u64 own = 0; int hw = 0;
+    { static u64 b[0x80]; int n = 0x80; if (!cpyMem(b, (const void *)ob, 0x400)) { n = 0x30; if (!cpyMem(b, (const void *)ob, 0x180)) n = 0; }
+      u64 any = 0; for (int i = 1; i < n && !own; i++) { const u64 c = b[i]; if (!c || (c & 7) || c == ob || (u8 *)c == hero || c < 0x10000 || (c >> 47)) continue; if (!aliveC((u8 *)c) || clsOfObj(c) != 14) continue;
+          const int at = cbt::attitude((u8 *)c, hero); if (at == 2 || at < 0) own = c; else if (!any) any = c; }
+      if (own) hw = 1; (void)any; }
+    if (!own && sn.wok) { const float a[3] = {sn.wx, sn.wy, sn.wz}; float bd = 250.0f;
+        for (int i = 0; i < cbt::NR; i++) { u8 *e = cbt::reg[i]; if (!e || e == hero || !cbt::alive(e) || fp::classId(e) != 14 || !cbt::hostile(i)) continue; float p[3]; if (!rdF3C(e, p)) continue;
+            const float dx = (p[0] - a[0]) / s, dy = (p[1] - a[1]) / s, dz = (a[2] - p[2]) / s, d = sqrtf(dx * dx + dy * dy); if (d < bd && dz > -100.0f && dz < 300.0f) { bd = d; own = (u64)e; } }
+        if (own) hw = 2; }
+    int k = 0; for (int i = 1; i < 6; i++) if (memo[i].at < memo[k].at) k = i; memo[k] = {ob, own, now, hw}; if (how) *how = hw; (void)jp; return own; }
 static void describe(const char *why, u64 now, u8 *hero, const float *jp, bool dump) {
     const float s = g_cfg.unitsPerM * 0.01f; int paired = -1; cpyMem(&paired, hero + 0x39A0, 4); int np = 0;
     for (int i = 0; i < NSEEN; i++) { const u64 o = (u64)seen[i].obj; if (!o || !isOffer(seen[i].vt) || now - seen[i].at > 300) continue; np++;
         float cp[3] = {0, 0, 0}; cpyMem(cp, (const void *)(o + 0x180), 12); u8 ab[0x80]; memset(ab, 0, sizeof ab); cpyMem(ab, (const void *)(o + 0x7F0), sizeof ab); u64 ob; memcpy(&ob, ab + 8, 8);
         u64 ovt = 0; const int cls = ob && !(ob & 7) && cpyMem(&ovt, (const void *)ob, 8) ? clsOfVt(ovt) : -1; float hp = -1, p[3] = {0, 0, 0}, d = -1; if (cls >= 14 && cls <= 16) { cpyMem(&hp, (const void *)(ob + 0x1974), 4); if (rdF3C((u8 *)ob, p)) { const float dx = (p[0] - jp[0]) / s, dy = (p[1] - jp[1]) / s, dz = (p[2] - jp[2]) / s; d = sqrtf(dx * dx + dy * dy + dz * dz); } }
         logf("   ASSN %s: %s %p on the canvas at %.0f %.0f (seen %llu ms ago) - anchor object %p class %d%s, on-object flag %d%s", why, seen[i].vt == vtPrompt ? "prompt" : "action marker", (void *)o, cp[0], cp[1], (unsigned long long)(now - seen[i].at), (void *)ob, cls, (u8 *)ob == hero ? " (Jin)" : "", ab[0x70],
-             cls >= 14 && cls <= 16 ? "" : " - not a character"); if (cls >= 14 && cls <= 16) logf("   ASSN %s:    that character: health %.1f, %.1f m from Jin, its attitude to Jin %d (2 = hostile)", why, hp, d / 100.0f, cbt::attitude((u8 *)ob, hero));
+             cls >= 14 && cls <= 16 ? "" : " - not a character");
+        if (!(cls >= 14 && cls <= 16)) { const char *nm = wscan::clsName(cls); int hw = 0; const u64 own = ob && !(ob & 7) ? interactOwner(ob, seen[i], hero, jp, now, &hw) : 0; logf("   ASSN %s:    the named object is a %s; the game's own anchor for the prompt %s %.0f %.0f %.0f (Jin at %.0f %.0f %.0f); its living hostile person: %p (%s)", why, nm ? nm : "?", seen[i].wok ? "is" : "is not known -", (double)seen[i].wx, (double)seen[i].wy, (double)seen[i].wz, (double)jp[0], (double)jp[1], (double)jp[2], (void *)own, own ? (hw == 1 ? "a pointer inside it" : "nearest the anchor") : "none found");
+            if (dump && ob && !(ob & 7)) { static u64 dumpedOb[6]; static int nOb = 0; bool had = false; for (int q = 0; q < nOb; q++) if (dumpedOb[q] == ob) had = true; if (!had && nOb < 6) { dumpedOb[nOb++] = ob; hexRows("ASSN NAMED", ob, 0x400); } } }
+        if (cls >= 14 && cls <= 16) logf("   ASSN %s:    that character: health %.1f, %.1f m from Jin, its attitude to Jin %d (2 = hostile)", why, hp, d / 100.0f, cbt::attitude((u8 *)ob, hero));
         if (dump) { bool had = false; for (int q = 0; q < nDumped; q++) if (dumpedPr[q] == o) had = true; if (!had && nDumped < 6) { dumpedPr[nDumped++] = o; hexRows("ASSN PROMPT", o, 0x900); } } }
     struct C { u64 vt; int n; u64 ex; float x, y; }; C c[48]; int nc = 0; for (int i = 0; i < NSEEN; i++) { const u64 o = (u64)seen[i].obj, vt = seen[i].vt; if (!o || !vt || isOffer(vt) || now - seen[i].at > 300) continue;
         int q = 0; for (; q < nc; q++) if (c[q].vt == vt) break; if (q == nc) { if (nc >= 48) continue; c[nc++] = {vt, 0, o, 0, 0}; float cp[3] = {0, 0, 0}; cpyMem(cp, (const void *)(o + 0x180), 12); c[q].x = cp[0]; c[q].y = cp[1]; } c[q].n++; }
@@ -21501,12 +21522,16 @@ static void describe(const char *why, u64 now, u8 *hero, const float *jp, bool d
     for (int q = 0; q < nc && k < (int)sizeof ln - 60; q++) k += snprintf(ln + k, sizeof ln - k, " %d(vt 0x%llX) x%d @%.0f,%.0f", clsOfVt(c[q].vt), (unsigned long long)(c[q].vt - (u64)g_base), c[q].n, c[q].x, c[q].y); logf("%s%s", ln, nc ? "" : " none"); }
 static void scan(u64 now) {
     if (now - lastScan < 60) return; lastScan = now; u8 *hero = fp::heroPtr(); float jp[3]; if (!vtPrompt || !hero || !rdF3C(hero, jp)) return; nScans++;
-    const float s = g_cfg.unitsPerM * 0.01f; const u64 pressAt = vrin::assnPressAt.load(), pressT = vrin::assnPressTarget.load(); u64 best = 0, bestPr = 0, other = 0; float bd = 1e30f; bool bestAct = false;
-    for (int i = 0; i < NSEEN; i++) { const u64 o = (u64)seen[i].obj; if (!o || !isOffer(seen[i].vt) || now - seen[i].at > 300) continue;
-        u64 ob = 0; if (!cpyMem(&ob, (const void *)(o + 0x7F8), 8) || !ob || (ob & 7) || (u8 *)ob == hero || !aliveC((u8 *)ob) || clsOfObj(ob) != 14) continue;   /* a person (CStep, class 14): not the horse (CHorse, 16) and its mount marker */ float p[3]; if (!rdF3C((u8 *)ob, p)) continue;
+    const float s = g_cfg.unitsPerM * 0.01f; const u64 pressAt = vrin::assnPressAt.load(), pressT = vrin::assnPressTarget.load(); u64 best = 0, bestPr = 0, other = 0; float bd = 1e30f; bool bestAct = false; int bestVia = 0;
+    for (int i = 0; i < NSEEN; i++) { const u64 o = (u64)seen[i].obj; if (!o || !isOffer(seen[i].vt) || now - seen[i].at > 300) continue; int viaNow = 0;
+        u64 ob = 0; if (!cpyMem(&ob, (const void *)(o + 0x7F8), 8) || !ob || (ob & 7) || (u8 *)ob == hero) continue;
+        if (!aliveC((u8 *)ob) || clsOfObj(ob) != 14) { int how = 0; const u64 own = interactOwner(ob, seen[i], hero, jp, now, &how); if (!own) continue; ob = own; viaNow = how; }   /* 0.22.245 the prompt names an interact (CInteract): the living hostile person it belongs to */   /* a person (CStep, class 14): not the horse (CHorse, 16) and its mount marker */
+        float p[3]; if (!rdF3C((u8 *)ob, p)) continue;
         const float dx = (p[0] - jp[0]) / s, dy = (p[1] - jp[1]) / s, dz = (p[2] - jp[2]) / s, d = sqrtf(dx * dx + dy * dy + dz * dz); if (d > 800.0f) continue;
-        if (pressT && ob != pressT && pressAt && now - pressAt < 4000) other = ob; if (d < bd) { bd = d; best = ob; bestPr = o; bestAct = seen[i].vt != vtPrompt; } }
+        if (pressT && ob != pressT && pressAt && now - pressAt < 4000) other = ob; if (d < bd) { bd = d; best = ob; bestPr = o; bestAct = seen[i].vt != vtPrompt; bestVia = viaNow; } }
     if (best) { vrin::assnTarget = best; vrin::assnOfferUntil = now + 250; } if (other) vrin::assnChainUntil = now + 250;
+    if (best && bestVia && !upSince) logf("ASSN: that prompt names an interact, not the person - its person found %s (0.22.245)", bestVia == 1 ? "by a pointer inside the interact" : "as the living hostile person nearest the prompt's own anchor");
+    if (vrin::assnWhy.exchange(0)) { static int nWhy = 0; if (nWhy < 10) { nWhy++; logf("ASSN: the left Y was pressed and the mod saw no offer (%s) - everything on the canvas right now follows (%d of 10)", best ? "an offer came up just after" : "none now either", nWhy); describe("Y PRESSED, NO OFFER", now, hero, jp, true); } }
     if (best && !upSince) { upSince = now; lastTarget = best; const u64 n = ++nUps; if (n <= 60 || g_assnDebug || g_diagnosticTest) { float hp = -1; cpyMem(&hp, (const void *)(best + 0x1974), 4);
             logf("ASSN: the game shows %s on a living character - %p on %p (class %d, health %.1f, %.1f m from Jin, attitude %d; 2 = hostile): the left Y is the assassination while it shows (%llu so far)", bestAct ? "an action marker (class 58)" : "a prompt (class 54)", (void *)bestPr, (void *)best, clsOfObj(best), hp, bd / 100.0f, cbt::attitude((u8 *)best, hero), (unsigned long long)n); }
         if (g_assnDebug) describe("OFFER", now, hero, jp, true); }
@@ -21541,7 +21566,7 @@ static void tick() {
         {   // 0.22.236 what stays in the HUD image, by class (the next icon that slides on the HUD panel is named here)
             char ln[640]; int k = 0; u64 tot = 0; ln[0] = 0; for (int q = 0; q < 12; q++) { const u64 vt = unkVt[q]; const LONG n = InterlockedExchange(&unkN[q], 0); if (!vt || n <= 0) continue; tot += (u64)n; if (k < 560) k += snprintf(ln + k, sizeof ln - (size_t)k, " %d(vt 0x%llX) x%ld", assn::clsOfVt(vt), (unsigned long long)(vt - (u64)g_base), (long)n); }
             const u64 ob = nOnBody.exchange(0); if (tot || ob) logf("WORLD UI/10s: canvas classes NOT placed in the world, class id (vtable rva) x placements:%s | elements put on a body on the ground %llu", ln[0] ? ln : " none", (unsigned long long)ob);
-            { const u64 oo = nOnOther.exchange(0), hf = nHbFar.exchange(0), ga = nGameAnchor.exchange(0), go = nGameAnchorOff.exchange(0); if (oo || hf || ga || go) logf("WORLD UI/10s: prompts / markers placed by the game's own anchor %llu (its answer off the map %llu) | by the class rules on another world object %llu | far health bars drawn at the limit in their enemy's direction %llu", (unsigned long long)ga, (unsigned long long)go, (unsigned long long)oo, (unsigned long long)hf); } } }
+            { const u64 oo = nOnOther.exchange(0), hf = nHbFar.exchange(0), ga = nGameAnchor.exchange(0), go = nGameAnchorOff.exchange(0), ifb = nIconFallback.exchange(0); if (oo || hf || ga || go || ifb) logf("WORLD UI/10s: prompts / markers placed by the game's own anchor %llu (its answer off the map %llu) | by the class rules on another world object %llu | far health bars drawn at the limit in their enemy's direction %llu | map icons the class rules could not place, placed by the fallback %llu", (unsigned long long)ga, (unsigned long long)go, (unsigned long long)oo, (unsigned long long)hf, (unsigned long long)ifb); } } }
       return; }
     struct E { u8 *e; float px[2]; }; E en[cbt::NR]; int ne = 0;   /* 0.22.90 every registered character (24 left the village's merchant out: the census read 0% beside a head while the anchor fit was 1 px) */ const float s = g_cfg.unitsPerM * 0.01f; u8 *hero = fp::heroPtr(); float jp[3] = {0, 0, 0}; const bool jOk = hero && rdF3C(hero, jp);
     for (int i = 0; i < cbt::NR && ne < cbt::NR; i++) { u8 *e = cbt::reg[i]; if (!e || !aliveC(e)) continue; float p[3]; if (!rdF3C(e, p)) continue; if (jOk) { const float dx = (p[0] - jp[0]) / s, dy = (p[1] - jp[1]) / s; if (dx * dx + dy * dy > 2500.0f * 2500.0f) continue; }
@@ -21619,7 +21644,7 @@ static void tick() {
 //    position (the enemy found by its projection, the height solved along it) - within 30 px, else it stays on the HUD.
 // world_ui = 0 turns it off; world_ui_scale sizes it; world_ui_*_rect = x y w h around the element's position (canvas pixels, y up).
 static float rcRet[4] = {-54, -71, 108, 125}, rcAmmo[4] = {678, -506, 240, 213}, rcAmmoAll[4] = {594, -506, 372, 327}, rcBowT[4] = {-966, -503, 372, 324}, ammoW = 0.10f;   /* 0.19.65 the arrow icons alone; the whole panel and the bow panel only cut */   /* 0.19.64 from v67's aiming HUD (ui_bow1) */ static std::atomic<u64> nBowEl{0};   /* 0.19.60 the bow's reticle / arrow count */
-static int wOn = 1, wHealth = 1, wAware = 1; static float wScale = 1.0f; static float rcP[4] = {-220, -140, 440, 280}, rcH[4] = {-120, -35, 240, 70}, rcA[4] = {-70, -70, 140, 140}; static int wIcon = 1; static float rcI[4] = {-40, -40, 80, 80}, aboveI = 40.0f, aboveSite = 140.0f, iconMaxM = 60.0f; static float iconEdge = 40.0f, aboveWp = 0.0f; static int iconWpOff = 0; static bool lastWp = false; static std::atomic<u64> nIconEdge{0};   /* 0.22.91 edge-clamped icons skipped; the waypoint's own position (world_ui_icon_wp_off, 0 = off until measured) */
+static int wOn = 1, wHealth = 1, wAware = 1; static float wScale = 1.0f; static float rcP[4] = {-220, -140, 700, 280}, rcH[4] = {-120, -35, 240, 70}, rcA[4] = {-70, -70, 140, 140}; static int wIcon = 1; static float rcI[4] = {-40, -40, 80, 80}, aboveI = 40.0f, aboveSite = 140.0f, iconMaxM = 60.0f; static float iconEdge = 40.0f, aboveWp = 0.0f; static int iconWpOff = 0; static bool lastWp = false; static std::atomic<u64> nIconEdge{0};   /* 0.22.91 edge-clamped icons skipped; the waypoint's own position (world_ui_icon_wp_off, 0 = off until measured) */
 // 0.22.91 (review 6.2) the game clamps an off-screen marker to the canvas edge (and may draw an edge arrow): such an icon is not where its anchor is
 // 0.22.91 (owner: "make sure not to put them back on the regular HUD layer") an element that only cuts its rectangle out of the HUD panel: a 0.5 mm size,
 // so the host gives it no layer (gvWuiPick) but still clears the rectangle; x / y on the 1920 x 1080 canvas (y up), r its rect around them
@@ -21639,7 +21664,14 @@ static void cfgLoad() {
     def(L"world_ui", L"1"); def(L"world_ui_health", L"1"); def(L"world_ui_awareness", L"1"); def(L"world_ui_scale", L"1.0");
     def(L"world_ui_health_above_cm", L"30"); def(L"world_ui_aware_above_cm", L"55");
     { wchar_t v[32]; GetPrivateProfileStringW(L"gotvr", L"world_ui_health_above_cm", L"30", v, 32, ini); aboveH = fmaxf(-100.0f, fminf(200.0f, (float)_wtof(v))); GetPrivateProfileStringW(L"gotvr", L"world_ui_aware_above_cm", L"55", v, 32, ini); aboveA = fmaxf(-100.0f, fminf(200.0f, (float)_wtof(v))); }
-    def(L"world_ui_prompt_rect", L"-220 -140 440 280"); def(L"world_ui_health_rect", L"-120 -35 240 70"); def(L"world_ui_aware_rect", L"-70 -70 140 140");
+    {   // 0.22.245 (owner, 16 Nov: "the end of the assassination prompts cut off from world space and went onto the screen space hud"): the piece of the HUD image
+        // a prompt takes into the world ended 220 px right of the prompt - a longer text's end stayed on the HUD panel. Now 480 px to the right (700 wide). A
+        // settings file still holding the old default is moved once (world_ui_prompt_v); a rectangle you set yourself is kept
+        if (GetPrivateProfileIntW(L"gotvr", L"world_ui_prompt_v", 0, ini) < 1) { wchar_t v[64] = L""; GetPrivateProfileStringW(L"gotvr", L"world_ui_prompt_rect", L"", v, 64, ini);
+            if (!wcscmp(v, L"-220 -140 440 280")) { WritePrivateProfileStringW(L"gotvr", L"world_ui_prompt_rect", L"-220 -140 700 280", ini); logf("WORLD UI: the prompt rectangle in gotvr.ini moved once from the old default (-220 -140 440 280) to -220 -140 700 280 - a long prompt's end no longer stays on the HUD panel"); }
+            else if (v[0]) logf("WORLD UI: your own prompt rectangle in gotvr.ini is kept (the new default is -220 -140 700 280)");
+            WritePrivateProfileStringW(L"gotvr", L"world_ui_prompt_v", L"1", ini); } }
+    def(L"world_ui_prompt_rect", L"-220 -140 700 280"); def(L"world_ui_health_rect", L"-120 -35 240 70"); def(L"world_ui_aware_rect", L"-70 -70 140 140");
     wOn = GetPrivateProfileIntW(L"gotvr", L"world_ui", 1, ini) ? 1 : 0; wHealth = GetPrivateProfileIntW(L"gotvr", L"world_ui_health", 1, ini) ? 1 : 0; wAware = GetPrivateProfileIntW(L"gotvr", L"world_ui_awareness", 1, ini) ? 1 : 0;
     wchar_t b[64]; GetPrivateProfileStringW(L"gotvr", L"world_ui_scale", L"1.0", b, 64, ini); wScale = fmaxf(0.2f, fminf(4.0f, (float)_wtof(b)));
     auto rect = [&](const wchar_t *k, float *r) { wchar_t v[64]; GetPrivateProfileStringW(L"gotvr", k, L"", v, 64, ini); float t[4]; if (swscanf(v, L"%f %f %f %f", &t[0], &t[1], &t[2], &t[3]) == 4 && t[2] > 4 && t[3] > 4) memcpy(r, t, 16); };
@@ -21782,6 +21814,30 @@ static bool assocAnchor(int kind, u64 o, float w[3], u64 now) {
         w[0] = p[0]; w[1] = p[1]; w[2] = p[2] + aboveSite * s; return true; }
     u8 *en = enemyOf(o, now); float p[3]; if (!en || !rdF3C(en, p)) return false;
     w[0] = p[0]; w[1] = p[1]; w[2] = p[2] + (headTopCm(en, p, now) + (kind == 2 ? aboveH : aboveA)) * s; return true; }
+// 0.22.245 (owner, 16 Nov: "also fix the gift prompt"; 15 Nov: "one of the UI icons for gift altar wasn't in world space"; his logs of 16 Nov: 143 - 308
+// "markers left on the HUD" per 10 s standing at the altar, with no prompt, bar or marker row named - a map icon (CMapIconMarker, kind 11) whose site the
+// class rules do not know: they take a character, or a site of classes 205 - 208, behind the icon's node). A map icon the rules cannot place is now placed
+// (1) where the game itself anchors it (the marker's own anchor routine, slot 67, as for prompts - when the class uses that routine and the answer is
+// within 250 m), else (2) on whatever world object stands behind its node (+0x1C0, any class that is not a canvas class, within 200 m), else (3) on the
+// object it names directly. What was used - or why nothing could be - is logged, each case once. NOT YET SEEN IN THE GAME.
+static bool iconFallback(u64 o, const float *gw, int gok, float w[3], u64 now) {
+    (void)now; const float s = g_cfg.unitsPerM * 0.01f; u8 *hero = fp::heroPtr(); float jp[3]; if (!hero || !rdF3C(hero, jp)) return false;
+    auto distM = [&](const float *p) { const float dx = (p[0] - jp[0]) / s, dy = (p[1] - jp[1]) / s, dz = (p[2] - jp[2]) / s; return sqrtf(dx * dx + dy * dy + dz * dz) * 0.01f; };
+    u64 nd = 0, st = 0, ndVt = 0; cpyMem(&nd, (const void *)(o + 0x7F8), 8); if (nd && !(nd & 7)) cpyMem(&ndVt, (const void *)nd, 8); else nd = 0;
+    const bool node = nd && ndVt == (u64)g_base + 0x120ADD0; if (node) { cpyMem(&st, (const void *)(nd + 0x1C0), 8); if (st & 7) st = 0; }
+    const int ndCls = nd ? wscan::objClass(nd) : -1, stCls = st ? wscan::objClass(st) : -1; int how = 0; float m = -1.0f, p[3] = {0, 0, 0};
+    if (gok && std::isfinite(gw[0] + gw[1] + gw[2]) && (m = distM(gw)) < 250.0f) { memcpy(w, gw, 12); how = 1; }
+    else if (st && stCls >= 0 && !(stCls >= 45 && stCls <= 85) && cpyMem(p, (const void *)(st + 0x180), 12) && std::isfinite(p[0] + p[1] + p[2]) && (fabsf(p[0]) > 1.0f || fabsf(p[1]) > 1.0f) && (m = distM(p)) < 200.0f) { w[0] = p[0]; w[1] = p[1]; w[2] = p[2] + aboveSite * s; how = 2; }
+    else if (nd && !node && ndCls >= 0 && !(ndCls >= 45 && ndCls <= 85) && cpyMem(p, (const void *)(nd + 0x180), 12) && std::isfinite(p[0] + p[1] + p[2]) && (fabsf(p[0]) > 1.0f || fabsf(p[1]) > 1.0f) && (m = distM(p)) < 200.0f) { w[0] = p[0]; w[1] = p[1]; w[2] = p[2] + aboveSite * s; how = 3; }
+    static volatile LONG seenKey[16]; static volatile LONG nKey = 0; const LONG key = (LONG)((how << 24) | ((ndCls & 0x7FF) << 12) | (stCls & 0xFFF)) + 1; bool had = false; const LONG n = nKey; for (LONG i = 0; i < n && i < 16; i++) if (seenKey[i] == key) had = true;
+    if (!had && n < 16) { seenKey[n] = key; InterlockedIncrement(&nKey); const char *a = wscan::clsName(ndCls), *b = wscan::clsName(stCls); u64 vt = 0, s67 = 0; u8 fl = 0; cpyMem(&vt, (const void *)o, 8); if (vt) cpyMem(&s67, (const void *)(vt + 67 * 8), 8); cpyMem(&fl, (const void *)(o + 0x849), 1);
+        logf("WORLD UI: a map icon the class rules cannot place (it names %s%s (class %d)%s%s%s) - %s%s | the game's own anchor: %s (routine %s the markers', valid flag %d) %.1f %.1f %.1f, Jin at %.1f %.1f %.1f",
+             nd ? "a " : "no object", nd ? (a ? a : "?") : "", ndCls, st ? ", behind it a " : "", st ? (b ? b : "?") : "", node && !st ? ", nothing behind that node" : "",
+             how == 1 ? "placed where the game anchors it" : how == 2 ? "placed on the object behind its node" : how == 3 ? "placed on the object it names" : "NOT placed: it stays on the HUD panel", how ? "" : " (its anchor block and its node follow)",
+             gok ? "answered" : "no answer", mkPos && s67 == (u64)(void *)mkPos ? "is" : "is NOT", (int)fl, (double)gw[0], (double)gw[1], (double)gw[2], (double)jp[0], (double)jp[1], (double)jp[2]);
+        if (how) logf("WORLD UI:    that place is %.0f m from Jin", (double)m);
+        else { assn::hexRows("WUI ICON ANCHOR", o + 0x7C0, 0x100); if (nd) assn::hexRows("WUI ICON NODE", nd, 0x240); } }
+    return how != 0; }
 static void publish(int k, u32 frame) {
     if (!S || k < 0 || k >= GV_UITEX) return; GvShared::WuiSet &ws = S->wui[k]; GvShared::Wui el[GV_WUI_N]; int n = 0;
     GvShared::WuiSpace space{};space.frame=frame;space.epoch=g_renderEpoch.load();
@@ -21814,7 +21870,7 @@ static void publish(int k, u32 frame) {
                         // 0.22.243 (owner, 16 Nov: "one of the UI icons for gift altar wasn't in world space"; his log: a marker whose game anchor answered a
                         // place off the map, 14 times): what the game answered and the marker's anchor block, the first 8 times
                         static int told = 0; if (told < 8) { told++; logf("WORLD UI: marker %p (class %d, kind %d) at canvas %.0f %.0f - the game anchors it at %.1f %.1f %.1f, %.0f m from Jin at %.1f %.1f %.1f: off the map, left on the HUD (its anchor block follows)", (void *)c[i].o, wscan::objClass(c[i].o), c[i].kind, c[i].x, c[i].y, c[i].gw[0], c[i].gw[1], c[i].gw[2], m, jp[0], jp[1], jp[2]); assn::hexRows("WUI ANCHOR", c[i].o + 0x7C0, 0x100); } } } }
-            if (!byGame && !assocAnchor(c[i].kind, c[i].o, w, now)) { if (c[i].kind == 1) nMissAnchor++; else nMissEnemy++; if (c[i].kind == 2) hbFirst(c[i].o, c[i].x, c[i].y, now, false, w, -1.0f); continue; } (void)er; if (c[i].kind == 2) nHbLinked++;
+            if (!byGame && !assocAnchor(c[i].kind, c[i].o, w, now) && !(c[i].kind == 11 && iconFallback(c[i].o, c[i].gw, c[i].gok, w, now) && (lastWp = true) && ++nIconFallback)) { if (c[i].kind == 1) nMissAnchor++; else nMissEnemy++; if (c[i].kind == 2) hbFirst(c[i].o, c[i].x, c[i].y, now, false, w, -1.0f); continue; } (void)er; if (c[i].kind == 2) nHbLinked++;
             float L[3]; if (!(space.valid ? wmap::toLocalIn(imageAnchor,w,L) : wmap::toLocalAt(frame,w,L))) { nNoMap++; continue; } if (c[i].kind == 2) nHbMapped++;
             const float dx = L[0] - hd.p[0], dy = L[1] - hd.p[1], dz = L[2] - hd.p[2], d0 = sqrtf(dx * dx + dy * dy + dz * dz); if (c[i].kind == 2) hbFirst(c[i].o, c[i].x, c[i].y, now, true, L, d0); const bool xk = c[i].kind >= 12 && c[i].kind < 12 + nXrow; float d = d0; const float mx = c[i].kind == 11 ? iconMaxM : xk ? xrow[c[i].kind - 12].maxM : 60.0f;
             if (lastWp && hv && pullTo(hd.p, L, mx)) { d = mx; nIconWp++; } else if (lastWp) nIconWp++;   // 0.22.91 a far objective: at maxM in its direction
