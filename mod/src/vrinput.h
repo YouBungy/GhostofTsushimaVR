@@ -299,8 +299,9 @@ static void loadCfg(const wchar_t *ini) {
     {   // is SteamVR the OpenXR runtime of this run? vr_runtime = steamvr, or auto / empty with SteamVR as the system's active runtime (what the loader then picks)
         wchar_t rt[32] = L"", act[MAX_PATH] = L""; GetPrivateProfileStringW(L"gotvr", L"vr_runtime", L"auto", rt, 32, ini); DWORD bytes = sizeof act;
         if (!_wcsicmp(rt, L"steamvr")) cfg.steamRuntime = 1;
+        else if (!_wcsicmp(rt, L"custom")) { GetPrivateProfileStringW(L"gotvr", L"xr_runtime_json", L"", act, MAX_PATH, ini); for (wchar_t *c = act; *c; c++) *c = (wchar_t)towlower(*c); cfg.steamRuntime = wcsstr(act, L"steam") ? 1 : 0; }
         else if ((!rt[0] || !_wcsicmp(rt, L"auto")) && RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", L"ActiveRuntime", RRF_RT_REG_SZ, nullptr, act, &bytes) == ERROR_SUCCESS) { for (wchar_t *c = act; *c; c++) *c = (wchar_t)towlower(*c); cfg.steamRuntime = wcsstr(act, L"steam") ? 1 : 0; }
-        logf("controls: the OpenXR runtime of this run %s SteamVR (vr_runtime %ls) - %s", cfg.steamRuntime ? "is" : "is not", rt, cfg.steamRuntime && cfg.menuGestSteam ? "with Touch-type controllers the pause menu's gesture is on (SteamVR keeps the left menu button for its dashboard; menu_gesture_steamvr 1)" : cfg.steamRuntime ? "menu_gesture_steamvr 0: the gesture only with menu_gesture 1" : "the left menu button opens the pause menu"); }
+        logf("controls: the OpenXR runtime of this run %s SteamVR (vr_runtime %ls) - %s", cfg.steamRuntime ? "is" : "is not", rt, cfg.steamRuntime && cfg.menuGestSteam ? "the pause menu's gesture is on for every controller but Index (the left menu button of Quest-type controllers opens SteamVR's dashboard instead of reaching the game; menu_gesture_steamvr 1)" : cfg.steamRuntime ? "menu_gesture_steamvr 0: the gesture only with menu_gesture 1" : "the left menu button opens the pause menu"); }
     cfg.menuGest = GetPrivateProfileIntW(L"gotvr", L"menu_gesture", 0, ini) != 0; { const int ms = (int)GetPrivateProfileIntW(L"gotvr", L"menu_gesture_hold_ms", 2000, ini); cfg.menuGestMs = ms < 300 ? 300 : ms > 10000 ? 10000 : ms; }   // [gotvr], where the launcher writes it; off unless menu_gesture=1
     logf("controls: menus - the left lower button (Quest X) sends mask 0x%08x, the upper (Quest Y) 0x%08x (menu_left_primary / menu_left_secondary) | the pause menu by both grips + both triggers held %d ms with empty hands in front of your face: %s (menu_gesture)", cfg.menuLPrimary.m, cfg.menuLSecondary.m, cfg.menuGestMs, cfg.menuGest ? "ON" : "off");
     str("gesture_indicator", "0", b, 128);   /* 0.18.20 owner: "remove the test hud that appears when raising hands" */ cfg.debugOverlay = atoi(b) != 0;
@@ -735,7 +736,9 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
         // 0.22.250 also on by itself where no menu button can arrive: SteamVR + Touch-type controllers (SteamVR keeps the left menu button), and the controllers
         // whose only menu button is the upper face button here (Vive wands, Windows Mixed Reality: xrinput.h binds no menu for them)
         const char *pf = S->inProfile[0]; const bool noMenuBtn = strstr(pf, "/htc/vive_controller") != nullptr || strstr(pf, "/microsoft/motion_controller") != nullptr;
-        const bool gestOn = cfg.menuGest || noMenuBtn || (cfg.menuGestSteam && cfg.steamRuntime && strstr(pf, "touch_controller") != nullptr);   // Touch, Touch Plus, Touch Pro
+        // SteamVR: every controller but Index (its pause button is the left trackpad, which SteamVR leaves alone) - Touch, Touch Plus / Pro, Pico and the rest reach
+        // SteamVR through a streaming app whose left menu button opens the dashboard
+        const bool gestOn = cfg.menuGest || noMenuBtn || (cfg.menuGestSteam && cfg.steamRuntime && strstr(pf, "/valve/index_controller") == nullptr);
         const bool ok = gestOn && all4 && unarmed && hv && (hd[0].poseValid & 1) && (hd[1].poseValid & 1) && menu_gesture::inFront(head.p, head.q, hd[0].grip.p) && menu_gesture::inFront(head.p, head.q, hd[1].grip.p);
         bool edge = false, started = false; const bool press = mg.step(gestOn && all4, ok, now, (u32)cfg.menuGestMs, &edge, &started);
         if (started) { pulse(0, 0.15f, 20); pulse(1, 0.15f, 20); }
