@@ -84,7 +84,11 @@ window.GOTVR_SETTINGS = [
   // Picture
   G('render_size', {id: 'render_size', label: 'Resolution per eye', category: 'Picture', type: 'select', dynamicOptions: 'resolution',
     help: 'Steps follow your headset\'s own panel. The mod renders a square image per eye, sized from the panel\'s larger side. Higher is sharper and costs more GPU time. Windowed mode required.'}),
-  G('vr_aa', {id: 'vr_aa', label: 'Anti-aliasing', category: 'Picture', type: 'select', options: [['DLSS', 'NVIDIA DLSS'], ['TAA', 'TAA · no upscaling']], help: 'DLSS needs a compatible NVIDIA GPU.'}),
+  G('vr_aa', {id: 'vr_aa', label: 'Anti-aliasing', category: 'Picture', type: 'select', options: [['DLSS', 'NVIDIA DLSS'], ['FSR', 'AMD FSR 3 · any graphics card'], ['TAA', 'TAA · no upscaling']], help: 'DLSS needs an NVIDIA RTX card. FSR is the game\'s own FSR 3.1 upscaler and runs on every card; GoTVR gives each eye its own FSR history, as it does for DLSS. Applies at next launch.'}),
+  G('fsr_quality', {id: 'fsr_quality', label: 'FSR quality', category: 'Picture', type: 'select', fallback: 'quality', options: [['quality', 'Quality'], ['balanced', 'Balanced'], ['performance', 'Performance'], ['ultra_performance', 'Ultra performance'], ['native', 'Native · no upscaling, FSR anti-aliasing'], ['game', 'Use game setting']],
+    help: 'Quality keeps detail; Performance renders less. Applies at next launch.', locked: s => s.vr_aa !== 'FSR' ? 'Choose AMD FSR 3 first.' : ''}),
+  G('fsr_sharpness', {id: 'fsr_sharpness', label: 'FSR sharpening', category: 'Picture', type: 'number', min: -1, max: 1, step: 0.1, fallback: '-1',
+    help: '-1 keeps the game\'s own sharpening. 0 turns FSR\'s sharpening off (thin edges can shimmer less in a headset); up to 1 is stronger.', locked: s => s.vr_aa !== 'FSR' ? 'Choose AMD FSR 3 first.' : ''}),
   G('dlss_quality', {id: 'dlss_quality', label: 'DLSS quality', category: 'Picture', type: 'select', options: [['game', 'Use game setting'], ['quality', 'Quality'], ['balanced', 'Balanced'], ['performance', 'Performance'], ['ultra_performance', 'Ultra performance'], ['dlaa', 'DLAA · native resolution']],
     help: 'Quality keeps detail; Performance renders less. Applies at next launch.', locked: s => s.vr_aa !== 'DLSS' ? 'Choose NVIDIA DLSS first.' : ''}),
   G('render_size_dynamic', {id: 'render_size_dynamic', label: 'Adaptive resolution', category: 'Picture', type: 'toggle', help: 'Let the mod lower the render size under sustained load. The selected resolution is its ceiling.'}),

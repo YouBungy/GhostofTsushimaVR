@@ -467,7 +467,7 @@ static int g_bowArrowFollow = 0;   /* 0.19.80 bow_arrow_follow; 0.22.26 off and 
 static int p25ExpOfMode(int m) { return m == 8 ? 0 : m == 5 ? 1 : m == 7 ? 3 : 2; }   /* 0.19.79 dlss_shadow_mode (an F8 step 5-8) -> the pass-25 mode; anything else = 6 */
 static float g_p25Mix = 0.0f;   /* 0.19.70 dlss_shadow_history_mix */ static int g_p25Exp = 0, g_p25Default = 3;   /* 0.19.68 dlss_shadow_history 0 (default) = step 7 for good */   /* 0.19.67 Ctrl+Alt+F8 steps 5-7: pass 25 with the engine's motion vectors / the engine's previous camera / no history */
 static int g_aerTold = 1, g_dlssFrameDelta = 1;   /* 0.22.75 dlss_frame_delta */   /* 0.22.74 dlss_aer_told_fix */ static std::atomic<int> g_mvAer{1};   /* 0.22.74 dlss_aer_object_fix (mvfix.h AER) */ static std::atomic<int> g_mvFix{1}, g_mvSum{1}, g_mvMoveBit{1}, g_mvRigid{1}, g_mvRigidHeld{1};   /* 0.22.77 dlss_rigid_hands; 0.22.115 dlss_rigid_held */ static float g_mvRangeM = 10.0f, g_mvMinPx = 0.0f;   /* 0.22.75 range 3 -> 10 m (faded out by 20), dead-band 0 = 2.5 px at 2160, dlss_afw_motion_sum */   /* 0.22.61 dlss_afw_motion_fix / _range_m / _min_px (mvfix.h) */
-static int g_dlssSharpen = 0; static std::atomic<int> g_dlssEyeChain{0};   /* 0.19.99 eye chain OFF by default (v80: objects in one eye only, more jitter) */   /* 0.19.93 dlss_sharpen */
+static float g_fsrSharpIni = -1.0f;   /* 0.22.252 fsr_sharpness */ static int g_dlssSharpen = 0; static std::atomic<int> g_dlssEyeChain{0};   /* 0.19.99 eye chain OFF by default (v80: objects in one eye only, more jitter) */   /* 0.19.93 dlss_sharpen */
 // 0.22.27 t6 (owner, t5: "Get rid of lighting from foveated rendering anyways"; v82: distant camp lights / fires): passes that never get the shading-rate
 // image, whatever binds there. From the pass table 0x141210930 (decompiled callbacks): 26 = deferred lighting (main 0x609360 -> 0x663B90), 22 = the light
 // manager's pass (main 0x609C90 -> 0x580460), 25 = the sun-shadow mask and its temporal pass (main 0x609960 -> ShadowMaskTemporal 0x643250), 29 / 30 = the
@@ -533,7 +533,7 @@ static inline void pitchDown(float *w, float deg) {   // rows: forward 0..2, lef
 static int g_hupResearch = 0;   /* 0.22.77 hero_upgrade_research: the technique-task research scan (0.22.40-0.22.48); 0 = off */
 static int g_taaShadowsPerEye = 1;   /* 0.22.12 taa_shadows_per_eye */ static int g_fogPerEye = 0;   /* 0.22.27 t6 fog_per_eye; 0.22.31 default 0 */ static int g_fogPerEyeAer = 1;   /* 0.22.160 default 1 (afwcap_7-9: the eyes' far / fog mismatch 6.1-6.6 on, 10.8-17.5 off); 0.22.159 fog_per_eye_aer: the per-eye fog volumes in alternate-eye pairs too (the owner 2026-11-04: smoke / fog offset per eye in AER) */ static int g_taaEyeChainIni = 0;   /* 0.22.27 t6 taa_eye_chain (GoTVR\\taa_chain.txt sets it live) */ static int g_cpuOccKeep = 1;   /* 0.22.27 t6 cull_cpu_occlusion; 0.22.31 default 1 */ static float g_occEdgePct = 10.0f, g_occNearM = 15.0f, g_occGrowM = 0.5f, g_occGrowDeg = 2.0f, g_occSelfM = 2.0f; static int g_occHoldMs = 500;   /* 0.22.36 cull_occ_hold_ms */ static int g_occKeeps = 0; static int g_guardAnimBuilt = 0;   /* 0.22.44 enemy_guard_anim_built */ static int g_guardReplay = 0;   /* 0.22.45 enemy_guard_replay */ static int g_occPerEye = 1; static int g_occBorder = 1;   /* 0.22.42 cull_occ_border */ static unsigned long long g_techLock = 0;   /* 0.22.46 technique_test_lock */ static float g_reloadStatMul = 1.0f;   /* 0.22.38 bow_reload_stat_mul (research: 1 = untouched) */   /* 0.22.37 cull_occ_per_eye */   /* 0.22.37 cull_occ_keeps: the 0.22.31-0.22.36 keeps (border / near / Jin / grown / hold) - off now that each eye has its own occlusion (owner: "If this fix works for culling we need to put the others to default to not decrease performance") */   /* 0.22.31 cull_occ_edge_pct / cull_occ_near_m */
 static int g_dlssJitPairs = 1, g_dlssJitPhases = 18, g_dlssShadowsPerEye = 1, g_dlssPreset = 0, g_dlssSsfxPerEye = 0, g_dlssPrepassPerEye = 0, g_fovPreset = 2, g_fovPasses = 1; static float g_fovInner = 0.0f, g_fovMid = 0.0f;   /* 0.19.50 dlss::jit; 0.19.53 dlss_shadows_per_eye */
-struct Config { int xr = 0; int census = 1; int hotkeys = 1; int debugHotkeys = 0; float unitsPerM = 100.0f; int headPos = 1; int level = 1; int queueFallback = 1; int widen = 1; int histReset = 0; int histMode = 0; int histModeSf = 0; int mirrorWide = 1; int mirrorLeft = 1; int dlssMode = 0; };
+struct Config { int xr = 0; int census = 1; int hotkeys = 1; int debugHotkeys = 0; float unitsPerM = 100.0f; int headPos = 1; int level = 1; int queueFallback = 1; int widen = 1; int histReset = 0; int histMode = 0; int histModeSf = 0; int mirrorWide = 1; int mirrorLeft = 1; int dlssMode = 0; int upscaler = 0;   /* 0.22.252 vr_aa: 0 taa, 1 dlss, 2 fsr */ };
 static float g_nativeUnitsPerM = 100.0f;
 static float g_playerHeightOffsetCm = 0.0f;
 static Config g_cfg;
@@ -795,7 +795,9 @@ static void loadConfig() {
     // each eye its own DLSS history (a second NGX feature for the right eye), this eye's reprojection constants, dlss_per_eye picks the
     // motion vectors (1 = this eye's own, the default for vr_aa = dlss; 2 = the engine's)
     { wchar_t aa[16]; if (!GetPrivateProfileStringW(L"gotvr", L"vr_aa", L"", aa, 16, ini)) { WritePrivateProfileStringW(L"gotvr", L"vr_aa", L"taa", ini); wcscpy(aa, L"taa"); }
-      const bool wantDlss = _wcsicmp(aa, L"dlss") == 0; const int pe = GetPrivateProfileIntW(L"gotvr", L"dlss_per_eye", 1, ini);
+      g_cfg.upscaler = startup_graphics::upscalerOf(aa);   // 0.22.252 vr_aa = fsr: the game's FSR with the same per-eye chain as DLSS (dlss_per_eye and the dlss_* switches apply to both)
+      const bool wantDlss = g_cfg.upscaler != 0; const int pe = GetPrivateProfileIntW(L"gotvr", L"dlss_per_eye", 1, ini);
+      { wchar_t t[32]; GetPrivateProfileStringW(L"gotvr", L"fsr_sharpness", L"-1", t, 32, ini); const float v = (float)_wtof(t); g_fsrSharpIni = std::isfinite(v) && v >= 0.0f && v <= 1.0f ? v : -1.0f; }   // -1 = the game's own sharpening
       g_cfg.dlssMode = wantDlss ? (pe == 2 ? 2 : pe == 0 ? 3 : 1) : 0;   /* 0.19.53 dlss_per_eye 0 = ONE shared DLSS history for both eyes, like the engine TAA (mode 3) */
       { wchar_t q[16]; if (!GetPrivateProfileStringW(L"gotvr", L"dlss_shadows_per_eye", L"", q, 16, ini)) WritePrivateProfileStringW(L"gotvr", L"dlss_shadows_per_eye", L"1", ini); }
       g_dlssShadowsPerEye = GetPrivateProfileIntW(L"gotvr", L"dlss_shadows_per_eye", 1, ini) ? 1 : 0;
@@ -1208,7 +1210,7 @@ namespace ob { static bool isV2Ctx(u8 *ctx); static void noteVelV2(); }   // 0.2
 namespace trans { static void findRT(u8 *aa); }   // 0.22.72 trans.h   // 0.18.89 the depth layer (below)   // 0.18.85 (below)
 namespace occ { namespace pe { static void reset(); } static void fastCheck(u8 *cam); static bool chainRestore(u8 *cam); static void noteDrawn(int e, const u8 *cam); static void noteUse(int e); }
 namespace dlss { static bool velWanted(); static bool active(); static bool ownMotion(); }
-namespace regov { static void report(); static void undo(); static bool selftest(); static bool selftestChoose(); }   // 0.18.86 dlss_quality (defined before DllMain)
+namespace regov { static void report(); static void undo(); static bool selftest(); static bool selftestChoose(); static void **iatSlot(u8 *mod, const char *dll, const char *fn); static bool put(void **slot, void *v); }   // 0.18.86 dlss_quality (defined before DllMain); 0.22.252 the import-table helpers for fsr::install
 // 0.22.54 (owner: "we need to fix dlss jitter - why was it gone when we used the games motion vectors"; the jitter was gone whenever the mod's jitter pairing was
 // off - Ctrl+Alt+F8 steps 1 and 3): Cam_TemporalUpdate 0x808EF0 (decompiled) saves the camera's projection sub-rect +0x694 (the TAA / DLSS jitter), sets it to
 // the identity (-1 -1 1 1) and calls slots 42 / 43 - the UNJITTERED pass: the projection +0x240 -> +0x280 and view-projection +0x430 -> +0x470 copies and the
@@ -2462,7 +2464,7 @@ static std::atomic<u64> nTag{0}, nConst{0}, nEval{0}, nOpt{0}, nRemap{0}, nConst
 // per-eye DLSS chain on - the TAA-case shadow fixes were off and the F6 TAA presets were judged on a mix): the DLSS path is on only while the game really runs
 // DLSS - its Upscaling setting is DLSS (method 1, read on the main thread each tick) or it evaluated DLSS in the last 2 s (DLAA runs as method 0); unknown = as before
 static std::atomic<int> gameUpMethod{-1};
-static bool active() { if (g_cfg.xr != 4 || mode.load() == 0) return false; const int gm = gameUpMethod.load(std::memory_order_relaxed); return gm < 0 || gm == 1 || GetTickCount64() - lastEval.load() < 2000; }
+static bool active() { if (g_cfg.xr != 4 || mode.load() == 0) return false; const int gm = gameUpMethod.load(std::memory_order_relaxed); return gm < 0 || gm == 1 || gm == 2 || GetTickCount64() - lastEval.load() < 2000; }   // 0.22.252 method 2 = FSR, per eye as well (FSR native AA runs as method 0, like DLAA: seen by its dispatches)
 static bool velWanted() { return active() && mode.load() == 1 && GetTickCount64() - lastEval.load() < 2000; }
 static bool rightEye() { return g_camEye.load() == 1; }
 // BUG-39 (0.11.1): this game runs DLSS through NGX directly, not through Streamline (0.11.0 log: zero SL constants /
@@ -2470,9 +2472,11 @@ static bool rightEye() { return g_camEye.load() == 1; }
 // engine wrapper calls CreateFeature at 0x469EA8, EvaluateFeature_C at 0x46AE54, ReleaseFeature at 0x46AED8). An NGX
 // feature handle IS the DLSS history, so the right eye gets its own handle.
 static std::atomic<void *> ngxH0{nullptr}, ngxH1{nullptr}; static std::atomic<bool> ngxFailed{false};
+static std::atomic<void *> fsrH1{nullptr};   // 0.22.252 the right eye's own FSR context (fsr:: below) - the same role as ngxH1
+static bool hist1() { return ngxH1.load() != nullptr || fsrH1.load() != nullptr; }   // the right eye has a history of its own (either upscaler)
 static std::atomic<u64> nNgxEval{0}, nNgxRight{0}, nNgxCreate{0};
-static bool perEye() { return active() && (optsSecond.load() || ngxH1.load() != nullptr); }   // all-or-nothing: per-eye halves only with per-eye history
-static bool ownMotion() { return mode.load() == 1 && ngxH1.load() != nullptr; }   /* 0.19.53 per-eye DLSS with this eye's motion vectors, its right-eye feature made */
+static bool perEye() { return active() && (optsSecond.load() || hist1()); }   // all-or-nothing: per-eye halves only with per-eye history
+static bool ownMotion() { return mode.load() == 1 && hist1(); }   /* 0.19.53 per-eye DLSS with this eye's motion vectors, its right-eye feature made */
 static bool remapNow() { return active() && optsSecond.load() && rightEye(); }
 static void copyVp(VP &o, const void *in) { memcpy(&o, in, sizeof(VP)); o.value += OFF; }
 // 0.19.50 (owner, v59: "DLSS had weird jitters even when standing still"; playbook ch19 #dlss-in-vr: "keep both eyes on the same jitter phase
@@ -2508,7 +2512,7 @@ static int phasesFor(unsigned w, unsigned ow) { if (w < 64 || ow < w) return 0; 
 // the game thread, at the eye's projection (hSlot43): jx / jy = the game's own P20 / P21 jitter -> ox / oy = the jitter to use
 static void project(int eye, float jx, float jy, float &ox, float &oy) {
     ox = jx; oy = jy; if (eye < 0 || eye > 1) return;
-    if (!g_dlssJitPairs || !ngxH1.load()) return;
+    if (!g_dlssJitPairs || !hist1()) return;
     const int c = counter(); float *T = row(c); const int *rs = rsOv ? rsOv : (const int *)(g_base + RVA_RSIZE); const int W = rs[0], H = rs[1];
     if (W < 64 || H < 64) return;
     if (remeasure.load() && state.load() < 0) { remeasure = 0; reset(); logf("dlss: jitter measured again (the pairing / stereo mode changed)"); return; }
@@ -2556,7 +2560,7 @@ static std::atomic<int> rowsWide{0};   // 0.22.78 research: 0 the counter's now 
 static bool rowOnlyOn() { return g_dlssJitPairs == 3 && g_afw.load() && g_zPhase.load() < 0; }
 static void tickStart(int eye) {   // the game thread, in the tick hook before the game's tick
     if (g_dlssJitPairs != 3 || eye < 0 || eye > 1) return;
-    if (!rowOnlyOn() || !active() || !ngxH1.load()) { putBack("row-only jitter idle (AFW off or per-eye DLSS not running)"); return; }
+    if (!rowOnlyOn() || !active() || !hist1()) { putBack("row-only jitter idle (AFW off or per-eye DLSS not running)"); return; }
     if (state.load() != 1 || !origOk) return;   // measured first, on the game's own table
     ph[eye]++; const float *R = orig[ph[eye] & 7]; hx[eye] = R[0]; hy[eye] = R[1];
     const int c = counter(); float *T0 = row(c), *T1 = row(c + 1); T0[0] = T1[0] = hx[eye]; T0[1] = T1[1] = hy[eye]; wrote = true; nTabWrites++;
@@ -2574,7 +2578,7 @@ static void beforeUpscale() {
     // no longer ran, so after 8 frames every row held one value: DLSS got NO jitter at all - why step 4 looked calm, and why thin edges aliased and
     // the sword fringe looked pixelated): with the per-eye path off the game's own jitter table is put back and left alone
     if (!active()) { putBack("per-eye DLSS off (its own jitter runs)"); return; }
-    if (state.load() != 1 || !ngxH1.load()) return; const int e = g_camEye.load(); if (e < 0 || e > 1) return;
+    if (state.load() != 1 || !hist1()) return; const int e = g_camEye.load(); if (e < 0 || e > 1) return;
     if (!origOk && !tabOv) { for (int r = 0; r < 8; r++) memcpy(orig[r], row(r), 16); origOk = true; }
     const int c = counter(); if (c == onAt) return; float *T = row(c); float tx = hx[e], ty = hy[e]; toldFlip(g_jitTell.load(), tx, ty);
     if (T[0] != tx || T[1] != ty) { nTabChanged++; T[0] = tx; T[1] = ty; } nTabWrites++; wrote = true; }
@@ -2785,6 +2789,150 @@ static u32 hNgxRelease(void *h) {
     if (h && h == ngxH0.load()) { ngxH0 = nullptr; void *h1 = ngxH1.exchange(nullptr); if (h1) oNgxRelease(h1); ngxFailed = false; logf("dlss: game released its DLSS feature -> right-eye feature released too"); }
     return oNgxRelease(h);
 }
+// ---------------- 0.22.252 FSR per eye (owner, 16 Nov: "implement FSR into VR and the launcher") ----------------
+// The game's own FSR 3.1 upscaler, with each eye on its own history - the same three halves as DLSS above, with the same switches.
+// RE (this build): the game's upscaler object ("NxUpscaler"; type at +0x10: 1 DLSS, 2 FSR, 3 XeSS) is evaluated by 0x4695F0, which makes the context
+// again when the sizes / quality change and then runs the type's own evaluate - DLSS 0x468F20, FSR 0x4698D0 - from the SAME generic request (sizes at
+// +0, jitter +0x14 / +0x18, motion-vector scale +0x1C / +0x20, the resources from +0x78). It all sits inside the upscaler pass 0x60F9E0, so prePass /
+// postPass (this eye's motion vectors), the jitter pairing, the unjittered pass and the per-eye shadows / fog apply to FSR unchanged; what was missing
+// is the history. FSR goes through AMD's ffx-api DLL (imports ffxCreateContext / ffxDestroyContext / ffxDispatch of amd_fidelityfx_dx12.dll):
+//   create 0x46A1FB: ffxCreateContext(this+0x30, {type 0x10000, flags, max render size, max upscale size} at this+0x38 -> {type 2 backend, device})
+//   dispatch 0x469BB7: ffxDispatch(this+0x30, {type 0x10001, command list, 7 resources, jitter, MV scale, sizes, sharpen, frame time, reset, camera})
+//   destroy 0x46AE98. The frame-generation contexts (0x47....) use the same three functions with other types and pass through untouched.
+// One ffx context IS one history (as one NGX feature is): the right eye's dispatches go to a second context made from the game's own creation
+// description (RE Engine AFW / UEVR do the same for FSR 3). A reset asked on one eye reaches the other; the frame time and the told jitter get the
+// alternate-eye corrections DLSS gets. Fail closed: an unknown description chain, a failed creation or dlss_per_eye 0 = both eyes share, as the game
+// does it. NOT in this pass: the alternate-eye / AFW motion fix (mvfix works on NGX parameters) and the DLSS add-ons (Cheeky, hero mask).
+namespace fsr {
+struct Hdr { u64 type; Hdr *next; };
+struct Res { void *res; u32 desc[8]; u32 state; u32 pad; };
+struct CreateUp { Hdr h; u32 flags, maxRW, maxRH, maxUW, maxUH, pad; void *msg; };
+struct Backend { Hdr h; void *device; };
+struct Ver { Hdr h; u64 id; };
+struct DispatchUp { Hdr h; void *cmd; Res color, depth, mv, exposure, reactive, tac, output; float jit[2], mvScale[2]; u32 rw, rh, uw, uh; u8 sharpen; u8 p0[3]; float sharpness, frameMs, preExposure; u8 reset; u8 p1[3]; float zNear, zFar, fov, vsToM; u32 flags; };
+static_assert(sizeof(Res) == 0x30 && sizeof(CreateUp) == 0x30 && sizeof(DispatchUp) == 0x1B0 && offsetof(DispatchUp, jit) == 0x168 && offsetof(DispatchUp, rw) == 0x178 && offsetof(DispatchUp, sharpen) == 0x188 && offsetof(DispatchUp, reset) == 0x198 && offsetof(DispatchUp, flags) == 0x1AC, "FSR 3.1 ffx-api layout (the game's own stack frame in 0x4698D0)");
+enum : u64 { T_CREATE_UP = 0x10000u, T_DISPATCH_UP = 0x10001u, T_DISPATCH_REACTIVE = 0x10006u, T_BACKEND_DX12 = 2u, T_VERSION = 5u, T_QUERY_MEMORY = 0x10008u };   // ffx_api.h / ffx_upscale.h / dx12/ffx_api_dx12.h (FidelityFX SDK 1.1)
+enum : u32 { ST_COMPUTE_READ = 1u << 2 };   // FfxApiResourceState: readable by compute shaders (D3D12 NON_PIXEL_SHADER_RESOURCE)
+typedef u32 (*FnCreate)(void **ctx, Hdr *desc, const void *mem); typedef u32 (*FnDestroy)(void **ctx, const void *mem); typedef u32 (*FnDispatch)(void **ctx, const Hdr *desc); typedef u32 (*FnQuery)(void **ctx, Hdr *desc);
+static FnCreate oCreate; static FnDestroy oDestroy; static FnDispatch oDispatch; static FnQuery oQuery; static std::atomic<u64> nMvFix{0}, nStale{0}, nConfig{0}, nConfigEarly{0}, nReactive{0};
+typedef u32 (*FnConfigure)(void **ctx, const Hdr *desc); static FnConfigure oConfigure;
+// what a context holds on the GPU (FSR 3.1.1 and later answer; an older DLL returns an error and nothing is said)
+static void memLog(void *c, const char *who) { if (!oQuery || !c) return; struct { Hdr h; u64 *out; } q{{T_QUERY_MEMORY, nullptr}, nullptr}; u64 use[2] = {0, 0}; q.out = use; void *cc = c;
+    if (oQuery(&cc, &q.h) == 0 && use[0]) logf("fsr: the %s eye's FSR context holds %.0f MB of video memory", who, (double)use[0] / 1048576.0); }
+static std::atomic<void *> ctx0{nullptr}; static std::atomic<bool> failed{false}, hooked{false}; static bool chainOk = false; static CreateUp cUp; static Backend cBack; static Ver cVer;
+static std::atomic<u64> nCreate{0}, nDisp{0}, nRight{0}, nShared{0}, nAdopt{0}, nSharp{0}, nFt{0}; static u32 lastRW = 0, lastUW = 0; static std::atomic<int> sizeNew{0};
+static float sharpIni = -1.0f;   // fsr_sharpness: -1 = the game's own, 0 = off, 0.01 .. 1 = FSR's sharpening (RCAS) at that strength
+static const char *flagNames(u32 f, char *b, size_t n) { snprintf(b, n, "%s%s%s%s%s%s%s", (f & 1) ? " HDR" : " LDR", (f & 2) ? " display-size-MVs" : " render-size-MVs", (f & 4) ? " MV-jitter-cancellation" : " MV-unjittered", (f & 8) ? " DepthInverted" : "", (f & 16) ? " DepthInfinite" : "", (f & 32) ? " AutoExposure (each eye's context estimates its own exposure)" : " exposure-from-the-game", (f & 64) ? " DynamicResolution" : ""); return b; }
+static void dropTwin(const char *why) { void *t = fsrH1.exchange(nullptr); if (t) { void *c = t; const u32 r = oDestroy ? oDestroy(&c, nullptr) : 0; logf("fsr: %s -> the right eye's FSR context %p released too (result %u)", why, t, r); } }
+// the game's creation description, kept for the right eye's context: the upscale node and the nodes behind it that are known (the DX12 backend with
+// its device, a version override). The game's own chain points into its stack, so it is copied here while it is valid
+static bool keepChain(const Hdr *d) {
+    memcpy(&cUp, d, sizeof cUp); cUp.h.next = nullptr; Hdr **link = &cUp.h.next; bool dev = false; const Hdr *p = d->next;
+    for (int n = 0; p && n < 4; n++) { if (!readable(p, sizeof(Backend))) return false; const Hdr *nx = p->next;
+        if (p->type == T_BACKEND_DX12) { memcpy(&cBack, p, sizeof cBack); cBack.h.next = nullptr; *link = &cBack.h; link = &cBack.h.next; dev = cBack.device != nullptr; }
+        else if (p->type == T_VERSION) { memcpy(&cVer, p, sizeof cVer); cVer.h.next = nullptr; *link = &cVer.h; link = &cVer.h.next; }
+        else { logf("fsr: the game's creation description has a node of type 0x%llx this build does not know - no second context (both eyes share)", (unsigned long long)p->type); return false; }
+        p = nx; }
+    return dev && !p; }
+static u32 hCreate(void **ctx, Hdr *desc, const void *mem) {
+    const u32 r = oCreate(ctx, desc, mem);
+    if (!desc || !readable(desc, sizeof(CreateUp)) || desc->type != T_CREATE_UP) return r;   // frame generation and anything else: not ours
+    const CreateUp *cu = (const CreateUp *)desc; nCreate++; char fb[220];
+    logf("fsr: the game created its FSR upscaler context %p (result %u): render up to %ux%u, output up to %ux%u, flags 0x%x =%s", ctx ? *ctx : nullptr, r, cu->maxRW, cu->maxRH, cu->maxUW, cu->maxUH, cu->flags, flagNames(cu->flags, fb, sizeof fb));
+    if (r != 0 || !ctx || !*ctx) return r;
+    dropTwin("the game made its FSR context again"); chainOk = keepChain(desc); ctx0 = *ctx; failed = false; sizeNew = 1;
+    if (!chainOk) logf("fsr: the creation description could not be kept - both eyes share the game's one FSR history");
+    return r; }
+static u32 hDestroy(void **ctx, const void *mem) {
+    if (ctx && readable(ctx, 8) && *ctx && *ctx == ctx0.load()) { ctx0 = nullptr; chainOk = false; failed = false; dropTwin("the game released its FSR context"); }
+    return oDestroy(ctx, mem); }
+// a context made before the hooks were in (or one whose creation was not seen): the game keeps its creation description right behind the context
+// pointer (this+0x38 after this+0x30); the device comes from the dispatch's command list
+static bool adopt(void **ctx, const DispatchUp *du) {
+    const CreateUp *cu = (const CreateUp *)((u8 *)ctx + 8); if (!readable(cu, sizeof *cu) || cu->h.type != T_CREATE_UP) return false;
+    if (cu->maxUW < 64 || cu->maxUW > 16384 || cu->maxUH < 64 || cu->maxUH > 16384 || cu->maxRW < 64 || cu->maxRW > cu->maxUW || cu->maxRH < 64 || cu->maxRH > cu->maxUH) return false;
+    ID3D12GraphicsCommandList *gl = (ID3D12GraphicsCommandList *)du->cmd; ID3D12Device *dv = nullptr; if (!gl || FAILED(gl->GetDevice(__uuidof(ID3D12Device), (void **)&dv)) || !dv) return false; dv->Release();   // the game holds it
+    memcpy(&cUp, cu, sizeof cUp); cBack.h.type = T_BACKEND_DX12; cBack.h.next = nullptr; cBack.device = dv; cUp.h.next = &cBack.h; chainOk = true; ctx0 = *ctx; failed = false; sizeNew = 1; nAdopt++; char fb[220];
+    logf("fsr: the game's FSR context %p was made before the hooks - its description read from the game's object: render up to %ux%u, output up to %ux%u, flags 0x%x =%s", *ctx, cu->maxRW, cu->maxRH, cu->maxUW, cu->maxUH, cu->flags, flagNames(cu->flags, fb, sizeof fb));
+    return true; }
+static u32 dispatchEye(void *c, const DispatchUp *in, int e) {
+    DispatchUp d = *in;
+    // every switch that changes what the motion vectors mean resets both eyes once (as dlss::evalEye)
+    static long long lastMode = -99; const long long md = mode.load() * 100LL + g_dlssJitPairs * 10LL + g_dlssShadowsPerEye + g_dlssEyeChain.load() * 1000LL + g_afw.load() * 10000LL + g_jitUnjit * 10000000LL;
+    if (md != lastMode) { if (lastMode != -99) { logf("fsr: both eyes' FSR histories reset - the motion vectors' basis changed (mode %d, jitter pairs %d, shadows per eye %d, eye chain %d, AFW %d, unjittered pass %d)", mode.load(), g_dlssJitPairs, g_dlssShadowsPerEye, g_dlssEyeChain.load(), g_afw.load(), g_jitUnjit);
+            if ((md / 10) % 10 != (lastMode / 10) % 10 || (md / 10000) % 10 != (lastMode / 10000) % 10) jit::remeasure = 1; }
+        lastMode = md; resetPend[0] = 1; resetPend[1] = 1; }
+    if (d.reset) { resetPend[1 - e] = 1; resetPend[e] = 0; nResetAsked[e]++; }
+    else if (resetPend[e].exchange(0)) { d.reset = 1; nResetAdded++; const u64 k = nResetCopied++; if (k < 10 || k % 50 == 0) logf("fsr: the %s eye's FSR history reset too (the other eye's reset / a mode change; %llu so far)", e ? "right" : "left", (unsigned long long)k + 1); }
+    // alternate-eye / AFW: each eye's context is dispatched every second tick - it is told the time since ITS previous dispatch (dlss_frame_delta)
+    { LARGE_INTEGER qn, qf; QueryPerformanceCounter(&qn); QueryPerformanceFrequency(&qf); const double nowMs = (double)qn.QuadPart * 1000.0 / (double)qf.QuadPart; static double lastMs[2] = {0, 0};
+      const double dms = lastMs[e] > 0.0 ? nowMs - lastMs[e] : 0.0; lastMs[e] = nowMs;
+      if (g_dlssFrameDelta && g_zPhase.load() < 0 && dms >= 2.0 && dms <= 200.0) { d.frameMs = (float)dms; nFt++; }
+      // an eye that was not drawn for a while (a menu, the theatre screen, a load: only one view is rendered there) comes back with a history from before it
+      if (dms > 250.0 && !d.reset) { d.reset = 1; const u64 k = nStale++; if (k < 10 || k % 50 == 0) logf("fsr: the %s eye's FSR history was %.0f ms old - reset (%llu so far)", e ? "right" : "left", dms, (unsigned long long)k + 1); } }
+    const float toldX = d.jit[0], toldY = d.jit[1];
+    if (jit::rsOv || (g_base && readable(g_base + jit::RVA_RSIZE, 8))) {   // told = what this eye's projection rendered (y down told, y up rendered)
+        const int *rsz = jit::rsOv ? jit::rsOv : (const int *)(g_base + jit::RVA_RSIZE); const float px = jit::lastJx[e] * (float)rsz[0] * 0.5f, py = jit::lastJy[e] * (float)rsz[1] * 0.5f;
+        bool ok = fabsf(d.jit[0] - px) + fabsf(d.jit[1] + py) < 0.01f;
+        // alternate-eye, the game's own jitter: the frozen right tick renders with the projection jitter it kept and is told the row of its own counter (dlss_aer_told_fix)
+        if (!ok && e == 1 && g_aerTold && g_zPhase.load() < 0 && !g_afw.load() && (g_dlssJitPairs == 0 || jit::state.load() != 1) && jit::lastJc[1] == jit::counter()) { d.jit[0] = px; d.jit[1] = -py; nToldFix++; ok = true; }
+        if (ok) jtOk[e]++; else jtBad[e]++; }
+    jitNote(e, d.jit[0], d.jit[1], d.frameMs, true);
+    if (jit::cntOv || (g_base && readable(g_base + jit::RVA_CNT, 4))) jitRow[e][jit::counter() & 7]++;
+    { const float ex = jit::hx[e], ey = jit::hy[e]; inChk[e].n++; inChk[e].d1 += fabsf(toldX - ex) + fabsf(toldY + ey); inChk[e].d2 += fabsf(toldX - ex) + fabsf(toldY - ey); inChk[e].sx = d.mvScale[0]; inChk[e].sy = d.mvScale[1]; inChk[e].sh = d.sharpen ? d.sharpness : 0.0f; }
+    if (sharpIni >= 0.0f) { d.sharpen = sharpIni > 0.0f ? 1 : 0; d.sharpness = sharpIni; nSharp++; }
+    // alternate-eye / AFW: the moving things' vectors made two ticks long (mvfix.h, as DLSS gets them) - through a stand-in for the NGX parameter object
+    // mvfix reads (slot 9 Get(resource), slot 1 Set(resource)). Its result goes into this dispatch's own copy, in the state mvfix leaves it in
+    if (mvWanted() && d.cmd && d.mv.res) { struct Par { void **vt; ID3D12Resource *mv; }; static void *pvt[16]; static bool pInit = false;
+        if (!pInit) { for (auto &v : pvt) v = (void *)+[]() -> int { return 0; };
+            pvt[9] = (void *)+[](void *p, const char *n, ID3D12Resource **o) -> int { if (!n || strcmp(n, "MotionVectors")) return 0; *o = ((Par *)p)->mv; return 1; };
+            pvt[1] = (void *)+[](void *p, const char *n, ID3D12Resource *r) { if (n && !strcmp(n, "MotionVectors")) ((Par *)p)->mv = r; }; pInit = true; }
+        Par par{pvt, (ID3D12Resource *)d.mv.res}; ID3D12Resource *o = mvfix::before(d.cmd, &par, e, mvApplyOk(), mvAerOk(), dep::scratch, dep::sw, dep::sh);
+        if (o && par.mv && par.mv != (ID3D12Resource *)d.mv.res) { d.mv.res = par.mv; d.mv.state = ST_COMPUTE_READ; nMvFix++; } }
+    { static int nRaw = 0; if (nRaw < 12) { nRaw++; D3D12_RESOURCE_DESC xd{}; ID3D12Resource *ext = (ID3D12Resource *)d.exposure.res; if (ext && readable(ext, 8)) xd = ext->GetDesc();
+        logf("fsr input (%s eye, context %p): render %ux%u -> output %ux%u | jitter told %+.4f %+.4f px (dispatched %+.4f %+.4f) | this eye's projection used %+.4f %+.4f | MV scale %.1f %.1f | sharpen %d %.2f (the game's %d %.2f) | reset %d | exposure texture %s %llux%u, pre-exposure %.3f | reactive %s, transparency %s | frame time told %.2f ms (the game's %.2f) | near %.3f far %.3f fov %.3f",
+             e ? "right" : "left", c, d.rw, d.rh, d.uw, d.uh, toldX, toldY, d.jit[0], d.jit[1], jit::hx[e], jit::hy[e], d.mvScale[0], d.mvScale[1], (int)d.sharpen, d.sharpness, (int)in->sharpen, in->sharpness, (int)d.reset,
+             ext ? "SET" : "none", (unsigned long long)xd.Width, xd.Height, d.preExposure, d.reactive.res ? "SET" : "none", d.tac.res ? "SET" : "none", d.frameMs, in->frameMs, d.zNear, d.zFar, d.fov); } }
+    void *cc = c; return oDispatch(&cc, &d.h); }
+static u32 hDispatch(void **ctx, const Hdr *desc) {
+    if (desc && readable(desc, sizeof(Hdr)) && desc->type == T_DISPATCH_REACTIVE && ctx && readable(ctx, 8) && *ctx && *ctx == ctx0.load() && active() && rightEye()) {   // FSR's reactive-mask generation of the right eye: on its context too
+        void *t = fsrH1.load(); if (t) { void *c = t; nReactive++; return oDispatch(&c, desc); } }
+    if (!desc || !readable(desc, sizeof(Hdr)) || desc->type != T_DISPATCH_UP || !readable(desc, sizeof(DispatchUp)) || !ctx || !readable(ctx, 8) || !*ctx) return oDispatch(ctx, desc);
+    const DispatchUp *du = (const DispatchUp *)desc;
+    if (*ctx != ctx0.load()) { if (ctx0.load() || !adopt(ctx, du)) return oDispatch(ctx, desc); }   // another context of the game's (never seen: the game has one upscaler)
+    nDisp++; lastEval = GetTickCount64();
+    if (sizeNew.exchange(0) || du->rw != lastRW || du->uw != lastUW) { lastRW = du->rw; lastUW = du->uw;   // phases from the quality mode; the jitter scale measured again (as for a new DLSS feature)
+        const int ap = jit::phasesFor(du->rw, du->uw); jit::autoPhases = ap; if (jit::state.load() != 0 || jit::nCal) jit::remeasure = 1;
+        logf("fsr: jitter phases %d (%s; render width %u, output %u)", jit::phases(), g_dlssJitPhases > 0 ? "dlss_jitter_phases" : ap > 0 ? "8 x (output / render)^2 - the quality mode" : "default", du->rw, du->uw); }
+    if (!active()) { nShared++; return oDispatch(ctx, desc); }
+    const int e = rightEye() ? 1 : 0; evEye[e]++; if (GetCurrentThreadId() == t_tick.load()) evGame++; if (e == evLast) evRepeat++; evLast = e;
+    { const int zp = g_zPhase.load(); if (zp >= 0 && (zp == 1) != (e == 1)) evOtherHalf++; }
+    void *t = fsrH1.load();
+    if (e == 1 && !t && !failed.load() && chainOk) {   // the first right-eye frame: a second context from the game's own description
+        void *c1 = nullptr; const u32 r = oCreate(&c1, &cUp.h, nullptr);
+        if (r == 0 && c1) { fsrH1 = c1; t = c1; logf("fsr: right-eye FSR context %p created -> each eye has its own FSR history (the game's creation description: render up to %ux%u, output up to %ux%u, flags 0x%x)", c1, cUp.maxRW, cUp.maxRH, cUp.maxUW, cUp.maxUH, cUp.flags); memLog(*ctx, "left"); memLog(c1, "right"); }
+        else { failed = true; logf("fsr: creating the right eye's FSR context failed (%u) -> both eyes keep sharing the game's one history", r); } }
+    if (!t) { nShared++; return oDispatch(ctx, desc); }
+    if (e == 1) { nRight++; return dispatchEye(t, du, 1); }
+    return dispatchEye(*ctx, du, 0); }
+// every setting the game gives its upscale context is repeated on the right eye's (the Cyberpunk VR port's UpscalerViews does the same; this game's own
+// ffxConfigure calls are all frame generation's - 0x47AA9B, 0x47E240, 0x47E3B9 - so this is for a later game or FSR version)
+static u32 hConfigure(void **ctx, const Hdr *desc) {
+    const u32 r = oConfigure(ctx, desc);
+    if (ctx && readable(ctx, 8) && *ctx && *ctx == ctx0.load()) { void *t = fsrH1.load();
+        if (t) { void *c = t; oConfigure(&c, desc); nConfig++; }
+        else if (nConfigEarly++ < 4) logf("fsr: the game configured its FSR context (description type 0x%llx) before the right eye's context existed - not repeated on it", desc && readable(desc, 16) ? (unsigned long long)desc->type : 0ull); }
+    return r; }
+static void install() {
+    if (hooked.load()) return; sharpIni = g_fsrSharpIni; HMODULE dll = GetModuleHandleW(L"amd_fidelityfx_dx12.dll");
+    void **sc = regov::iatSlot(g_base, "amd_fidelityfx_dx12.dll", "ffxCreateContext"), **sd = regov::iatSlot(g_base, "amd_fidelityfx_dx12.dll", "ffxDestroyContext"), **sp = regov::iatSlot(g_base, "amd_fidelityfx_dx12.dll", "ffxDispatch");
+    if (!sc || !sd || !sp || !*sc || !*sd || !*sp) { logf("fsr: the game's FSR imports were not found -> per-eye FSR unavailable (FSR itself is untouched)"); return; }
+    const bool own = dll && *sc == (void *)GetProcAddress(dll, "ffxCreateContext") && *sd == (void *)GetProcAddress(dll, "ffxDestroyContext") && *sp == (void *)GetProcAddress(dll, "ffxDispatch");
+    oCreate = (FnCreate)*sc; oDestroy = (FnDestroy)*sd; oDispatch = (FnDispatch)*sp; { void **sq = regov::iatSlot(g_base, "amd_fidelityfx_dx12.dll", "ffxQuery"); oQuery = sq ? (FnQuery)*sq : nullptr; }
+    { void **sg = regov::iatSlot(g_base, "amd_fidelityfx_dx12.dll", "ffxConfigure"); if (sg && *sg) { oConfigure = (FnConfigure)*sg; if (!regov::put(sg, (void *)hConfigure)) oConfigure = nullptr; } }
+    if (!regov::put(sp, (void *)hDispatch) || !regov::put(sd, (void *)hDestroy) || !regov::put(sc, (void *)hCreate)) { regov::put(sp, (void *)oDispatch); regov::put(sd, (void *)oDestroy); regov::put(sc, (void *)oCreate); logf("fsr: the game's FSR imports could not be redirected -> per-eye FSR unavailable"); return; }
+    hooked = true; logf("fsr: the game's FSR calls go through GoTVR (ffxCreateContext %p, ffxDestroyContext %p, ffxDispatch %p - %s)", (void *)oCreate, (void *)oDestroy, (void *)oDispatch, own ? "AMD's own functions" : "already redirected by something else, which stays in the chain"); }
+} // namespace fsr
 typedef int (*FnSetTag)(const void *vp, const void *tags, u32 n, void *cmd); static FnSetTag oSetTag;
 static int hSetTag(const void *vp, const void *tags, u32 n, void *cmd) {
     nTag++; if (vp && remapNow()) { VP c; copyVp(c, vp); nRemap++; return oSetTag(&c, tags, n, cmd); }
@@ -23448,8 +23596,10 @@ static DWORD WINAPI worker(void *) {
     if (g_cfg.xr && g_cfg.xr != 4) dlss::install(); // stock FG gate also covers legacy mono/alternate-eye modes
     if (g_cfg.xr == 4) {
         dlss::mode = g_cfg.dlssMode == 3 ? 0 : g_cfg.dlssMode; dlss::install();   // SR remapping still obeys dlss_per_eye; stock FG gate always installed
+        dlss::fsr::install();   // 0.22.252 the game's FSR per eye (passes through unless the per-eye chain is on and the game runs FSR)
         regov::report();
-        logf("anti-aliasing in VR: %s", g_cfg.dlssMode ? (g_cfg.dlssMode == 1 ? "DLSS per eye (vr_aa = dlss; own history, constants and motion vectors per eye - choose DLSS in the game's menu too)" : g_cfg.dlssMode == 3 ? "DLSS, ONE history shared by both eyes like the engine TAA (vr_aa = dlss, dlss_per_eye = 0; the game's DLSS untouched)" : "DLSS per eye (vr_aa = dlss, dlss_per_eye = 2: the engine's motion vectors)") : "the game's TAA, untouched (vr_aa = taa)");
+        if (g_cfg.upscaler == 2) logf("anti-aliasing in VR: FSR %s (vr_aa = fsr, fsr_quality; the game's own FSR 3.1 - fsr_sharpness %s)", g_cfg.dlssMode == 1 ? "per eye - own history and motion vectors per eye" : g_cfg.dlssMode == 3 ? "with ONE history shared by both eyes (dlss_per_eye = 0)" : "per eye with the engine's motion vectors (dlss_per_eye = 2)", g_fsrSharpIni < 0.0f ? "-1: the game's own sharpening" : g_fsrSharpIni == 0.0f ? "0: no sharpening" : "set");
+        else logf("anti-aliasing in VR: %s", g_cfg.dlssMode ? (g_cfg.dlssMode == 1 ? "DLSS per eye (vr_aa = dlss; own history, constants and motion vectors per eye - choose DLSS in the game's menu too)" : g_cfg.dlssMode == 3 ? "DLSS, ONE history shared by both eyes like the engine TAA (vr_aa = dlss, dlss_per_eye = 0; the game's DLSS untouched)" : "DLSS per eye (vr_aa = dlss, dlss_per_eye = 2: the engine's motion vectors)") : "the game's TAA, untouched (vr_aa = taa)");
         if (g_cfg.dlssMode == 1) logf("dlss shadows: the temporal screen-space effect (pass 26) %s", g_dlssShadowsPerEye ? "gets its own history and motion per eye (dlss_shadows_per_eye = 1)" : "keeps the engine's cross-eye history (dlss_shadows_per_eye = 0)");
         ui::hud = g_ui.hud; ui::hudDeg = g_ui.hudDeg; ui::crop = g_ui.thCrop; ui::cropOn = g_ui.crop; ui::pauseMask = g_ui.pauseMask; ui::layerWant = g_ui.layer; ui::titleReason = g_ui.titleReason;
         ui::fnTrans = (ui::FnTrans)(g_base + RVA_RES_TRANSITION); ui::fnFlush = (ui::FnFlush)(g_base + RVA_CTX_FLUSHBARRIERS);
@@ -23918,6 +24068,11 @@ static DWORD WINAPI worker(void *) {
                 if (xn0 - qn0) logf("   DLSS(NGX)/s: mode=%d evaluates=%llu right-eye on its own feature=%llu | right-eye feature %p%s | motion-vector swaps=%llu",
                      dlss::mode.load(), (unsigned long long)(xn0 - qn0), (unsigned long long)(xn1 - qn1), dlss::ngxH1.load(), dlss::ngxFailed.load() ? " (create FAILED)" : "", (unsigned long long)(x7 - q7));
                 qn0 = xn0; qn1 = xn1;
+                { static u64 f0, f1, f2; const u64 y0 = dlss::fsr::nDisp, y1 = dlss::fsr::nRight, y2 = dlss::fsr::nShared;   // 0.22.252
+                  if (y0 - f0) logf("   FSR/s: mode=%d dispatches=%llu right-eye on its own context=%llu, on the game's one shared history=%llu | right-eye context %p%s | motion-vector swaps=%llu | contexts the game made %llu (adopted %llu)",
+                       dlss::mode.load(), (unsigned long long)(y0 - f0), (unsigned long long)(y1 - f1), (unsigned long long)(y2 - f2), dlss::fsrH1.load(), dlss::fsr::failed.load() ? " (create FAILED)" : "", (unsigned long long)(x7 - q7), (unsigned long long)dlss::fsr::nCreate.load(), (unsigned long long)dlss::fsr::nAdopt.load());
+                  { static u64 m0; const u64 m1 = dlss::fsr::nMvFix; if (m1 - m0) logf("   FSR/s: the motion fix's vectors given to %llu dispatches (alternate-eye / AFW, mvfix.h)", (unsigned long long)(m1 - m0)); m0 = m1; }
+                  f0 = y0; f1 = y1; f2 = y2; }
                 { static u64 j0, j1, j2; const u64 a0 = dlss::jit::nApplied, a1 = dlss::jit::nTabWrites, a2 = dlss::jit::nTabChanged; const int st = dlss::jit::state.load();
                   for (int e = 0; e < 2; e++) { dlss::InChk c = dlss::inChk[e]; dlss::inChk[e] = {}; if (c.n) logf("   DLSSIN/s: %s eye %u evaluates | jitter the game told vs this eye's projection: off by %.3f px on average (y down, as the game itself tells it; %.3f with y up) - told this frame's phase %llu, the previous phase %llu (neither, both eyes: %llu) | MV scale %.1f %.1f | sharpness %.2f", e ? "right" : "left", c.n, c.d1 / c.n, c.d2 / c.n, (unsigned long long)dlss::nJitTold[e].exchange(0), (unsigned long long)dlss::nJitToldPrev[e].exchange(0), (unsigned long long)(e ? dlss::nJitToldBad.exchange(0) : 0ull), c.sx, c.sy, c.sh); }   /* 0.20.1 / 0.22.22 */
                   { const u64 a0 = dlss::evEye[0].exchange(0), a1 = dlss::evEye[1].exchange(0); if (a0 || a1) logf("   DLSSEYE/s: evaluates left %llu / right %llu, on the game thread %llu, the same eye twice in a row %llu (the eyes alternate: 0), in same-frame while the game thread was in the other eye's half %llu (%s) | history resets asked by the game left %llu / right %llu, given to the other eye %llu",
@@ -27764,6 +27919,57 @@ extern "C" __declspec(dllexport) int GoTVR_SelfTest(const wchar_t *exePath) {
         dlss::hNgxRelease(h0); bool n5 = dlss::ngxH0.load() == nullptr && dlss::ngxH1.load() == nullptr;
         logf("per-eye DLSS (NGX) test: left own=%d right second=%d once=%d off=%d release=%d", n1, n2, n3, n4, n5);
         dlssOk = r1 && l1 && r2 && fc && n1 && n2 && n3 && n4 && n5;
+        {   // 0.22.252 per-eye FSR: the game's context for the left eye, a second one (made once, from the game's own description) for the right; a reset
+            // reaches the other eye; other dispatch / creation types and "per-eye off" pass through; the game's release takes the second one with it
+            namespace F = dlss::fsr; static void *sCtx; static F::DispatchUp sD; static int nC, nD, nX; static u64 sCreateType, sBackType; static void *sDev; static const void *sPassed;
+            const auto oc = F::oCreate; const auto od = F::oDestroy; const auto op = F::oDispatch; const int sgm = dlss::gameUpMethod.load(); const u64 sle = dlss::lastEval.load(); const float ssh = F::sharpIni; F::sharpIni = -1.0f; const int sap = dlss::jit::autoPhases.load(), srm = dlss::jit::remeasure.load();
+            F::oCreate = [](void **c, F::Hdr *d, const void *) -> u32 { nC++; *c = (void *)(uintptr_t)(0x7000 + nC); sCreateType = d->type; sBackType = d->next ? d->next->type : 0; sDev = d->next ? ((F::Backend *)d->next)->device : nullptr; return 0; };
+            F::oDestroy = [](void **, const void *) -> u32 { nX++; return 0; };
+            F::oDispatch = [](void **c, const F::Hdr *d) -> u32 { nD++; sCtx = *c; sPassed = d; if (d->type == F::T_DISPATCH_UP) memcpy(&sD, d, sizeof sD); return 0; };
+            nC = nD = nX = 0; dlss::fsrH1 = nullptr; F::ctx0 = nullptr; F::failed = false; dlss::mode = 1; dlss::gameUpMethod = 2; dlss::resetPend[0] = 0; dlss::resetPend[1] = 0;
+            struct Obj { void *ctx; F::CreateUp cu; } obj{}; F::Backend bk{}; bk.h.type = F::T_BACKEND_DX12; bk.device = (void *)(uintptr_t)0xD0D0; obj.cu.h.type = F::T_CREATE_UP; obj.cu.h.next = &bk.h; obj.cu.flags = 0x29; obj.cu.maxRW = 1776; obj.cu.maxRH = 1776; obj.cu.maxUW = 2656; obj.cu.maxUH = 2656;
+            bool f = F::hCreate(&obj.ctx, &obj.cu.h, nullptr) == 0 && nC == 1 && F::ctx0.load() == obj.ctx && F::chainOk && F::cUp.h.next == &F::cBack.h && F::cBack.device == bk.device && F::cBack.h.next == nullptr;
+            obj.cu.h.next = (F::Hdr *)(uintptr_t)0x10;   // the game's chain pointed into its stack: never followed again
+            F::DispatchUp du{}; du.h.type = F::T_DISPATCH_UP; du.rw = 1776; du.rh = 1776; du.uw = 2656; du.uh = 2656; du.jit[0] = 0.25f; du.jit[1] = -0.125f; du.sharpen = 1; du.sharpness = 0.3f; du.frameMs = 11.0f;
+            const int zp0 = g_zPhase.load(), afw0 = g_afw.load(); g_zPhase = 0; g_afw = 0;
+            g_camEye = 0; F::hDispatch(&obj.ctx, &du.h); f &= nD == 1 && sCtx == obj.ctx && sPassed == &du.h && !dlss::fsrH1.load();                   // left, no second context yet: the game's own call
+            g_camEye = 1; F::hDispatch(&obj.ctx, &du.h); void *t1 = dlss::fsrH1.load(); f &= nC == 2 && t1 && t1 != obj.ctx && sCtx == t1 && sCreateType == F::T_CREATE_UP && sBackType == F::T_BACKEND_DX12 && sDev == bk.device && sD.rw == 1776 && sD.jit[0] == 0.25f && sD.sharpness == 0.3f;
+            F::hDispatch(&obj.ctx, &du.h); f &= nC == 2 && sCtx == t1;                                                                                   // made once
+            g_camEye = 0; du.reset = 1; F::hDispatch(&obj.ctx, &du.h); f &= sCtx == obj.ctx && sD.reset == 1; du.reset = 0;                              // the left eye is reset by the game ...
+            g_camEye = 1; F::hDispatch(&obj.ctx, &du.h); f &= sCtx == t1 && sD.reset == 1;                                                               // ... the right eye's history goes too
+            F::hDispatch(&obj.ctx, &du.h); f &= sD.reset == 0;                                                                                           // once
+            { static int nG; static void *gCtx; const auto og = F::oConfigure; F::oConfigure = [](void **c, const F::Hdr *) -> u32 { nG++; gCtx = *c; return 0; }; F::Hdr kv{0x10007u, nullptr}; nG = 0;
+              F::hConfigure(&obj.ctx, &kv); f &= nG == 2 && gCtx == t1;                                                                                  // a setting of the game's context: repeated on the right eye's
+              void *fgx = (void *)(uintptr_t)0x7F00; F::hConfigure(&fgx, &kv); f &= nG == 3 && gCtx == fgx; F::oConfigure = og; }                       // another context's: untouched
+            { F::Hdr rm{F::T_DISPATCH_REACTIVE, nullptr}; g_camEye = 1; F::hDispatch(&obj.ctx, &rm); f &= sCtx == t1 && sPassed == &rm; g_camEye = 0; F::hDispatch(&obj.ctx, &rm); f &= sCtx == obj.ctx; g_camEye = 1; }   // the reactive mask of each eye on its context
+            F::sharpIni = 0.0f; F::hDispatch(&obj.ctx, &du.h); f &= sD.sharpen == 0 && sD.sharpness == 0.0f && du.sharpen == 1; F::sharpIni = -1.0f;      // fsr_sharpness 0: this dispatch only, the game's description untouched
+            dlss::mode = 0; F::hDispatch(&obj.ctx, &du.h); f &= sCtx == obj.ctx && sPassed == &du.h; dlss::mode = 1;                                    // per-eye off: the game's own call
+            F::Hdr other{0x20001u, nullptr}; const int d0 = nD; F::hDispatch(&obj.ctx, &other); f &= nD == d0 + 1 && sPassed == &other && sCtx == obj.ctx;   // frame generation's dispatch: untouched
+            F::Hdr fgc{0x20000u, nullptr}; void *fgCtx = nullptr; F::hCreate(&fgCtx, &fgc, nullptr); f &= F::ctx0.load() == obj.ctx && dlss::fsrH1.load() == t1;   // and its creation
+            f &= dlss::hist1() && dlss::ownMotion() && dlss::perEye();                                                                                    // the per-eye chain sees the second history
+            const int x0 = nX; F::hDestroy(&fgCtx, nullptr); f &= nX == x0 + 1 && dlss::fsrH1.load() == t1;                                               // another context's release: nothing of ours
+            F::hDestroy(&obj.ctx, nullptr); f &= nX == x0 + 3 && !dlss::fsrH1.load() && !F::ctx0.load() && !dlss::hist1();                                // the game's release: both
+            {   // a description with a node this build does not know: no second context, both eyes share
+                F::Hdr odd{0x99u, nullptr}; obj.cu.h.next = &odd; nC = 0; F::hCreate(&obj.ctx, &obj.cu.h, nullptr); g_camEye = 1; F::hDispatch(&obj.ctx, &du.h); f &= nC == 1 && !dlss::fsrH1.load() && sCtx == obj.ctx && sPassed == &du.h; F::hDestroy(&obj.ctx, nullptr); }
+            {   // a context made before the hooks: adopted at its first dispatch from the description the game keeps behind the pointer, the device from the command list
+                struct FakeDev { void **vt; } dev; static void *dvt[3]; dvt[0] = dvt[1] = nullptr; dvt[2] = (void *)+[](void *) -> ULONG { return 1; }; dev.vt = dvt;
+                struct FakeList { void **vt; } gl; static void *lvt[8]; static void *sDevOut; sDevOut = &dev; for (auto &v : lvt) v = nullptr; lvt[7] = (void *)+[](void *, REFIID, void **out) -> HRESULT { *out = sDevOut; return S_OK; }; gl.vt = lvt;
+                obj.ctx = (void *)(uintptr_t)0x7A00; obj.cu.h.next = (F::Hdr *)(uintptr_t)0x10; du.cmd = &gl; nC = 0; F::ctx0 = nullptr; g_camEye = 0; F::hDispatch(&obj.ctx, &du.h);
+                f &= F::ctx0.load() == obj.ctx && F::chainOk && F::cBack.device == (void *)&dev && sCtx == obj.ctx;
+                g_camEye = 1; F::hDispatch(&obj.ctx, &du.h); f &= nC == 1 && dlss::fsrH1.load() && sCtx == dlss::fsrH1.load() && sDev == (void *)&dev;
+                obj.cu.maxUW = 9; void *bad = (void *)(uintptr_t)0x7B00; struct Obj2 { void *ctx; F::CreateUp cu; } o2{bad, obj.cu}; const int c0 = nC; F::hDispatch(&o2.ctx, &du.h); f &= nC == c0 && sCtx == bad && sPassed == &du.h;   // another context while ours is known: untouched
+                obj.cu.maxUW = 2656; F::hDestroy(&obj.ctx, nullptr); f &= !dlss::fsrH1.load(); du.cmd = nullptr; }
+            {   // the game's own import slots of AMD's DLL, found by name in this build's import table (what fsr::install redirects)
+                void **s1 = regov::iatSlot(g_base, "amd_fidelityfx_dx12.dll", "ffxCreateContext"), **s2 = regov::iatSlot(g_base, "amd_fidelityfx_dx12.dll", "ffxDestroyContext"), **s3 = regov::iatSlot(g_base, "amd_fidelityfx_dx12.dll", "ffxDispatch"), **s4 = regov::iatSlot(g_base, "amd_fidelityfx_dx12.dll", "ffxQuery");
+                const bool io = s1 == (void **)(g_base + 0x10EB148) && s2 == (void **)(g_base + 0x10EB158) && s3 == (void **)(g_base + 0x10EB160) && s4 == (void **)(g_base + 0x10EB150);
+                // ... and the three call sites this was read from: create 0x46A1FB, dispatch 0x469BB7, destroy 0x46AE98 call the import thunks 0x4B8315 / 0x4B8327 / 0x4B831B
+                auto callsTo = [](u32 site, u32 thunk) { const u8 *p = g_base + site; return readable(p, 5) && p[0] == 0xE8 && (u32)(site + 5 + *(int *)(p + 1)) == thunk; };
+                auto thunkOf = [](u32 thunk, u32 slot) { const u8 *p = g_base + thunk; return readable(p, 6) && p[0] == 0xFF && p[1] == 0x25 && (u32)(thunk + 6 + *(int *)(p + 2)) == slot; };
+                const bool cs = callsTo(0x46A1FB, 0x4B8315) && callsTo(0x469BB7, 0x4B8327) && callsTo(0x46AE98, 0x4B831B) && thunkOf(0x4B8315, 0x10EB148) && thunkOf(0x4B8327, 0x10EB160) && thunkOf(0x4B831B, 0x10EB158);
+                logf("FSR imports in this game build: slots %s, the game's create / dispatch / destroy call sites %s", io ? "found" : "NOT found", cs ? "as read" : "DIFFER"); f &= io && cs; }
+            g_zPhase = zp0; g_afw = afw0; g_camEye = -1; dlss::gameUpMethod = sgm; dlss::lastEval = sle; dlss::resetPend[0] = 0; dlss::resetPend[1] = 0; F::oCreate = oc; F::oDestroy = od; F::oDispatch = op; F::sharpIni = ssh; F::ctx0 = nullptr; F::chainOk = false; F::failed = false; dlss::jit::autoPhases = sap; dlss::jit::remeasure = srm; F::lastRW = F::lastUW = 0;
+            logf("per-eye FSR test (left on the game's context, right on a second one made once from the game's description; reset reaches the other eye; fsr_sharpness; off / other types / other contexts pass through; release takes both; unknown description = shared; adopted when made before the hooks): %s", f ? "PASS" : "FAIL");
+            dlssOk = dlssOk && f; }
         {   // 0.19.50 one jitter phase per eye pair: a game whose projection jitter is its 8-row table x 2 / render size (y negated), eyes on
             // alternate frames. Checks: measured then on; both eyes of a pair get the same offset; the table row the upscaler reads holds it;
             // the phase advances once per pair and each eye sees all dlss_jitter_phases; a game whose jitter does not follow the table is refused
@@ -27828,6 +28034,7 @@ extern "C" __declspec(dllexport) int GoTVR_SelfTest(const wchar_t *exePath) {
                 const bool mOk = self && off && none; logf("enemy skeleton lookup test: own model %d, via Jin's offset %d, none before Jin's model %d -> %s", self, off, none, mOk ? "PASS" : "FAIL"); dlssOk &= mOk; }
             dlssOk &= jOk; J::tabOv = nullptr; J::cntOv = nullptr; J::rsOv = nullptr; J::reset(); dlss::ngxH1 = nullptr; g_dlssJitPairs = sp; g_dlssJitPhases = sph; }
         { const bool rq = regov::selftest(); logf("dlss_quality registry override test: %s", rq ? "PASS" : "FAIL"); dlssOk &= rq; }
+        dlssOk &= regov::selftestChoose();   // 0.22.252 (it was never run): vr_aa taa / dlss / fsr -> the game's AA, method and quality
         g_cfg.xr = sx; dlss::mode = 1; dlss::optsSecond = false; g_camEye = -1;
         logf("per-eye DLSS viewport test: right->%u left->0 tag-remap fail-closed: %d %d %d %d -> %s", dlss::OFF, r1, l1, r2, fc, dlssOk ? "PASS" : "FAIL");
     }
@@ -29058,6 +29265,13 @@ static void **iatSlot(u8 *mod, const char *dll, const char *fn) {
 }
 static bool put(void **slot, void *v) { DWORD op; if (!VirtualProtect(slot, 8, PAGE_READWRITE, &op)) return false; *slot = v; VirtualProtect(slot, 8, op, &op); return true; }
 // the wanted AA / upscaler from vr_aa and dlss_quality (VR, xr = 4, the known build already checked)
+static void pick(int upscaler, const wchar_t *quality) {
+    const auto choice = startup_graphics::chooseFor(upscaler, quality);
+    ovAA = choice.aa;
+    ovMethod = choice.method;
+    ovQual = choice.quality;
+    qName = choice.name;
+}
 static void choose(bool wantDlss, const wchar_t *quality) {
     const auto choice = startup_graphics::choose(wantDlss, quality);
     ovAA = choice.aa;
@@ -29069,14 +29283,14 @@ static void early() {   // DllMain: plain reads and one import-table write, no l
     u8 *mod = (u8 *)GetModuleHandleW(nullptr); const u32 e = *(u32 *)(mod + 0x3C); if (*(u32 *)(mod + e + 8) != EXPECTED_TIMESTAMP) return;
     wchar_t ini[MAX_PATH]; const DWORD n = GetModuleFileNameW(nullptr, ini, MAX_PATH); if (!n || n >= MAX_PATH - 20) return;
     wchar_t *sl = wcsrchr(ini, L'\\'); if (!sl) return; wcscpy(sl, L"\\GoTVR\\gotvr.ini");
-    wchar_t b[32]; GetPrivateProfileStringW(L"gotvr", L"vr_aa", L"taa", b, 32, ini); const bool wantDlss = !_wcsicmp(b, L"dlss");
+    wchar_t b[32]; GetPrivateProfileStringW(L"gotvr", L"vr_aa", L"taa", b, 32, ini); const int wantUp = startup_graphics::upscalerOf(b);   // 0.22.252 dlss / fsr / none
     GetPrivateProfileStringW(L"gotvr", L"play_mode", L"vr", b, 32, ini); if (!_wcsicmp(b, L"flat")) return;
     if (GetPrivateProfileIntW(L"gotvr", L"xr", 0, ini) != 4) return;
     // 0.22.25 (the simulator run: vr_aa = taa started the game on its single shared DLSS - the method 0.19.48 had saved for vr_aa = dlss
     // stayed in the game's settings, so "taa" was neither the game's TAA nor the mod's per-eye DLSS): vr_aa = taa in VR asks for NO upscaler
     // (method 0). Persistence also clears a saved DLAA AA mode, while leaving other AA choices and quality in place.
-    if (wantDlss) GetPrivateProfileStringW(L"gotvr", L"dlss_quality", L"game", b, 32, ini);
-    choose(wantDlss, b);
+    if (wantUp) GetPrivateProfileStringW(L"gotvr", startup_graphics::qualityKey(wantUp), startup_graphics::qualityDefault(wantUp), b, 32, ini);
+    pick(wantUp, b);
     if (ovMethod < 0) return;
     rsz::startupChoice = {ovAA, ovMethod, ovQual, qName};
     slotQ = iatSlot(mod, "ADVAPI32.dll", "RegQueryValueExA"); slotS = iatSlot(mod, "ADVAPI32.dll", "RegSetValueExA"); if (!slotQ || !slotS) { ovMethod = -1; return; }
@@ -29124,9 +29338,9 @@ static void persist() {
     logf("DLSS quality: %s the game's saved settings (HKCU\\%ls): UpscaleMethod %lu -> %lu, UpscaleQuality %lu -> %lu, AA %lu -> %lu - the game read its settings before the mod loaded, so this takes effect from the NEXT start", ok ? "written to" : "COULD NOT write", path.c_str(), (unsigned long)v, (unsigned long)nm, (unsigned long)q, (unsigned long)nq, (unsigned long)aa, (unsigned long)na);
 }
 static void report() {
-    if (ovMethod < 0) { logf("DLSS quality: the game's own menu choice (dlss_quality = game, or vr_aa = taa / flat play)"); return; }
+    if (ovMethod < 0) { logf("DLSS quality: the game's own menu choice (dlss_quality / fsr_quality = game, or flat play)"); return; }
     persist();
-    logf("DLSS quality: dlss_quality = %s -> the game reads AA %d / UpscaleMethod %d / UpscaleQuality %d (its own saved choice: AA %d / method %d / quality %d, kept); %d reads answered, %d writes kept off",
+    logf("DLSS quality: the upscaler choice = %s -> the game reads AA %d / UpscaleMethod %d / UpscaleQuality %d (its own saved choice: AA %d / method %d / quality %d, kept); %d reads answered, %d writes kept off",
          qName, ovAA, ovMethod, ovQual, gameAA, gameMethod, gameQual, nRead.load(), nWrite.load());
 }
 static LONG WINAPI fakeQ(HKEY, LPCSTR n, LPDWORD, LPDWORD t, LPBYTE d, LPDWORD c) { if (t) *t = REG_DWORD; if (d && c && *c >= 4) *(DWORD *)d = n && n[0] == 'U' ? 3u : 7u; return ERROR_SUCCESS; }
@@ -29154,6 +29368,16 @@ static bool selftestChoose() {
         && startup_graphics::antiAliasingForSaved(ovMethod, ovAA, 1) == -1;
     choose(true, L"dlaa"); ok = ok && ovMethod == 0 && ovAA == 4;
     choose(true, L"game"); ok = ok && ovMethod == -1;   // the game's own menu choice
+    {   // 0.22.252 vr_aa = fsr: the game's FSR (method 2) at the quality, native = its AA mode 5 with no method; a saved FSR native / XeAA mode never survives vr_aa = taa
+        using namespace startup_graphics;
+        ok = ok && !wcscmp(qualityDefault(kFsr), L"quality") && !wcscmp(qualityDefault(kDlss), L"game") && upscalerOf(L"FSR") == kFsr && upscalerOf(L"dlss") == kDlss && upscalerOf(L"taa") == kNone && upscalerOf(nullptr) == kNone && !wcscmp(qualityKey(kFsr), L"fsr_quality") && !wcscmp(qualityKey(kDlss), L"dlss_quality");
+        pick(kFsr, L"quality"); ok = ok && ovMethod == 2 && ovQual == 3 && ovAA == -1 && antiAliasingForSaved(ovMethod, ovAA, 4) == -1;
+        pick(kFsr, L"ultra_performance"); ok = ok && ovMethod == 2 && ovQual == 0;
+        pick(kFsr, L"native"); ok = ok && ovMethod == 0 && ovAA == 5 && ovQual == -1;
+        pick(kFsr, L"game"); ok = ok && ovMethod == -1;
+        pick(kFsr, L"dlaa"); ok = ok && ovMethod == -1;   // not an FSR quality: the game's own choice
+        pick(kNone, L"quality"); ok = ok && ovMethod == 0 && antiAliasingForSaved(ovMethod, ovAA, 5) == 3 && antiAliasingForSaved(ovMethod, ovAA, 6) == 3 && antiAliasingForSaved(ovMethod, ovAA, 3) == -1;
+        ok = ok && antiAliasingForSaved(1, -1, 5) == -1 && matchesStartupChoice(chooseFor(kFsr, L"balanced"), 3, 2, 2) && !matchesStartupChoice(chooseFor(kFsr, L"balanced"), 3, 1, 2) && matchesStartupChoice(chooseFor(kFsr, L"native"), 5, 0, 1); }
     using startup_graphics::matchesStartupChoice;
     const auto quality = startup_graphics::choose(true, L"quality");
     const auto dlaa = startup_graphics::choose(true, L"dlaa");

@@ -95,6 +95,20 @@ int wmain() {
     CHECK(graphics() == final);
     { gamegfx::LaunchGraphics launch; CHECK(launch.prepare(ini, backups, e)); launch.commit(); }
     CHECK(graphics().at("AA") == 3 && graphics().at("UpscaleQuality") == 3);
+    // vr_aa = fsr: the game's own FSR (method 2) at fsr_quality - Quality when the key is not there; native = the game's FSR AA mode (5) with no
+    // method; a switch back to TAA clears that mode again
+    profile("xr=4\nvr_aa=FSR\nfsr_quality=balanced\n");
+    { gamegfx::LaunchGraphics launch; CHECK(launch.prepare(ini, backups, e)); launch.commit(); }
+    CHECK(graphics().at("UpscaleMethod") == 2 && graphics().at("UpscaleQuality") == 2 && graphics().at("AA") == 3);
+    profile("xr=4\nvr_aa=fsr\n");
+    { gamegfx::LaunchGraphics launch; CHECK(launch.prepare(ini, backups, e)); launch.commit(); }
+    CHECK(graphics().at("UpscaleMethod") == 2 && graphics().at("UpscaleQuality") == 3);
+    profile("xr=4\nvr_aa=fsr\nfsr_quality=native\n");
+    { gamegfx::LaunchGraphics launch; CHECK(launch.prepare(ini, backups, e)); launch.commit(); }
+    CHECK(graphics().at("UpscaleMethod") == 0 && graphics().at("AA") == 5 && graphics().at("UpscaleQuality") == 3);
+    profile("xr=4\nvr_aa=taa\n");
+    { gamegfx::LaunchGraphics launch; CHECK(launch.prepare(ini, backups, e)); launch.commit(); }
+    CHECK(graphics().at("UpscaleMethod") == 0 && graphics().at("AA") == 3 && graphics().at("UpscaleQuality") == 3);
 
     CHECK(RegOpenKeyExW(HKEY_CURRENT_USER, testKey.c_str(), 0, KEY_SET_VALUE, &h) == ERROR_SUCCESS);
     DWORD smaa = 1;

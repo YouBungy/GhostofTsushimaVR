@@ -379,7 +379,7 @@
     if(booting)return '';
     let h='';
     if(otherGameBuild()&&!buildLater)h+=`<div class="report-status notice-bar"><span class="report-symbol" aria-hidden="true">!</span><div><h2>This version of the game is not the one GoTVR supports</h2><p>GoTVR switches on only for the game build it was made for. The GhostOfTsushima.exe in your game folder is a different version, so the mod stays off: the game starts on your monitor with nothing in the headset, and its log says UNSUPPORTED BUILD. Check Updates for a GoTVR release made for your version of the game.</p><div class="setup-actions"><button data-action="build-later">OK</button></div></div></div>`;
-    if(installed()&&noDlssGpu()&&!gpuLater)h+=`<div class="report-status notice-bar"><span class="report-symbol" aria-hidden="true">!</span><div><h2>DLSS needs an NVIDIA RTX graphics card</h2><p>Windows reports ${esc((inst.gpu.adapters||[]).map(a=>a.name).join(', ')||'no RTX card')}. Anti-aliasing is set to NVIDIA DLSS, which this card cannot run, so the picture would not be what GoTVR expects. TAA works on every card${draft.vr_frame_generation==='2'?'; DLSS frame generation is switched off with it':''}.</p><div class="setup-actions"><button class="primary" data-action="gpu-taa">Switch to TAA</button><button data-action="gpu-later">Keep DLSS</button></div></div></div>`;
+    if(installed()&&noDlssGpu()&&!gpuLater)h+=`<div class="report-status notice-bar"><span class="report-symbol" aria-hidden="true">!</span><div><h2>DLSS needs an NVIDIA RTX graphics card</h2><p>Windows reports ${esc((inst.gpu.adapters||[]).map(a=>a.name).join(', ')||'no RTX card')}. Anti-aliasing is set to NVIDIA DLSS, which this card cannot run, so the picture would not be what GoTVR expects. AMD FSR 3 upscales on every card; TAA renders at full size${draft.vr_frame_generation==='2'?'. DLSS frame generation is switched off with either':''}.</p><div class="setup-actions"><button class="primary" data-action="gpu-fsr">Switch to FSR</button><button data-action="gpu-taa">Switch to TAA</button><button data-action="gpu-later">Keep DLSS</button></div></div></div>`;
     if(upd?.updateAvailable&&(!updLater||updBusy))h+=`<div class="report-status notice-bar"><span class="report-symbol" aria-hidden="true">↻</span><div><h2>A new GoTVR release is out</h2><p>${relName(upd.latest)}${upd.latest.title?' — '+esc(upd.latest.title):''}${upd.latest.published?' · '+esc(upd.latest.published.slice(0,10)):''}</p>${upd.canUpdate?'':`<p>This is the folder version of the launcher, which does not replace itself. Get the new GoTVRLauncher.exe from <span class="path">${esc(upd.page)}</span>.</p>`}<div class="upd-progress">${updProgressHtml()}</div><div class="setup-actions">${upd.canUpdate?`<button class="primary" data-action="upd-apply" ${updBusy?'disabled':''}>${updBusy?'Updating…':'Update now'}</button>`:''}<button data-action="upd-later" ${updBusy?'disabled':''}>Later</button></div></div></div>`;
     else if(testBuild()&&!modLater&&page!=='setup')h+=`<div class="report-status notice-bar"><span class="report-symbol" aria-hidden="true">◇</span><div><h2>A test build of the mod is installed</h2><p>This build reads its settings from <span class="path">${esc(profileDir())}</span>, so that is the folder this launcher now shows and saves to (gotvr.ini and the OFXR profile). The release build inside this launcher uses <span class="path">GoTVR</span> instead: installing it from Setup replaces the test build and switches to those settings.</p><div class="setup-actions"><button data-action="mod-later">OK</button></div></div></div>`;
     else if(modBehind()&&!modLater&&page!=='setup')h+=`<div class="report-status notice-bar"><span class="report-symbol" aria-hidden="true">◇</span><div><h2>Your game folder has a different GoTVR build</h2><p>The mod files in the game folder are not the ones in this launcher. Install this launcher's files to update the mod; the files they replace are kept in GoTVR\\backups and your settings stay as they are.</p><div class="setup-actions"><button class="primary" data-action="install" ${busy||inst?.gameRunning?'disabled':''}>${busy?esc(busy):inst?.gameRunning?'Close the game first':'Install this launcher’s mod'}</button><button data-action="mod-later">Not now</button></div></div></div>`;
@@ -459,7 +459,7 @@
     ${field('mode','VR rendering',modeItems(),d.mode,d.mode==='afw'?'Experimental · visual artifacts may occur.':d.mode==='custom'?'Your INI uses a combination outside these presets. It is kept unless you pick one.':'How the two eye images are drawn.',flat)}
     ${headsetField(det&&headsetChoice()==='auto'?esc(det.evidence):'Controls and resolution steps follow it.')}
     <div class="field"><label for="f-render_size">Resolution · per eye</label>${input(def('render_size'),flat)}<small>${headset()?.panel?`Steps of the ${esc(headset().name)} panel (${headset().panel.join(' × ')} per eye).`:'Choose your headset for its own steps.'}</small></div>
-    ${field('quick_dlss','DLSS',[['off','Off · use TAA'],...def('dlss_quality').options],d.vr_aa==='TAA'?'off':d.dlss_quality,'NVIDIA GPU required.',flat)}
+    ${field('quick_dlss','Upscaling',[['off','Off · use TAA'],...def('dlss_quality').options.map(([v,l])=>['dlss:'+v,'DLSS · '+l]),...def('fsr_quality').options.map(([v,l])=>['fsr:'+v,'FSR · '+l])],d.vr_aa==='FSR'?'fsr:'+(d.fsr_quality||'quality'):d.vr_aa==='TAA'?'off':'dlss:'+d.dlss_quality,'DLSS needs an NVIDIA RTX card; FSR runs on every card.',flat)}
     <div class="field"><label for="f-vr_runtime">OpenXR runtime</label>${input(def('vr_runtime'),flat)}<small>For this game only.</small></div>
     </div>
     ${d.vr_runtime==='custom'&&!flat?'<p class="note">Custom runtime selected. Add its manifest under <a class="inline-link" href="#settings" data-system>Settings → System</a>.</p>':''}
@@ -577,15 +577,16 @@
       const hand=how==='saved'?` Hand placement: your saved values for ${hn} are loaded.`:how==='start'?` Hand placement: starting values for ${hn} are set (from the Quest 3 calibration${(HAND_DELTA[(headset()||HS.quest3).scheme]||[]).some(x=>x)?', adjusted for these controllers':''}); adjust them in the headset with F1–F3 / Ctrl+F1–F3 and they are kept for this headset.`:'';
       if(value!=='auto'||hand)notify(`${hn}: controls and resolution steps follow it.${hand}${hand?' Saved when you press Play or Save.':''}`);return;}
     let message='';
-    if(key==='quick_dlss'){draft.vr_aa=value==='off'?'TAA':'DLSS';if(value!=='off')draft.dlss_quality=value;}else draft[key]=value;
+    if(key==='quick_dlss'){const [up,q]=value.split(':');draft.vr_aa=up==='fsr'?'FSR':up==='dlss'?'DLSS':'TAA';if(up==='dlss')draft.dlss_quality=q;if(up==='fsr')draft.fsr_quality=q;}else draft[key]=value;
     if((key==='mode'&&value!=='native')||(key==='play_mode'&&value==='flat')){if(draft.vr_frame_generation!=='0'){message='Frame generation turned off for this mode.';draft.vr_frame_generation='0';}}
-    if((key==='quick_dlss'&&value==='off')||(key==='vr_aa'&&value==='TAA'))draft.foveated_dlss='0';
+    if(leavesDlss(key,value))draft.foveated_dlss='0';
     render();if(message)notify(message);
     if(key==='mode'&&value==='afw')sswWarning();
   }
+  const leavesDlss=(key,value)=>(key==='quick_dlss'&&!value.startsWith('dlss:'))||(key==='vr_aa'&&value!=='DLSS');   // Cheeky's foveated DLSS needs DLSS
   function change(key,value){
     const disablesFG=((key==='mode'&&value!=='native')||(key==='play_mode'&&value==='flat'))&&draft.vr_frame_generation!=='0'&&ofxrOn();
-    const disablesCheeky=((key==='quick_dlss'&&value==='off')||(key==='vr_aa'&&value==='TAA'))&&draft.foveated_dlss!=='0'&&cheekyOn();
+    const disablesCheeky=leavesDlss(key,value)&&draft.foveated_dlss!=='0'&&cheekyOn();
     if(disablesFG||disablesCheeky){render();modal('Review related setting change','<p>This selection also turns off '+(disablesFG?'OFXR frame generation (vr_frame_generation=0)':'Cheeky foveated DLSS (foveated_dlss=0)')+'. Nothing is written until you save. Apply both changes?</p>','Apply both changes',()=>applyChange(key,value));return;}
     applyChange(key,value);
   }
@@ -607,7 +608,7 @@
     if(action==='mod-later'){modLater=true;render();return;}
     if(action==='build-later'){buildLater=true;render();return;}
     if(action==='gpu-later'){gpuLater=true;render();return;}
-    if(action==='gpu-taa'){const fg=draft.vr_frame_generation==='2';applyChange('vr_aa','TAA');if(fg)draft.vr_frame_generation='0';render();notify('Anti-aliasing set to TAA'+(fg?', DLSS frame generation off':'')+'. Saved when you press Play or Save.');return;}
+    if(action==='gpu-taa'||action==='gpu-fsr'){const fg=draft.vr_frame_generation==='2',to=action==='gpu-fsr'?'FSR':'TAA';applyChange('vr_aa',to);if(fg)draft.vr_frame_generation='0';render();notify('Anti-aliasing set to '+(to==='FSR'?'AMD FSR 3 ('+(draft.fsr_quality||'quality')+')':'TAA')+(fg?', DLSS frame generation off':'')+'. Saved when you press Play or Save.');return;}
     if(action==='rescan'){rescan();return;}
     if(action==='probe'){probeHeadset();return;}
     if(action==='companions'){location.hash='updates';return;}

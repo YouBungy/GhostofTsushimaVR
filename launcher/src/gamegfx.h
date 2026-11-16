@@ -143,9 +143,9 @@ public:
         GetPrivateProfileStringW(L"gotvr", L"play_mode", L"vr", value, 32, ini.c_str());
         if (!_wcsicmp(value, L"flat")) return true;
         GetPrivateProfileStringW(L"gotvr", L"vr_aa", L"taa", value, 32, ini.c_str());
-        const bool dlss = !_wcsicmp(value, L"dlss");
-        GetPrivateProfileStringW(L"gotvr", L"dlss_quality", L"game", value, 32, ini.c_str());
-        const auto desired = startup_graphics::choose(dlss, value);
+        const int upscaler = startup_graphics::upscalerOf(value);   // dlss / fsr / none (TAA)
+        GetPrivateProfileStringW(L"gotvr", startup_graphics::qualityKey(upscaler), startup_graphics::qualityDefault(upscaler), value, 32, ini.c_str());
+        const auto desired = startup_graphics::chooseFor(upscaler, value);
         if (desired.method < 0) return true;
 
         std::wstring path = kKey;
