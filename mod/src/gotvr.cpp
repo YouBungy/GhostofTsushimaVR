@@ -111,7 +111,7 @@ static float g_horseFollowDeg = 40.0f /* 0.22.241 owner: 40 */, g_horseFollowDps
 // the horse object's, checked on every mount and saved when it is off); a smoother follow (horse_view_follow_omega 3); upright in the saddle (ride_upright 1:
 // ride_upright.h); the game's own marker anchor (world_ui_game_anchor 1); the rein socket moves off (fp_ride_rein_sockets 0 - they did not move the reins) with
 // a REIN census in the log instead; the unlock watch for a new save (debug_unlock_watch; on in the isolated test build)
-static std::atomic<u64> g_horseNamed{0}, g_horseNamedAt{0}; static int g_horseEarly = 1, g_rideUpright = 1, g_reinSockets = 0; static float g_horseSeatYaw = 0.0f, g_horseFollowAccel = 600.0f; static int g_horseAtOnce = 1, g_reinHorse = 1;   /* 0.22.239 fp_ride_rein_horse: the rein ends handled on the horse's own pose (rein_follow.h); horse_mount_at_once: black on the tick the mount begins; horse_view_follow_accel (deg/s^2) */
+static std::atomic<u64> g_horseNamed{0}, g_horseNamedAt{0}; static int g_horseEarly = 1, g_rideUpright = 1, g_reinSockets = 0; static float g_horseSeatYaw = 0.0f, g_horseFollowAccel = 600.0f, g_horseFollowSettle = 1.5f; static int g_horseAtOnce = 1, g_reinHorse = 1;   /* 0.22.239 fp_ride_rein_horse: the rein ends handled on the horse's own pose (rein_follow.h); horse_mount_at_once: black on the tick the mount begins; horse_view_follow_accel (deg/s^2) */
 #ifdef GOTVR_ISOLATED_VR_TEST
 static int g_unlockWatch = 1;
 #else
@@ -959,7 +959,7 @@ static void loadConfig() {
         g_horseMaxMs = (int)fl(L"horse_mount_max_ms", 2500.0f, 700.0f, 6000.0f); g_horseFollow = fl(L"horse_view_follow", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseFollowDeg = fl(L"horse_view_follow_deg", 40.0f, 5.0f, 170.0f); g_horseFollowDps = fl(L"horse_view_follow_dps", 120.0f, 10.0f, 720.0f);
         g_crawlFade = fl(L"crawl_fade", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_crawlMaxMs = (int)fl(L"crawl_fade_max_ms", 2200.0f, 300.0f, 6000.0f); g_reinLeftOnly = fl(L"fp_ride_rein_left_only", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;
         g_reinRestFwd = fl(L"fp_ride_rein_rest_fwd_cm", 35.0f, -100.0f, 100.0f); g_reinRestUp = fl(L"fp_ride_rein_rest_up_cm", 5.0f, -100.0f, 100.0f); g_lodFovFix = fl(L"vr_lod_fov_fix", 1.0f, 0.0f, 1.0f);   /* 0.22.237 */
-        g_horseEarly = fl(L"horse_mount_early", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseSeatYaw = fl(L"horse_seat_yaw_deg", 0.0f, -180.0f, 180.0f); g_horseFollowAccel = fl(L"horse_view_follow_accel", 600.0f, 60.0f, 5000.0f); g_horseAtOnce = fl(L"horse_mount_at_once", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_reinHorse = fl(L"fp_ride_rein_horse", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_rideUpright = fl(L"ride_upright", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;
+        g_horseEarly = fl(L"horse_mount_early", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseSeatYaw = fl(L"horse_seat_yaw_deg", 0.0f, -180.0f, 180.0f); g_horseFollowAccel = fl(L"horse_view_follow_accel", 600.0f, 60.0f, 5000.0f); g_horseFollowSettle = fl(L"horse_view_follow_settle_s", 1.5f, 0.0f, 10.0f);   /* 0.22.243 */ g_horseAtOnce = fl(L"horse_mount_at_once", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_reinHorse = fl(L"fp_ride_rein_horse", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_rideUpright = fl(L"ride_upright", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;
         g_reinSockets = fl(L"fp_ride_rein_sockets", 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_unlockWatch = fl(L"debug_unlock_watch", g_unlockWatch ? 1.0f : 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;   /* 0.22.238 */   /* 0.22.236 */ g_psSubIni = fl(L"debug_particle_systems", 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_psSubLog = g_psSubIni; g_travOn = fl(L"fp_traversal", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_travFaceDeg = fl(L"fp_traversal_face_deg", 20.0f, 0.0f, 180.0f);   /* 0.22.234 */
         g_fp.bodyTurnSpeed = fl(L"fp_body_turn_speed", 1440.0f, 0.0f, 5000.0f); /* 0.18.23: 540 -> 1440 deg/s */ g_fp.bodyMaxSpeed = fl(L"fp_body_follow_max_speed", 30.0f, 0.5f, 100.0f);   /* 0.22.137 8 -> 30 m/s (owner: "make sure the dodge and dodgeroll animations face the headset direction too"): a dodge / roll (8-16 m/s) no longer hands the body to the game's direction */
         g_fp.hideRadiusCm = fl(L"fp_hide_radius_cm", 22.0f, 5.0f, 60.0f); g_fp.vertTau = fl(L"fp_vertical_smoothing_s", 0.35f, 0.0f, 3.0f);
@@ -4197,7 +4197,8 @@ static void bodyStep(const float *root, const float *U, const float *F, bool was
         {   // 0.22.237 unarmed in the saddle the view follows the horse (horse_mount.h Follow): the katana sheathed with no hand on it, no bow, nothing to throw
             const bool unarmedH = rideUnarmedNow();
             const bool ridH = g_horseFollow && jmH == 15 && !hm.busy() && wasActive && !g_playFlat; const u32 t0 = hf.turns;
-            const float addH = hf.step(ridH, unarmedH, nyH, headOk, hyH, dt, g_horseFollowDeg, g_horseFollowDps, g_horseFollowAccel);
+            const float remH = hf.active ? traversal::wrap180(nyH - hf.ref) : 0.0f; const float addH = hf.step(ridH, unarmedH, nyH, headOk, hyH, dt, g_horseFollowDeg, g_horseFollowDps, g_horseFollowAccel, 1.0f, 5.0f, g_horseFollowSettle);
+            if (hf.settledNow && (hf.settled <= 12 || hf.settled % 20 == 0)) logf("HORSE: you have faced the horse's forward for %.1f s with the horse steady - the %.0f deg the view still owed it are dropped: this is your forward now (%u so far; horse_view_follow_settle_s)", g_horseFollowSettle, remH, hf.settled);
             if (addH != 0.0f) { vrin::holdAdd(addH); nHorseFollow++; if (vrin::moveYawOk.load()) vrin::moveYaw = traversal::wrap180(vrin::moveYaw.load() + addH); }   // the stick's forward (when it is not your head's) turns with the view
             if (hf.began) { vrin::turnSeq++; static u64 told = 0; if (hf.turns != t0 && (hf.turns <= 6 || now - told > 10000)) { told = now; logf("HORSE: the horse faces %.0f deg, %.0f deg from where your view was last set to it; your head looks %.0f deg (%.0f deg from the horse's forward) - the view turns, never past your head facing the horse's forward (turn %u; horse_view_follow_deg %.0f, %.0f deg/s)", nyH, traversal::wrap180(nyH - hf.ref), hyH, traversal::wrap180(nyH - hyH), hf.turns, g_horseFollowDeg, g_horseFollowDps); } } }
         rein::stats(now, jmH); (void)horseP; }
@@ -13116,7 +13117,7 @@ static bool place(u64 obj, const float *w) {   // the object at world point w, f
     if (!aud::setPos) return false; float H[16]; if (!aud::read(H)) { for (int i = 0; i < 16; i++) H[i] = (i % 5 == 0) ? 1.0f : 0.0f; }
     float t[9] = {H[0], -H[1], H[2], H[8], -H[9], H[10], 0, 0, 0}; aud::toAudio(w, t + 6); aud::setPos(obj, t); return true; }
 static void ensure() { if (!regd && pReg) { pReg(OBJ_SHEATH, "gotvr_katana_sheath"); pReg(OBJ_SW[0], "gotvr_katana_swing0"); pReg(OBJ_SW[1], "gotvr_katana_swing1"); regd = true; } }
-static std::atomic<u64> nSnapSnd{0}, nDraw{0}, nSheathe{0}, nSwing{0}, nPause{0}, nSwingRefused{0}, nSwingCool{0}, nOnJin{0}, nSwingRealBypass{0}; static u32 swPid[2] = {0, 0}; static u64 swAt[2] = {0, 0};
+static std::atomic<u64> nOwnThroughMute{0}, nSnapSnd{0}, nDraw{0}, nSheathe{0}, nSwing{0}, nPause{0}, nSwingRefused{0}, nSwingCool{0}, nOnJin{0}, nSwingRealBypass{0}; static u32 swPid[2] = {0, 0}; static u64 swAt[2] = {0, 0};
 static void swordTick(int state, float s, const float *mouthW) {   // every katana frame: the draw / sheathe sound follows the blade
     if (!ok || !on) return; ensure(); const u64 now = GetTickCount64();
     for (int i = 0; i < 2; i++) if (swPid[i] && now - swAt[i] > 1500 && pAct) { pAct(0, swPid[i], 80, 4); swPid[i] = 0; }   // 0.18.99 a whoosh never lingers
@@ -13133,11 +13134,18 @@ static void swordTick(int state, float s, const float *mouthW) {   // every kata
         // which carries the game's switches (the sword's material) and listener; on an object of our own they can be silent (the 0.18.94 audition found
         // the same). They are now played on Jin's sword object (as the audition); the mod's own object only while that one is not known yet
         if (pid && pk != k) stop(60); if (!pid) { const u64 jo = jinWeaponObj(); const u64 obj = jo ? jo : OBJ_SHEATH; if (!jo && pVol) pVol(OBJ_SHEATH, ~0ull, 1.0f);
+            // 0.22.243 (owner, 16 Nov: "sometimes when I unsheathe my blade (the very first time this session, for instance) the sword draw sound didn't
+            // play"; his log: that draw was the one where the game drew its own hidden sword too - "native draw requested on grab", Jin's mode 1 -> 16 -
+            // and for that the mod silences Jin's sounds for 1.6 s by placing his sound objects 10 km away (hEmitter). The mod's draw sound is played on
+            // one of those objects: it was let out of the silence only AFTER it had started, and nothing put the object back until the game next moved
+            // it - the sound played 10 km away). The object is let out before the sound starts and put at the sheath mouth, now and while it sounds.
+            const bool wasMuted = jo && now < g_muteJinUntil.load(); if (jo) { g_ourSndObj = jo; g_ourSndUntil = now + 2500; place(jo, mouthW); if (wasMuted) nOwnThroughMute++; }
             pid = oPost(ev, obj, 0, nullptr, nullptr, 0, nullptr, 0); pk = k; paused = false; if (k == K_DRAW) nDraw++; else nSheathe++; if (jo) nOnJin++;
-            if (jo && pid) { g_ourSndObj = jo; g_ourSndUntil = now + 2500; }   /* 0.22.30 heard through the hidden draw / put-away mute (hEmitter) */
-            static int told = 0; if (told++ < 12) logf("SOUND: %s 0x%08x started on %s (playing id %u%s)", kName(k), ev, jo ? "Jin's own sword sound object" : "the mod's sheath object (Jin's sword object not known yet)", pid, pid ? "" : " - the sound engine refused it"); }
+            if (jo && !pid) g_ourSndUntil = 0;   /* 0.22.30 heard through the hidden draw / put-away mute (hEmitter) */
+            static int told = 0; if (told++ < 12) logf("SOUND: %s 0x%08x started on %s (playing id %u%s)", kName(k), ev, jo ? "Jin's own sword sound object" : "the mod's sheath object (Jin's sword object not known yet)", pid, pid ? (wasMuted ? "; Jin's sounds are silenced for the game's hidden draw just now - this one is placed at the sheath and let through" : "") : " - the sound engine refused it"); }
         else if (paused && pAct) { pAct(2, pid, 0, 4); paused = false; } };
     if (pid && g_ourSndObj.load() && g_ourSndUntil.load() < now + 1500) g_ourSndUntil = now + 1500;   // 0.22.30 still sounding: keep it out of the mute
+    if (g_ourSndObj.load() && now < g_ourSndUntil.load() && now < g_muteJinUntil.load()) place(g_ourSndObj.load(), mouthW);   // 0.22.243 and where it can be heard
     if (state == sword::S_DRAWING && ds > 0.0f) run(K_DRAW);
     else if (state == sword::S_SHEATHING && ds < 0.0f) run(K_SHEATHE);
     if (pid && !paused && pAct && now - movedAt > 160 && (state == sword::S_DRAWING || state == sword::S_SHEATHING)) { pAct(1, pid, 0, 4); paused = true; nPause++; }
@@ -13626,7 +13634,7 @@ static void tick(int state, int prevState, bool onHilt, float sOut, const float 
 // arms (Stone / Water / Moon; stance_arms_yours 1 keeps yours), the view's yaw held while Jin turns (Stone / Wind / Moon), a short neutral vignette
 // at each Moon spin, Jin's body the game's (no draw mask / body follow), the katana's own cuts held off
 namespace stg {
-static stn::Sys sys; static stn::Cfg cfg; static int on = 1, armsYours = 0, moveMs = 2600, onY = 1, yAttack = 0;   /* 0.22.226 katana_y_attack: with the stance specials off, the left Y stays quiet while the katana is drawn (owner, 2026-11-12: "why was pressing Y still triggering some stance thing I disabled it" - Y still reached its usual left_secondary output, the game's light attack played with the game's arms and body) */   /* 0.22.68 onY: stance_button y (owner: "Y doesn't do anything when the player is holding the sword - use that button for the special stance moves rather than trigger") */ static u64 moveUntil = 0, seenSeq = 0, holdAt = 0, lastHum = 0;
+static int yOnly = 1;   /* 0.22.243 assassinate_y_only (owner, 16 Nov: "the Y button is still ... doing quick attacks even when I wasn't even around any enemies - I told you I don't ... want that, it should trigger assassinations, that's ... it"): with the katana SHEATHED the left Y still sent its usual output (Square), which the game takes as a quick attack when it offers no assassination. Now the left Y is quiet sheathed or drawn, and only a press while the game offers an assassination (or its chain) is sent */ static stn::Sys sys; static stn::Cfg cfg; static int on = 1, armsYours = 0, moveMs = 2600, onY = 1, yAttack = 0;   /* 0.22.226 katana_y_attack: with the stance specials off, the left Y stays quiet while the katana is drawn (owner, 2026-11-12: "why was pressing Y still triggering some stance thing I disabled it" - Y still reached its usual left_secondary output, the game's light attack played with the game's arms and body) */   /* 0.22.68 onY: stance_button y (owner: "Y doesn't do anything when the player is holding the sword - use that button for the special stance moves rather than trigger") */ static u64 moveUntil = 0, seenSeq = 0, holdAt = 0, lastHum = 0;
 static std::atomic<u64> nHolds{0}, nTaps{0}, nRefused{0}, nCancel{0}, nSpecials{0}, nExt{0};
 static int stanceNow() { u8 *c = cbt::gtr::r6::stComp.load(); u8 *h = fp::heroPtr(); if (!c || !h || !readable(c + 0x6C0, 4) || *(u8 **)(c + 0x38) != h) return stn::NONE;
     const int v = *(int *)(c + 0x6BC); return v >= stn::STONE && v <= stn::GHOST ? v : stn::NONE; }
@@ -13634,16 +13642,18 @@ static void load(const wchar_t *ini) {
     auto d = [&](const wchar_t *k, const wchar_t *v) { wchar_t t[16]; if (!GetPrivateProfileStringW(L"gotvr", k, L"", t, 16, ini)) WritePrivateProfileStringW(L"gotvr", k, v, ini); };
     d(L"stance_button", L"y"); { wchar_t t[16]; GetPrivateProfileStringW(L"gotvr", L"stance_button", L"y", t, 16, ini); onY = _wcsicmp(t, L"trigger") != 0; }
     d(L"stance_special", L"0"); d(L"stance_hold_start_ms", L"200"); d(L"stance_tap_window_ms", L"2000"); d(L"stance_hold_auto_ms", L"1650"); d(L"stance_min_hold_ms", L"450"); d(L"stance_arms_yours", L"0"); d(L"stance_move_ms", L"2600");
-    d(L"katana_y_attack", L"0"); yAttack = GetPrivateProfileIntW(L"gotvr", L"katana_y_attack", 0, ini) != 0;
+    d(L"katana_y_attack", L"0"); yAttack = GetPrivateProfileIntW(L"gotvr", L"katana_y_attack", 0, ini) != 0; d(L"assassinate_y_only", L"1"); yOnly = GetPrivateProfileIntW(L"gotvr", L"assassinate_y_only", 1, ini) != 0;
     on = GetPrivateProfileIntW(L"gotvr", L"stance_special", 0, ini) != 0; armsYours = GetPrivateProfileIntW(L"gotvr", L"stance_arms_yours", 0, ini) != 0;
     auto gi = [&](const wchar_t *k, int def, int lo, int hi) { const int v = (int)GetPrivateProfileIntW(L"gotvr", k, def, ini); return v < lo ? lo : v > hi ? hi : v; };
     cfg.tapWindowMs = gi(L"stance_tap_window_ms", 2000, 300, 5000); cfg.autoFireMs = gi(L"stance_hold_auto_ms", 1650, 600, 5000); cfg.minHoldMs = gi(L"stance_min_hold_ms", 450, 300, 1500); cfg.holdStartMs = gi(L"stance_hold_start_ms", 200, 0, 1000);   /* 0.22.97 a quick tap sends nothing */
     if (cfg.minHoldMs > cfg.autoFireMs) cfg.minHoldMs = cfg.autoFireMs; moveMs = gi(L"stance_move_ms", 2600, 800, 8000);
     logf("stance specials (VR): %s - %s held = the game's Y held (min %d ms, let go at %d ms), a re-press within %d ms = a tap; arms %s during the move (%d ms after its launch)",
          on ? "ON" : "off", onY ? "the left Y button (stance_button y)" : "the left trigger (stance_button trigger)", cfg.minHoldMs, cfg.autoFireMs, cfg.tapWindowMs, armsYours ? "yours" : "per move", moveMs);
-    logf("controls: the left Y button while the katana is drawn and the stance specials are off -> %s (katana_y_attack %d; the chain assassination keeps its window)", yAttack ? "its usual output (the game's light attack, the game's arms)" : "nothing", yAttack); }
+    logf("controls: the left Y button while the katana is drawn and the stance specials are off -> %s (katana_y_attack %d; the chain assassination keeps its window)", yAttack ? "its usual output (the game's light attack, the game's arms)" : "nothing", yAttack);
+    logf("controls: the left Y button with the katana sheathed -> %s (assassinate_y_only %d)", yOnly && !yAttack ? "the assassination while the game offers one (a prompt on a living person within 8 m) or its chain, and nothing otherwise - no quick attack" : "its usual output always (the game's quick attack when it offers no assassination)", yOnly); }
 static void tick(int swState, bool twoHand, const float *trig, u64 now) {   // the game thread (the katana tick)
-    vrin::yQuiet = (!on && !yAttack && !g_playFlat && !ui::flat() && swState != sword::S_SHEATHED) ? 1 : 0;   /* never in a menu / the map (the flat context): Y is the game's there */ vrin::yQuietAt = now;   // 0.22.226 stance specials off + katana drawn: Y is nobody's
+    // 0.22.243 quiet sheathed too (assassinate_y_only) - while you are in first person and no scripted activity (bamboo, haiku, a hot spring ...) has the buttons
+    vrin::yQuiet = (!yAttack && !g_playFlat && !ui::flat() && ((yOnly && fp::activeNow && g_activityMode.load() == scripted_activity::None) || (!on && swState != sword::S_SHEATHED))) ? 1 : 0;   /* never in a menu / the map (the flat context): Y is the game's there */ vrin::yQuietAt = now;   // 0.22.226 stance specials off + katana drawn: Y is nobody's
     if (!on || g_playFlat) return;
     {   // a stance move Jin launched: the move is on - its policy
         const u64 sq = g_stnLaunchSeq.load(); if (sq != seenSeq) { seenSeq = sq; const stn::Move *mv = stn::moveOf(g_stnLaunchId.load());
@@ -21731,7 +21741,7 @@ static void noteNamed(u64 o, u64 ob, int id, float m, bool placed) {
     static volatile LONG seenPair[24]; static volatile LONG nPair = 0; const int mk = wscan::objClass(o); const LONG key = (LONG)(((mk & 0x7FF) << 12) | ((id + 2) & 0xFFF)) | (placed ? 0x1000000 : 0);
     const LONG n = nPair; for (LONG i = 0; i < n && i < 24; i++) if (seenPair[i] == key) return; if (n >= 24) return;
     seenPair[n] = key; InterlockedIncrement(&nPair); const char *a = wscan::clsName(mk), *c = wscan::clsName(id);
-    if (!ob) logf("WORLD UI: a %s (class %d) names no object (+0x7F8 empty) - it stays on the HUD panel", a ? a : "?", mk);
+    if (!ob) { logf("WORLD UI: a %s (class %d) names no object (+0x7F8 empty) - it stays on the HUD panel (its anchor block follows)", a ? a : "?", mk); assn::hexRows("WUI ANCHOR", o + 0x7C0, 0x100); }
     else if (placed) logf("WORLD UI: a %s (class %d) names a %s (class %d) %.0f m from Jin - placed in the world on it", a ? a : "?", mk, c ? c : "?", id, m);
     else logf("WORLD UI: a %s (class %d) names a %s (class %d)%s - not a world object near Jin: it stays on the HUD panel", a ? a : "?", mk, c ? c : "?", id, m >= 0.0f ? "" : " with no position"); }
 static bool assocAnchor(int kind, u64 o, float w[3], u64 now) {
@@ -21788,7 +21798,10 @@ static void publish(int k, u32 frame) {
             if (c[i].gok && (c[i].kind == 1 || (c[i].kind >= 12 && c[i].kind < 12 + nXrow && xrow[c[i].kind - 12].rule == 1))) {   // 0.22.238 where the game itself anchors it
                 u8 *hero = fp::heroPtr(); float jp[3]; const float su = g_cfg.unitsPerM * 0.01f;
                 if (hero && rdF3C(hero, jp)) { const float dx = (c[i].gw[0] - jp[0]) / su, dy = (c[i].gw[1] - jp[1]) / su, dz = (c[i].gw[2] - jp[2]) / su, m = sqrtf(dx * dx + dy * dy + dz * dz) * 0.01f;
-                    if (std::isfinite(m) && m < 250.0f) { memcpy(w, c[i].gw, 12); byGame = true; nGameAnchor++; noteGame(c[i].o, m); } else nGameAnchorOff++; } }
+                    if (std::isfinite(m) && m < 250.0f) { memcpy(w, c[i].gw, 12); byGame = true; nGameAnchor++; noteGame(c[i].o, m); } else { nGameAnchorOff++;
+                        // 0.22.243 (owner, 16 Nov: "one of the UI icons for gift altar wasn't in world space"; his log: a marker whose game anchor answered a
+                        // place off the map, 14 times): what the game answered and the marker's anchor block, the first 8 times
+                        static int told = 0; if (told < 8) { told++; logf("WORLD UI: marker %p (class %d, kind %d) at canvas %.0f %.0f - the game anchors it at %.1f %.1f %.1f, %.0f m from Jin at %.1f %.1f %.1f: off the map, left on the HUD (its anchor block follows)", (void *)c[i].o, wscan::objClass(c[i].o), c[i].kind, c[i].x, c[i].y, c[i].gw[0], c[i].gw[1], c[i].gw[2], m, jp[0], jp[1], jp[2]); assn::hexRows("WUI ANCHOR", c[i].o + 0x7C0, 0x100); } } } }
             if (!byGame && !assocAnchor(c[i].kind, c[i].o, w, now)) { if (c[i].kind == 1) nMissAnchor++; else nMissEnemy++; if (c[i].kind == 2) hbFirst(c[i].o, c[i].x, c[i].y, now, false, w, -1.0f); continue; } (void)er; if (c[i].kind == 2) nHbLinked++;
             float L[3]; if (!(space.valid ? wmap::toLocalIn(imageAnchor,w,L) : wmap::toLocalAt(frame,w,L))) { nNoMap++; continue; } if (c[i].kind == 2) nHbMapped++;
             const float dx = L[0] - hd.p[0], dy = L[1] - hd.p[1], dz = L[2] - hd.p[2], d0 = sqrtf(dx * dx + dy * dy + dz * dz); if (c[i].kind == 2) hbFirst(c[i].o, c[i].x, c[i].y, now, true, L, d0); const bool xk = c[i].kind >= 12 && c[i].kind < 12 + nXrow; float d = d0; const float mx = c[i].kind == 11 ? iconMaxM : xk ? xrow[c[i].kind - 12].maxM : 60.0f;
