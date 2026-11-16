@@ -61,37 +61,55 @@ struct State {
 // What is still owed is kept: when you look ahead again the view comes round (from resumeDeg on, no waiting for another 30 deg).
 struct Follow {
     bool active = false, turning = false, began = false, haveLast = false, owing = false; float ref = 0, turned = 0, vel = 0, lastHorse = 0, horseRate = 0; uint32_t turns = 0;
-    // 0.22.243 (owner, 16 Nov: "horses are much better, but I still sort of turn a bit too far beyond the horse's direction"; his log: at 4 of 6 follows his
+    // 0.22.243 (owner, 16 Nov: "horses are much better, but I still sort of turn a bit too farPt beyond the horse's direction"; his log: at 4 of 6 follows his
     // head already looked down the horse's neck - he turns WITH the horse - so the view turned 1 - 7 deg and stopped at his head, still "owing" the horse
     // 40 - 60 deg. That debt was then paid out on his next glance to that side: the view went along with his head, and when he looked back the horse stood
     // off to the side). A view that has faced the horse's forward for settleSec with the horse steady is where you want it: the debt is dropped (the view
     // is taken as set to the horse there). A head that comes back within that time is followed as before.
     float faceT = 0; uint32_t settled = 0; bool settledNow = false;
-    void align(float horseYawDeg) { ref = horseYawDeg; active = true; turning = false; owing = false; vel = 0; faceT = 0; }
+    // 0.22.249 (owner, 16 Nov: "I'm STILL overshooting the horse often to the right by a bit"; his log: every follow of the ride went the same way round, and
+    // after it the facing came a few degrees back - 75 -> 78). A follow keeps turning with the facing until the turning has died down, so it ends at the
+    // far point of the swing; when the facing then comes back less than the start angle nothing brought the view back with it. Now, for tailSec after a
+    // follow, once the facing has been steady 0.4 s, a difference of tailDeg .. tailMaxDeg is taken out by ONE slow turn (40 deg/s at most) - either way
+    // round, by the same rule (never past your head facing the horse's forward). One per follow: no hunting.
+    // "If I snap turn, don't automatically force me back to the direction the horse is facing - just have it trigger when the horse turns away from the
+    // threshold where the horse was facing before the player did a snap turn": userTurned() - your own turn of the view makes the horse's facing of that
+    // moment the reference; what the view still owed is dropped, a running follow and its tail end. The next follow needs the full start angle from there.
+    float tailT = 0, steadyT = 0; bool tailTurn = false; uint32_t tails = 0, userTurns = 0;
+    void userTurned(float horseYawDeg) { if (!active) return; ref = horseYawDeg; turning = false; owing = false; vel = 0; faceT = 0; tailT = 0; tailTurn = false; userTurns++; }
+    void align(float horseYawDeg) { ref = horseYawDeg; active = true; turning = false; owing = false; vel = 0; faceT = 0; tailT = 0; tailTurn = false; }
     // returns the degrees to add to the view's turn this tick. began: true on the tick a follow starts (one log line / one turn notice)
-    float step(bool riding, bool unarmed, float horseYawDeg, bool headOk, float headYawDeg, float dt, float startDeg = 30.0f, float maxDps = 120.0f, float accel = 600.0f, float stopDeg = 1.0f, float resumeDeg = 5.0f, float settleSec = 1.5f, float faceDeg = 10.0f) {
+    float step(bool riding, bool unarmed, float horseYawDeg, bool headOk, float headYawDeg, float dt, float startDeg = 30.0f, float maxDps = 120.0f, float accel = 600.0f, float stopDeg = 1.0f, float resumeDeg = 5.0f, float settleSec = 1.5f, float faceDeg = 10.0f, float tailSec = 4.0f, float tailDeg = 3.0f, float tailMaxDeg = 15.0f, bool keepLook = false) {
         began = false; settledNow = false;
-        if (!riding) { active = false; turning = false; owing = false; vel = 0; haveLast = false; horseRate = 0; faceT = 0; return 0.0f; }
+        if (!riding) { active = false; turning = false; owing = false; vel = 0; haveLast = false; horseRate = 0; faceT = 0; tailT = 0; steadyT = 0; tailTurn = false; return 0.0f; }
         if (!(dt > 0.0f) || !std::isfinite(dt)) dt = 0.0f; if (dt > 0.05f) dt = 0.05f;
         if (haveLast && dt > 0.0f) { const float r = wrap180(horseYawDeg - lastHorse) / dt; horseRate += (r - horseRate) * (1.0f - std::exp(-dt / 0.3f)); } lastHorse = horseYawDeg; haveLast = true;
         if (!active) { if (!headOk) return 0.0f; ref = headYawDeg; active = true; vel = 0; }
         const float rem = wrap180(horseYawDeg - ref);   // what the view owes the horse
-        if (!unarmed) { turning = false; vel = 0; return 0.0f; }
+        steadyT = std::fabs(horseRate) < 4.0f ? steadyT + dt : 0.0f; if (tailT > 0.0f && !turning) tailT -= dt;
+        if (!unarmed) { turning = false; vel = 0; tailTurn = false; return 0.0f; }
         float lim = rem;                                // what may be turned now: never past your head facing the horse's forward
-        if (headOk) { const float e = wrap180(horseYawDeg - headYawDeg); if ((e > 0.0f) != (rem > 0.0f) || e == 0.0f) lim = 0.0f; else if (std::fabs(e) < std::fabs(rem)) lim = e; }
+        // 0.22.249 keepLook (owner, 16 Nov: "I would like to be able to look around in general if I'm riding in a straight line without my view being forced
+        // forward. Moreover, say I'm thirty degrees to the right away from the horse's direction, when the horse turns to the left, I would like to follow but
+        // 30 degrees off from its forward"): the view turns by exactly what the horse has turned since it was last set - wherever your head looks. Your look
+        // keeps its angle to the horse; nothing is ever owed, so looking round later turns nothing. (Without it: the 0.22.239 rule below - never past your
+        // head facing the horse's forward - with what is left paid out when you look back.)
+        if (headOk && !keepLook) { const float e = wrap180(horseYawDeg - headYawDeg); if ((e > 0.0f) != (rem > 0.0f) || e == 0.0f) lim = 0.0f; else if (std::fabs(e) < std::fabs(rem)) lim = e; }
         if (std::fabs(rem) <= stopDeg) owing = false;
         // the debt dropped: you face the horse's forward, the horse is steady, the view is not being turned - for settleSec. Only a debt a follow left
         // behind (owing) or one past the start angle: a horse that has turned less than that is not followed at all, and stays so
-        if (settleSec > 0.0f && headOk && (owing || std::fabs(rem) >= startDeg) && std::fabs(wrap180(horseYawDeg - headYawDeg)) <= faceDeg && std::fabs(horseRate) < 4.0f && std::fabs(lim) <= 2.0f) {
-            faceT += dt; if (faceT >= settleSec) { ref = horseYawDeg; owing = false; turning = false; vel = 0; faceT = 0; settled++; settledNow = true; return 0.0f; } }
+        if (!keepLook && settleSec > 0.0f && headOk && (owing || std::fabs(rem) >= startDeg) && std::fabs(wrap180(horseYawDeg - headYawDeg)) <= faceDeg && std::fabs(horseRate) < 4.0f && std::fabs(lim) <= 2.0f) {
+            faceT += dt; if (faceT >= settleSec) { ref = horseYawDeg; owing = false; turning = false; vel = 0; faceT = 0; tailT = 0; tailTurn = false; settled++; settledNow = true; return 0.0f; } }
         else faceT = 0;
-        if (!turning) { if (std::fabs(rem) < startDeg && !(owing && std::fabs(lim) >= resumeDeg)) return 0.0f; if (std::fabs(lim) <= stopDeg) return 0.0f; turning = true; began = true; turns++; vel = 0; owing = true; }
-        if (std::fabs(lim) <= 0.02f) { if (std::fabs(horseRate) < 4.0f) { turning = false; vel = 0; } return 0.0f; }   // there (or your head is): wait while the horse still turns, end when it does not
+        const bool tailGo = tailSec > 0.0f && tailT > 0.0f && steadyT >= 0.4f && std::fabs(rem) < startDeg && std::fabs(rem) <= tailMaxDeg && std::fabs(lim) >= tailDeg && !(owing && std::fabs(lim) >= resumeDeg);
+        if (!turning) { if (std::fabs(rem) < startDeg && !(owing && std::fabs(lim) >= resumeDeg) && !tailGo) return 0.0f; if (std::fabs(lim) <= stopDeg) return 0.0f; turning = true; began = true; turns++; vel = 0; owing = true; tailTurn = tailGo; if (tailGo) { tails++; tailT = 0; } }
+        if (std::fabs(lim) <= 0.02f) { if (std::fabs(horseRate) < 4.0f) { turning = false; vel = 0; tailTurn = false; } return 0.0f; }   // there (or your head is): wait while the horse still turns, end when it does not
         if (accel < 60.0f) accel = 60.0f; if (maxDps < 10.0f) maxDps = 10.0f;
         vel += accel * dt; if (vel > maxDps) vel = maxDps;
         float v = vel; { const float slow = std::fabs(lim) * 8.0f < 30.0f ? 30.0f : std::fabs(lim) * 8.0f; if (v > slow) v = slow; }   // the last ~15 deg: slower, down to 30 deg/s - and then it is there
+        if (tailTurn && v > 40.0f) v = 40.0f;   // the tail: slow
         float d = v * dt; if (d > std::fabs(lim)) d = std::fabs(lim); if (lim < 0.0f) d = -d;
-        ref = wrap180(ref + d); turned += d; return d; }
+        ref = wrap180(ref + d); turned += d; if (!tailTurn) tailT = tailSec; return d; }
 };
 inline bool selfTest() {
     bool ok = true;
@@ -189,5 +207,34 @@ inline bool selfTest() {
         for (int i = 0; i < 135; i++) { horse += 60.0f / 135.0f; z.step(true, true, horse, true, horse, dt, 40.0f, 120.0f, 600.0f, 1.0f, 5.0f, 0.0f); }
         for (int i = 0; i < 300; i++) z.step(true, true, horse, true, horse, dt, 40.0f, 120.0f, 600.0f, 1.0f, 5.0f, 0.0f);
         float zg = 0; for (int i = 0; i < 180; i++) zg += z.step(true, true, horse, true, horse - 35.0f + zg, dt, 40.0f, 120.0f, 600.0f, 1.0f, 5.0f, 0.0f); ok &= z.settled == 0 && zg > 30.0f; }
+    {   // 0.22.249 the swing back: the facing turns 50 deg to the right, stands, then comes 6 deg back and stands; your head stays where your body points. The follow
+        // ends at the far point; once the facing has stood 0.4 s ONE slow turn takes the 6 deg out - the view ends on the facing, and stays
+        Follow f; f.align(0.0f); const float dt = 0.011f; float horse = 0.0f, head = 0.0f, sum = 0.0f, farPt = 0.0f, mxv = 0.0f;
+        for (int i = 0; i < 60; i++) { horse -= 50.0f / 60.0f; const float d = f.step(true, true, horse, true, head, dt, 40.0f); head += d; sum += d; }
+        for (int i = 0; i < 150; i++) { const float d = f.step(true, true, horse, true, head, dt, 40.0f); head += d; sum += d; } farPt = head; ok &= !f.turning;   // the follow has ended at the far point
+        for (int i = 0; i < 100; i++) { horse += 6.0f / 100.0f; const float d = f.step(true, true, horse, true, head, dt, 40.0f); head += d; sum += d; }
+        for (int i = 0; i < 300; i++) { const float d = f.step(true, true, horse, true, head, dt, 40.0f); head += d; sum += d; if (std::fabs(d) / dt > mxv && f.tailTurn) mxv = std::fabs(d) / dt; }
+        ok &= std::fabs(farPt + 50.0f) < 0.6f && std::fabs(head - horse) < 0.05f && std::fabs(horse + 44.0f) < 0.01f && f.tails == 1 && !f.turning && mxv <= 40.5f;
+        const float rest = sum; for (int i = 0; i < 400; i++) { const float d = f.step(true, true, horse + 2.5f * std::sin(i * 0.2f), true, head, dt, 40.0f); head += d; sum += d; } ok &= sum == rest && f.tails == 1;   // the saddle's sway afterwards: nothing
+        // 20 deg more right after a follow is no tail (over tailMaxDeg): the start angle still rules
+        Follow g; g.align(0.0f); float gh = 0.0f, gs = 0.0f; for (int i = 0; i < 200; i++) { const float d = g.step(true, true, 50.0f, true, gh, dt, 40.0f); gh += d; gs += d; }
+        for (int i = 0; i < 400; i++) { const float d = g.step(true, true, 70.0f, true, gh, dt, 40.0f); gh += d; gs += d; } ok &= std::fabs(gs - 50.0f) < 0.01f && g.tails == 0; }
+    {   // 0.22.249 your own snap turn in the saddle: nothing brings the view back; the horse's facing at the snap is the reference - under the start angle from
+        // there nothing, past it one follow by what the horse turned (your look stays where you put it, relative to the horse)
+        Follow f; f.align(0.0f); const float dt = 0.011f; float head = 0.0f, sum = 0.0f;
+        head -= 30.0f; f.userTurned(0.0f);   // snapped 30 deg to the right
+        for (int i = 0; i < 300; i++) { const float d = f.step(true, true, 0.0f, true, head, dt, 40.0f); head += d; sum += d; } ok &= sum == 0.0f && f.turns == 0;
+        for (int i = 0; i < 300; i++) { const float d = f.step(true, true, 25.0f, true, head, dt, 40.0f); head += d; sum += d; } ok &= sum == 0.0f;
+        for (int i = 0; i < 300; i++) { const float d = f.step(true, true, 45.0f, true, head, dt, 40.0f); head += d; sum += d; } ok &= std::fabs(sum - 45.0f) < 0.01f && std::fabs(head - 15.0f) < 0.01f && f.turns == 1;
+        // a debt left by a follow (you looked the way the horse turned) is dropped by your own turn: looking back afterwards turns nothing
+        Follow q; q.align(0.0f); float qh = 20.0f, qs = 0.0f; for (int i = 0; i < 100; i++) { const float d = q.step(true, true, 40.0f, true, qh, dt, 40.0f); qh += d; qs += d; } ok &= q.owing && std::fabs(qs - 20.0f) < 0.01f;
+        qh += 30.0f; q.userTurned(40.0f); const float q0 = qs; for (int i = 0; i < 200; i++) { const float d = q.step(true, true, 40.0f, true, qh - 60.0f, dt, 40.0f); qs += d; } ok &= qs == q0 && !q.owing && q.userTurns == 1; }
+    {   // 0.22.249 keepLook: looking 30 deg to the right of the horse, the horse turns 50 deg to the left - the view turns the 50, your look is still 30 deg to
+        // the right of the horse; looking round on a straight afterwards turns nothing, and nothing is owed. Looking WITH a turn: the whole turn all the same
+        Follow f; f.align(0.0f); const float dt = 0.011f; float view = 0.0f, sum = 0.0f; auto st = [&](float horse, float neck) { const float d = f.step(true, true, horse, true, view + neck, dt, 40.0f, 120.0f, 600.0f, 1.0f, 5.0f, 1.5f, 10.0f, 4.0f, 3.0f, 15.0f, true); view += d; sum += d; return d; };
+        for (int i = 0; i < 300; i++) st(50.0f, -30.0f); ok &= std::fabs(sum - 50.0f) < 0.01f && std::fabs((view - 30.0f) - (50.0f - 30.0f)) < 0.01f && !f.owing && !f.turning && f.turns == 1;
+        const float rest = sum; for (int i = 0; i < 600; i++) st(50.0f, 60.0f * std::sin(i * 0.02f)); ok &= sum == rest && f.settled == 0;   // looking all round on the straight: nothing
+        for (int i = 0; i < 300; i++) st(95.0f, 45.0f); ok &= std::fabs(sum - 95.0f) < 0.01f && !f.owing;   // your head already on the new facing: the view still turns the 45
+        for (int i = 0; i < 300; i++) st(95.0f + 30.0f, 0.0f); ok &= std::fabs(sum - 95.0f) < 0.01f; }   // 30 deg more: under the start angle, nothing
     return ok; }
 }
