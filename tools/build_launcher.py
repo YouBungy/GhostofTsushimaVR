@@ -1,0 +1,126 @@
+"""Build/package the current launcher on Windows without installing or launching it."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+root = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--compiler', type=Path, required=True)
+parser.add_argument('--output', type=Path, default=root / 'launcher/dist/GoTVRLauncher')
+parser.add_argument('--tests', action='store_true', help='run isolated native tests against fixtures')
+parser.add_argument('--cheeky-runtime', type=Path, help='package the verified v0.6.3 GoTVR runtime (afw2: AFW and native stereo)')
+parser.add_argument('--payload', type=Path, help='a matched mod set to install from the launcher: xinput1_4.dll and GoTVR/GoTVRHost.exe (plus GoTVR/openxr_loader.dll and GoTVR/fonts/ when present)')
+parser.add_argument('--release-tag', default='', help='the GitHub release this build is published as (shown in the launcher; the release workflow sets it)')
+parser.add_argument('--release-commit', default='', help='the commit the release was built from')
+parser.add_argument('--single-exe', type=Path, help='also write one self-contained GoTVRLauncher.exe to this path: the whole package embedded, unpacked on first start')
+args = parser.parse_args()
+if args.cheeky_runtime:
+    digest = hashlib.sha256(args.cheeky_runtime.read_bytes()).hexdigest()
+    if digest != '29e3a9e733cde730290d3056bc05fd6fe21e53965cd75e81476ec2c9dcc9d39c':
+        parser.error('--cheeky-runtime does not match the verified patched runtime')
+src = root / 'launcher'
+out = args.output.resolve()
+obj = root / 'build/launcher-native'
+out.mkdir(parents=True, exist_ok=True)
+obj.mkdir(parents=True, exist_ok=True)
+env = dict(os.environ, TEMP=str(obj), TMP=str(obj))
+import re
+if not re.fullmatch(r'[A-Za-z0-9._-]{0,64}', args.release_tag) or not re.fullmatch(r'[0-9a-f]{0,40}', args.release_commit):
+    parser.error('--release-tag / --release-commit: plain characters only')
+tools = args.compiler.resolve()
+if (tools / 'clang.exe').is_file():   # llvm-mingw on Windows
+    cc, cxx, rc = tools / 'clang.exe', tools / 'clang++.exe', tools / 'llvm-windres.exe'
+else:                                 # llvm-mingw on Linux: the target-prefixed drivers
+    cc, cxx, rc = (tools / ('x86_64-w64-mingw32-' + n) for n in ('clang', 'clang++', 'windres'))
+
+def run(*command):
+    subprocess.run([str(x) for x in command], cwd=src, env=env, check=True)
+
+includes = ['-Ithird_party/webview2/include', '-Ithird_party/miniz', '-Ithird_party/openxr/include']
+objects = []
+for name in ('miniz', 'miniz_tdef', 'miniz_tinfl', 'miniz_zip'):
+    target = obj / (name + '.o')
+    run(cc, '-O2', '-c', f'third_party/miniz/{name}.c', '-Ithird_party/miniz',
+        '-DMINIZ_NO_STDIO', '-DMINIZ_NO_TIME', '-o', target)
+    objects.append(target)
+run(rc, 'res/launcher.rc', '-O', 'coff', '-o', obj / 'launcher.res')
+common = ['-std=c++17', '-O2', '-static', '-D_WIN32_WINNT=0x0A00', '-DWINVER=0x0A00',
+          '-DNTDDI_VERSION=0x0A000002', *includes,
+          f'-DGOTVR_RELEASE_TAG="{args.release_tag}"', f'-DGOTVR_RELEASE_COMMIT="{args.release_commit}"']
+libs = ['-lole32', '-loleaut32', '-lshell32', '-luuid', '-ldwmapi', '-lbcrypt',
+        '-ladvapi32', '-luser32', '-lgdi32', '-lwinhttp', '-lsetupapi']
+run(cxx, *common, '-municode', '-mwindows', 'src/main.cpp', *objects,
+    obj / 'launcher.res', '-o', out / 'GoTVRLauncher.exe', *libs)
+loader = src / 'third_party/webview2/x64/WebView2Loader.dll'
+if not loader.is_file():
+    raise SystemExit('Fetch the verified WebView2 loader with tools/fetch_webview2.py first.')
+shutil.copy2(loader, out / loader.name)
+shutil.copy2(src / 'third_party/webview2/LICENSE.txt', out / 'WebView2-LICENSE.txt')
+shutil.copy2(src / 'third_party/miniz/LICENSE', out / 'miniz-LICENSE.txt')
+shutil.copy2(src / 'third_party/openxr/LICENSE.txt', out / 'OpenXR-LICENSE.txt')
+ui = out / 'ui/launcher'
+ui.mkdir(parents=True, exist_ok=True)
+for name in ('index.html', 'app.js', 'native.js', 'launcher.css', 'theme.css', 'catalog.js', 'crash-report.js'):
+    shutil.copy2(src / 'ui' / name, ui / name)
+shutil.copytree(src / 'ui/assets', ui / 'assets', dirs_exist_ok=True)
+(ui / 'defaults').mkdir(exist_ok=True)
+for name in ('owner-defaults.ini', 'owner-defaults.js'):
+    shutil.copy2(src / 'ui/defaults' / name, ui / 'defaults' / name)
+shutil.copytree(src / 'fonts', out / 'ui/fonts', dirs_exist_ok=True)
+if args.cheeky_runtime:
+    companion = out / 'cheeky-afw'
+    companion.mkdir(exist_ok=True)
+    shutil.copy2(args.cheeky_runtime, companion / 'CheekyFoveatedDLSSRuntime.dll')
+    sources = root / 'mod/src/third_party/cheeky-afw'
+    for name in ('LICENSE', 'BUILD.txt', 'v0.6.3-gotvr-afw2.patch', 'host_afw_api.hpp', 'host_afw_context.hpp'):
+        shutil.copy2(sources / name, companion / name)
+if args.payload:
+    payload = args.payload.resolve()
+    if not (payload / 'xinput1_4.dll').is_file() or not (payload / 'GoTVR/GoTVRHost.exe').is_file():
+        raise SystemExit('--payload needs xinput1_4.dll and GoTVR/GoTVRHost.exe')
+    target = out / 'payload'
+    if target.exists():
+        shutil.rmtree(target)
+    (target / 'GoTVR').mkdir(parents=True)
+    shutil.copy2(payload / 'xinput1_4.dll', target / 'xinput1_4.dll')
+    shutil.copy2(payload / 'GoTVR/GoTVRHost.exe', target / 'GoTVR/GoTVRHost.exe')
+    if (payload / 'GoTVR/openxr_loader.dll').is_file():
+        shutil.copy2(payload / 'GoTVR/openxr_loader.dll', target / 'GoTVR/openxr_loader.dll')
+    if (payload / 'GoTVR/fonts').is_dir():
+        shutil.copytree(payload / 'GoTVR/fonts', target / 'GoTVR/fonts')
+if args.single_exe:
+    # One file to hand out: the package above (everything but the exe) as a ZIP resource; src/bundle.h unpacks it on first start.
+    single = args.single_exe.resolve()
+    bundle = obj / 'bundle.zip'
+    names = sorted(p for p in out.rglob('*') if p.is_file() and p.name != 'GoTVRLauncher.exe')
+    with zipfile.ZipFile(bundle, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for p in names:
+            info = zipfile.ZipInfo(p.relative_to(out).as_posix(), date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            z.writestr(info, p.read_bytes())
+    rc_text = (src / 'res/launcher.rc').read_text(encoding='utf-8') + '\n100 RCDATA "' + bundle.as_posix() + '"\n'
+    single_rc = obj / 'launcher_single.rc'
+    single_rc.write_text(rc_text, encoding='utf-8')
+    subprocess.run([str(rc), '-I', str(src / 'res'), str(single_rc), '-O', 'coff', '-o', str(obj / 'launcher_single.res')], cwd=src / 'res', env=env, check=True)
+    single.parent.mkdir(parents=True, exist_ok=True)
+    run(cxx, *common, '-municode', '-mwindows', 'src/main.cpp', *objects,
+        obj / 'launcher_single.res', '-o', single, *libs)
+    print(f'Single-file launcher written to {single} ({single.stat().st_size:,} bytes; {len(names)} files embedded).')
+if args.tests:
+    runner = [] if os.name == 'nt' else ['wine']   # the tests are Windows programs
+    tests = Path(tempfile.mkdtemp(prefix='tests-', dir=obj))
+    shutil.copytree(ui / 'defaults', tests / 'ui/launcher/defaults')
+    run(sys.executable, 'tests/make_test_zips.py', tests / 'zips')
+    for name in ('ini_test', 'svc_test', 'gamegfx_test', 'companions_test', 'update_test'):
+        exe = tests / (name + '.exe')
+        unicode = [] if name == 'ini_test' else ['-municode']
+        run(cxx, *common, '-DGOTVR_TEST_STATE', *unicode, f'tests/{name}.cpp', *objects, '-o', exe, *libs)
+        run(*runner, exe)
+print(f'Launcher built at {out}; not installed or launched.')

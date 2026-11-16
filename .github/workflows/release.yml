@@ -1,0 +1,65 @@
+# Every push to main that changes the mod, the launcher or the build publishes a release:
+# GoTVRLauncher.exe (the single-file launcher with the mod inside) and latest.json, which
+# launchers already installed read to offer the update. See docs/RELEASES.md.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '**.md', 'ui-kit/**', 're/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publication check
+        run: python3 tools/check_publish.py --revision HEAD
+
+      - name: Tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build g++-mingw-w64-x86-64-win32
+
+      - name: Cached toolchain and pinned third-party builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/work/llvm-mingw-20240619-ucrt-ubuntu-20.04-x86_64
+            ${{ runner.temp }}/work/openxr_loader.dll
+            ${{ runner.temp }}/work/CheekyFoveatedDLSSRuntime.dll
+          key: release-deps-${{ hashFiles('tools/ci_release.sh', 'mod/src/third_party/cheeky-afw/**') }}
+
+      - name: Build
+        env:
+          TITLE: ${{ github.event.head_commit.message }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          TITLE=$(printf '%s' "${TITLE:-Manual build}" | head -n 1 | cut -c1-120)
+          sh tools/ci_release.sh "$RUNNER_TEMP/work" "$RUNNER_TEMP/out" "$TAG" "$GITHUB_SHA" "$TITLE"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          printf 'TITLE=%s\n' "$TITLE" >> "$GITHUB_ENV"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "Built from ${GITHUB_SHA} on main."
+            echo
+            echo "Download **GoTVRLauncher.exe** and start it: it carries the mod, finds the game and installs. A launcher you already have offers this update by itself."
+            echo
+            echo '```'
+            echo "SHA-256  $(sha256sum "$RUNNER_TEMP/out/GoTVRLauncher.exe" | cut -d' ' -f1)  GoTVRLauncher.exe"
+            echo '```'
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" "$RUNNER_TEMP/out/GoTVRLauncher.exe" "$RUNNER_TEMP/out/latest.json" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "GoTVR $TAG - $TITLE" --notes-file "$RUNNER_TEMP/notes.md" --latest

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>GoTVR — Wind Gate</title>
+  <desc>An ivory torii before a vermilion sun on a charcoal and jade tile, with a gold wind stroke.</desc>
+  <defs>
+    <linearGradient id="ink" x2="0.8" y2="1"><stop stop-color="#293b30"/><stop offset="1" stop-color="#0c100f"/></linearGradient>
+    <linearGradient id="sun" x2="0.2" y2="1"><stop stop-color="#d55a40"/><stop offset="1" stop-color="#a9362b"/></linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="104" fill="url(#ink)"/>
+  <rect x="27" y="27" width="458" height="458" rx="94" fill="none" stroke="#c8af7a" stroke-opacity=".45" stroke-width="3"/>
+  <circle cx="256" cy="207" r="126" fill="url(#sun)"/>
+  <path d="M88 157 Q256 194 424 157 L418 184 Q256 220 94 184Z" fill="#eee6d4"/>
+  <path d="M120 227H392V251H120Z" fill="#eee6d4"/>
+  <path d="M163 194H191L177 371H143Z M321 194H349L369 371H335Z" fill="#eee6d4"/>
+  <path d="M244 202H268V241H244Z" fill="#eee6d4"/>
+  <path d="M99 402C179 367 269 427 365 392C390 383 407 382 426 385" fill="none" stroke="#c8af7a" stroke-width="12" stroke-linecap="round"/>
+  <path d="M137 432C201 411 252 450 317 431" fill="none" stroke="#c8af7a" stroke-opacity=".6" stroke-width="7" stroke-linecap="round"/>
+</svg>

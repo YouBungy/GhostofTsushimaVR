@@ -1,0 +1,86 @@
+// Every INI the launcher may show and edit, by id. Paths are fixed here; the UI never sends a path.
+// Reading never writes. Saving patches only the changed keys (ini::patch) with a revision check, backup, atomic replace and read-back.
+#pragma once
+#include "win.h"
+#include "json.h"
+#include "ini.h"
+
+namespace inifiles {
+
+struct File { const char *id, *label, *rel, *owner; };
+inline const std::vector<File> &all() {
+    static const std::vector<File> f = {
+        {"gotvr", "GoTVR settings", "GoTVR\\gotvr.ini", "GoTVR mod and host"},
+        {"cheeky", "Cheeky Foveated DLSS", "CheekyFoveatedDLSS\\CheekyFoveatedDLSS.ini", "Cheeky (also editable in its F8 menu)"},
+        {"ofxr", "OFXR Bridge", "GoTVR\\OFXR\\ofxr_bridge.ini", "OFXR Bridge in GoTVRHost"},
+        {"ofxr-profile", "OFXR Bridge profile", "GoTVR\\OFXR\\profiles\\ofxr-bridge.ini", "OFXR Bridge profile folder"},
+        {"ofxr-host", "OFXR per-app profile (GoTVRHost)", "GoTVR\\OFXR\\profiles\\Profiles\\GoTVRHost.exe.ini", "OFXR Bridge, GoTVRHost.exe"},
+    };
+    return f;
+}
+inline const File *find(const std::string &id) { for (auto &f : all()) if (id == f.id) return &f; return nullptr; }
+inline std::wstring path(const std::wstring &game, const File &f) { return win::join(game, win::wide(f.rel)); }
+
+inline std::string list(const std::wstring &game) {
+    json::Writer w; w.beginArray();
+    for (auto &f : all()) {
+        std::wstring p = path(game, f); win::FileInfo i = win::info(p);
+        w.beginObject().kv("id", f.id).kv("label", f.label).kv("path", win::utf8(p)).kv("owner", f.owner).kv("exists", i.present).kv("modified", i.modified).endObject();
+    }
+    w.endArray();
+    return w.text();
+}
+
+inline std::string read(const std::wstring &game, const std::string &id, std::string &err) {
+    const File *f = find(id); if (!f) { err = "Unknown settings file."; return ""; }
+    std::wstring p = path(game, *f); std::string t;
+    json::Writer w; w.beginObject().kv("id", id).kv("label", f->label).kv("path", win::utf8(p));
+    if (!win::readFile(p, t)) { w.kv("exists", false).endObject(); return w.text(); }
+    w.kv("exists", true).kv("revision", win::sha256(t)).kv("newline", ini::newlineOf(t) == "\r\n" ? "CRLF" : "LF");
+    w.key("entries").beginArray();
+    for (auto &e : ini::entries(t))
+        w.beginObject().kv("section", e.section).kv("key", e.key).kv("value", e.value).kv("comment", e.comment).kv("topic", e.topic).kvInt("count", e.count).endObject();
+    w.endArray().endObject();
+    return w.text();
+}
+
+// changes: [{section, key, value}]
+inline std::string save(const std::wstring &game, const std::string &id, const json::Value &changes, const std::string &revision, std::string &err, std::string &code) {
+    const File *f = find(id); if (!f) { err = "Unknown settings file."; return ""; }
+    if (win::processRunning(L"GhostOfTsushima.exe") || win::processRunning(L"GoTVRHost.exe")) { code = "running"; err = "Close the game before saving. The mod and its companions read and write these files while it runs."; return ""; }
+    std::wstring p = path(game, *f); std::string t;
+    if (!win::readFile(p, t)) { code = "missing"; err = win::utf8(p) + " was not found."; return ""; }
+    if (win::sha256(t) != revision) { code = "changed"; err = std::string(f->label) + " changed outside the launcher since it was loaded. Nothing was saved."; return ""; }
+    if (changes.type != json::Value::Array || changes.a.empty()) { code = "empty"; err = "There are no changes to save."; return ""; }
+    std::map<std::string, std::vector<std::pair<std::string, std::string>>> bySection; std::vector<std::string> order;
+    for (auto &c : changes.a) {
+        std::string sec = c.str("section"), key = c.str("key");
+        const json::Value *v = c.get("value");
+        if (!v || v->type != json::Value::String) { code = "invalid"; err = "Invalid value for " + key + "."; return ""; }
+        if (!bySection.count(sec)) order.push_back(sec);
+        bySection[sec].push_back({key, v->s});
+    }
+    std::string out = t; std::vector<std::string> changed, appended;
+    for (auto &sec : order) {
+        ini::PatchResult r = ini::patch(out, bySection[sec], sec);
+        if (!r.ok) { code = r.code; err = r.error; return ""; }
+        out = r.text;
+        for (auto &k : r.changed) changed.push_back(sec + "." + k);
+        for (auto &k : r.appended) appended.push_back(sec + "." + k);
+    }
+    if (out != t) {
+        std::wstring backup = p + L".launcher-" + win::stamp() + L".bak";
+        if (!CopyFileW(p.c_str(), backup.c_str(), TRUE)) { code = "io"; err = "Could not back up the file, so nothing was saved."; return ""; }
+        std::wstring e;
+        if (!win::writeFileAtomic(p, out, &e)) { code = "io"; err = "Not saved: " + win::utf8(e) + ". The file is unchanged."; return ""; }
+        std::string back;
+        if (!win::readFile(p, back) || back != out) { CopyFileW(backup.c_str(), p.c_str(), FALSE); code = "verify"; err = "The file did not read back correctly; the previous file was restored."; return ""; }
+    }
+    json::Writer w; w.beginObject().key("file").raw(read(game, id, err));
+    w.key("changed").beginArray(); for (auto &k : changed) w.str(k); w.endArray();
+    w.key("appended").beginArray(); for (auto &k : appended) w.str(k); w.endArray();
+    w.endObject();
+    return w.text();
+}
+
+} // namespace inifiles

@@ -1,0 +1,57 @@
+build/
+*.o
+*.log
+*.bak
+__pycache__/
+
+# DLSS DLLs (NVIDIA) are not kept in the repo
+nvngx_dlss*.dll
+
+# Test-run batch / script files used on the owner's PC are never pushed
+*.bat
+*.cmd
+*.ps1
+
+# Publication boundary: local diagnostics, handoffs, outputs and third-party programs.
+*.prev.log
+near.txt
+afwcap_*
+*.jpg
+*.jpeg
+*.gif
+*.mp4
+*.zip
+*.dll
+*.exe
+receipts/
+third-partyMods/
+.tools/
+dist/
+installed_build/
+HANDOFF*/
+GPTHANDOFF*/
+
+# Keep product assets, icons and fonts. Diagnostic previews remain local.
+!ui-kit/**
+!launcher/res/**
+ui-kit/launcher/previews/
+ui-kit/launcher/*HANDOFF.md
+
+# Agent-specific work logs are retained locally; durable rules move into architecture docs.
+docs/GPTHANDOFF*.md
+docs/CLAUDE_REVIEW_GPTHANDOFF*.md
+docs/PAUSED_HANDOFF*.md
+docs/TEST_LIST_GPTHANDOFF*.md
+
+# Local captures and obsolete machine-specific installers (retain on disk).
+docs/night_20261104/
+docs/afw_clip_20261104_blocks.png
+docs/afw_u0257_hand_frames.png
+docs/zdiff/
+re/out/
+tools/install_208.py
+tools/install_grip_candidate.py
+
+# Approved historical agent handoffs stay local.
+docs/*HANDOFF*.md
+ui-kit/HANDOFF_PROMPT.md

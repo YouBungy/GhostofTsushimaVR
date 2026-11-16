@@ -1,0 +1,218 @@
+// The game's own graphics settings (Settings -> Graphics). Ghost of Tsushima keeps them as REG_DWORDs under
+// HKCU\Software\Sucker Punch Productions\Ghost of Tsushima DIRECTOR'S CUT\Graphics (its settings reader 0x140461960 /
+// writer 0x140462DA0 in the v1053.9 exe, both REG_DWORD, 4 bytes). The names and value ranges below come from that exe:
+// its settings table (0x1404600F0), its menu option lists (0x14048xxxx) and its presets (0x140462260).
+// Reading never writes. Saving changes only the names the player changed, only names that are editable here, only values
+// inside the game's own range, only values that already exist (nothing is created), never while the game runs, after a
+// revision check; the previous values are written to a backup file first, and every write is read back.
+// Shown but never written by the launcher: the settings GoTVR needs off or controls itself (see catalog.js).
+#pragma once
+#include "win.h"
+#include "json.h"
+#include "services.h"
+#include "../../mod/src/startup_graphics.h"
+#include <map>
+
+namespace gamegfx {
+
+static const wchar_t *kKey = startup_graphics::kGraphicsKey;
+
+// name, highest value the game's menu offers, editable from the launcher
+struct Entry { const char *name; int max; bool editable; int min = 0; };
+inline const std::vector<Entry> &all() {
+    static const std::vector<Entry> e = {
+        {"TextureQuality", 3, true}, {"TextureFiltering", 4, true}, {"ShadowQuality", 4, true}, {"LevelOfDetail", 3, true},
+        {"TerrainDetail", 2, true}, {"VolumetricFogQuality", 4, true}, {"HairQuality", 4, true}, {"ScreenSpaceShadows", 3, true, 1},   // not Off: the see-through arms (BUG-80) {"ParticleLighting", 3, true}, {"WaterCaustics", 1, true},
+        {"Bloom", 1, true}, {"AsyncCompute", 1, true}, {"VSync", 4, true}, {"ReflexMode", 3, true},
+        // shown, never written: GoTVR needs these off, or sets them itself
+        {"AmbientOcclusionQuality", 4, false}, {"ScreenSpaceReflections", 3, false},   // see-through arms / hand ghost in first person
+        {"DOFQuality", 5, false}, {"MotionBlurScale", -1, false}, {"FilmGrainStrength", -1, false}, {"Vignette", 1, false},
+        {"LensFlares", 1, false}, {"ScreenEffects", 1, false}, {"FrameGen", 2, false}, {"DLSSG", 1, false},
+        {"AA", 6, false}, {"UpscaleMethod", 3, false}, {"UpscaleQuality", 5, false},
+    };
+    return e;
+}
+inline const Entry *find(const std::string &n) { for (auto &e : all()) if (n == e.name) return &e; return nullptr; }
+
+// Current values (only names that exist as REG_DWORD). false when the key does not exist.
+inline bool readAll(std::map<std::string, DWORD> &out) {
+    HKEY h; if (RegOpenKeyExW(HKEY_CURRENT_USER, kKey, 0, KEY_READ, &h) != ERROR_SUCCESS) return false;
+    for (auto &e : all()) {
+        DWORD t = 0, v = 0, c = sizeof v;
+        if (RegQueryValueExA(h, e.name, nullptr, &t, (LPBYTE)&v, &c) == ERROR_SUCCESS && t == REG_DWORD && c == 4) out[e.name] = v;
+    }
+    RegCloseKey(h); return true;
+}
+inline std::string revisionOf(const std::map<std::string, DWORD> &m) {
+    std::string s; for (auto &kv : m) s += kv.first + "=" + std::to_string(kv.second) + "\n";
+    return win::sha256(s);
+}
+
+// The same shape as inifiles::read, so the UI treats it like a settings file (section "Graphics").
+inline std::string read() {
+    std::map<std::string, DWORD> m; bool ok = readAll(m);
+    json::Writer w; w.beginObject().kv("id", "game").kv("label", "Game graphics").kv("path", "HKCU\\" + win::utf8(kKey));
+    if (!ok) { w.kv("exists", false).endObject(); return w.text(); }
+    w.kv("exists", true).kv("revision", revisionOf(m)).key("entries").beginArray();
+    for (auto &kv : m) w.beginObject().kv("section", "Graphics").kv("key", kv.first).kv("value", std::to_string(kv.second)).kvInt("count", 1).endObject();
+    w.endArray().endObject();
+    return w.text();
+}
+
+// changes: [{section, key, value}] - value a whole number as text
+inline std::string save(const json::Value &changes, const std::string &revision, std::string &err, std::string &code) {
+    if (win::processRunning(L"GhostOfTsushima.exe")) { code = "running"; err = "Close the game before saving its graphics settings: it writes its own settings back when it exits."; return ""; }
+    std::map<std::string, DWORD> cur;
+    if (!readAll(cur)) { code = "missing"; err = "The game's graphics settings were not found. Start the game once and open its graphics menu."; return ""; }
+    if (revisionOf(cur) != revision) { code = "changed"; err = "The game's graphics settings changed since the launcher read them. Nothing was saved."; return ""; }
+    if (changes.type != json::Value::Array || changes.a.empty()) { code = "empty"; err = "There are no changes to save."; return ""; }
+    std::vector<std::pair<std::string, DWORD>> todo;
+    for (auto &c : changes.a) {
+        std::string k = c.str("key"); const json::Value *v = c.get("value"); const Entry *e = find(k);
+        if (!e || !e->editable) { code = "invalid"; err = k + " is not changed by the launcher."; return ""; }
+        if (!cur.count(k)) { code = "invalid"; err = k + " is not in the game's saved settings yet; it is not created by the launcher."; return ""; }
+        if (!v || v->type != json::Value::String || v->s.empty() || v->s.size() > 2 || v->s.find_first_not_of("0123456789") != std::string::npos) { code = "invalid"; err = "Invalid value for " + k + "."; return ""; }
+        int n = std::stoi(v->s); if (n < e->min || n > e->max) { code = "invalid"; err = k + " must be from " + std::to_string(e->min) + " to " + std::to_string(e->max) + "."; return ""; }
+        if ((DWORD)n != cur[k]) todo.push_back({k, (DWORD)n});
+    }
+    std::vector<std::string> changed;
+    if (!todo.empty()) {
+        // backup of every value read, before anything is written
+        json::Writer b; b.beginObject().kv("key", "HKCU\\" + win::utf8(kKey)).kv("saved", win::utf8(win::stamp())).key("values").beginObject();
+        for (auto &kv : cur) b.kvInt(kv.first.c_str(), (long long)kv.second);
+        b.endObject().endObject();
+        std::wstring dir = win::join(svc::stateDir(), L"backups"), e;
+        if (!win::makeDirs(dir) || !win::writeFileAtomic(win::join(dir, L"game-graphics-" + win::stamp() + L".json"), b.text(), &e)) { code = "io"; err = "Could not back up the game's graphics settings, so nothing was saved."; return ""; }
+        HKEY h; if (RegOpenKeyExW(HKEY_CURRENT_USER, kKey, 0, KEY_READ | KEY_SET_VALUE, &h) != ERROR_SUCCESS) { code = "io"; err = "Could not open the game's graphics settings for writing."; return ""; }
+        for (auto &t : todo) {
+            DWORD v = t.second, back = 0, ty = 0, c = 4;
+            bool ok = RegSetValueExA(h, t.first.c_str(), 0, REG_DWORD, (const BYTE *)&v, 4) == ERROR_SUCCESS &&
+                      RegQueryValueExA(h, t.first.c_str(), nullptr, &ty, (LPBYTE)&back, &c) == ERROR_SUCCESS && ty == REG_DWORD && back == v;
+            if (!ok) {   // put back what was already written
+                for (auto &d : changed) { DWORD o = cur[d]; RegSetValueExA(h, d.c_str(), 0, REG_DWORD, (const BYTE *)&o, 4); }
+                RegCloseKey(h); code = "verify"; err = t.first + " did not save; the earlier values were put back."; return "";
+            }
+            changed.push_back(t.first);
+        }
+        RegCloseKey(h);
+    }
+    json::Writer w; w.beginObject().key("file").raw(read()).key("changed").beginArray();
+    for (auto &k : changed) w.str("Graphics." + k);
+    w.endArray().key("appended").beginArray().endArray().endObject();
+    return w.text();
+}
+
+// The game reads these values before loading the XInput proxy. Only an explicit
+// launcher launch can prepare that first read. Missing settings remain game-owned.
+class LaunchGraphics {
+    struct Edit { const char *name; DWORD previous, wanted; };
+    HKEY key = nullptr;
+    std::vector<Edit> applied;
+    bool keep = false;
+
+    static bool readDword(HKEY key, const char *name, DWORD &value) {
+        DWORD type = 0, size = sizeof value;
+        return RegQueryValueExA(key, name, nullptr, &type, (BYTE *)&value, &size) == ERROR_SUCCESS
+            && type == REG_DWORD && size == sizeof value;
+    }
+    bool writeDword(const char *name, DWORD value) {
+        return RegSetValueExA(key, name, 0, REG_DWORD, (const BYTE *)&value, sizeof value) == ERROR_SUCCESS;
+    }
+
+public:
+    LaunchGraphics() = default;
+    LaunchGraphics(const LaunchGraphics &) = delete;
+    LaunchGraphics &operator=(const LaunchGraphics &) = delete;
+
+    ~LaunchGraphics() {
+        if (!keep) {
+            for (auto edit = applied.rbegin(); edit != applied.rend(); ++edit) {
+                DWORD actual = 0;
+                if (readDword(key, edit->name, actual) && actual == edit->wanted)
+                    writeDword(edit->name, edit->previous);
+            }
+        }
+        if (key) RegCloseKey(key);
+    }
+
+    void commit() { keep = true; }
+
+    bool prepare(const std::wstring &ini, const std::wstring &backups, std::string &err) {
+        if (GetPrivateProfileIntW(L"gotvr", L"xr", 0, ini.c_str()) != 4) return true;
+        wchar_t value[32];
+        GetPrivateProfileStringW(L"gotvr", L"play_mode", L"vr", value, 32, ini.c_str());
+        if (!_wcsicmp(value, L"flat")) return true;
+        GetPrivateProfileStringW(L"gotvr", L"vr_aa", L"taa", value, 32, ini.c_str());
+        const bool dlss = !_wcsicmp(value, L"dlss");
+        GetPrivateProfileStringW(L"gotvr", L"dlss_quality", L"game", value, 32, ini.c_str());
+        const auto desired = startup_graphics::choose(dlss, value);
+        if (desired.method < 0) return true;
+
+        std::wstring path = kKey;
+        HKEY read = nullptr;
+        const LSTATUS opened = startup_graphics::openProfile(path, KEY_READ, read);
+        if (opened == ERROR_FILE_NOT_FOUND) return true;
+        if (opened != ERROR_SUCCESS) {
+            err = "Could not read the game's graphics settings before launch.";
+            return false;
+        }
+
+        std::vector<Edit> profile, todo;
+        for (auto field : {std::pair<const char *, int>{"UpscaleMethod", desired.method},
+                          {"UpscaleQuality", desired.quality}, {"AA", desired.aa}}) {
+            if (field.second < 0) continue;
+            DWORD previous;
+            if (!readDword(read, field.first, previous)) {
+                RegCloseKey(read);
+                return true;
+            }
+            profile.push_back({field.first, previous, (DWORD)field.second});
+            if (previous != (DWORD)field.second) todo.push_back(profile.back());
+        }
+        if (desired.aa < 0) {
+            DWORD previous;
+            if (readDword(read, "AA", previous)) {
+                const int aa = startup_graphics::antiAliasingForSaved(desired.method, desired.aa, previous);
+                if (aa >= 0) {
+                    profile.push_back({"AA", previous, (DWORD)aa});
+                    todo.push_back(profile.back());
+                }
+            }
+        }
+        RegCloseKey(read);
+        if (todo.empty()) return true;
+
+        json::Writer receipt;
+        receipt.beginObject().kv("key", "HKCU\\" + win::utf8(path)).key("values").beginObject();
+        for (const auto &edit : todo) receipt.kvInt(edit.name, edit.previous);
+        receipt.endObject().endObject();
+        const auto file = win::join(backups, L"startup-graphics-" + win::stamp()
+                                    + L"-" + std::to_wstring(GetTickCount64()) + L".json");
+        if (!win::makeDirs(backups) || !win::writeFileAtomic(file, receipt.text())) {
+            err = "Could not back up the game's graphics settings before launch.";
+            return false;
+        }
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, KEY_READ | KEY_SET_VALUE, &key) != ERROR_SUCCESS) {
+            err = "Could not open the game's graphics settings before launch.";
+            return false;
+        }
+        for (const auto &edit : todo) {
+            DWORD actual;
+            if (!readDword(key, edit.name, actual) || actual != edit.previous || !writeDword(edit.name, edit.wanted)) {
+                err = "The game's graphics settings could not be prepared. Backup: " + win::utf8(file);
+                return false;
+            }
+            applied.push_back(edit);
+        }
+        for (const auto &edit : profile) {
+            DWORD actual;
+            if (!readDword(key, edit.name, actual) || actual != edit.wanted) {
+                err = "The prepared graphics setting could not be verified. Backup: " + win::utf8(file);
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
+} // namespace gamegfx

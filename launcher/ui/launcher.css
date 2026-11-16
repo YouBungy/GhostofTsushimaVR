@@ -1,0 +1,65 @@
+/* Launcher additions on top of theme.css (same tokens). */
+.path{font:12px/1.5 Consolas,monospace;color:var(--paper);word-break:break-all}
+.ok-text{color:var(--jade)}.bad-text{color:#e5957d}
+.setup-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:18px}
+.candidate{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-bottom:1px solid var(--line)}
+.candidate .path{flex:1}
+.candidate small{display:block;font-size:11px;margin-top:2px}
+.report-status.ready{border-left-color:var(--jade)}.report-status.ready .report-symbol{color:var(--jade)}
+.report-status.problem{border-left-color:var(--red)}.report-status.problem .report-symbol{color:#e5957d}
+.status-strip span.ready b{color:var(--gold)}
+.status-strip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42ch}
+.facts{display:grid;grid-template-columns:150px 1fr;gap:7px 16px;margin:6px 0 16px;font-size:12px}
+.facts dt{color:var(--muted)}.facts dd{margin:0;color:var(--paper);word-break:break-all}
+dialog .facts{max-height:340px;overflow:auto}
+.busy-line{color:var(--gold);font-size:12px;margin-top:12px}
+.setting-row .key .inherited{color:var(--muted)}
+/* Every INI key */
+.file-tabs{margin-top:-4px}
+.ini-group{border-top:1px solid var(--line)}
+.ini-group>summary{font:16px var(--display);color:var(--paper);padding:14px 0}
+.ini-group>summary small{margin-left:auto;font:11px var(--body);color:var(--muted)}
+.ini-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,330px);gap:24px;align-items:start;padding:12px 0 12px 12px;border-top:1px solid #ffffff08;border-left:2px solid transparent}
+.ini-row.changed{border-left-color:var(--gold);background:#c8af7a0a}
+.ini-key{font:13px Consolas,monospace;color:var(--paper)}
+.ini-help{font-size:12px;margin-top:4px;white-space:pre-wrap;max-width:720px}
+.ini-row .key{display:block;font:10px Consolas,monospace;color:var(--gold);margin-top:5px}
+.ini-input{font:12px Consolas,monospace;min-height:38px}
+/* Companions */
+.companion-stack{display:grid;gap:20px}
+.update-card.companion .report-help{margin-top:-8px}
+.release-row{display:flex;justify-content:space-between;gap:18px;align-items:start;padding:14px 0;border-top:1px solid var(--line)}
+.release-row small{display:block;font-size:11px;margin-top:4px}
+.release-row details summary{padding:8px 0;font-size:12px}
+pre.notes{max-height:260px;overflow:auto;padding:12px;background:var(--ink);border:1px solid var(--line);font:12px/1.5 var(--body);white-space:pre-wrap;color:var(--muted)}
+ul.plain{padding-left:18px;color:var(--muted);font-size:13px;line-height:1.8}
+.runtime-panel{margin:6px 0 26px}
+@media(max-width:760px){.ini-row{grid-template-columns:1fr;gap:8px}.release-row{flex-direction:column}}
+/* Settings groups, numbers, locks */
+.setting-group{font:18px var(--display);color:var(--paper);margin:26px 0 2px;padding-top:6px}
+.lock-note{font-size:12px;color:#e5c58d;margin-top:4px}
+.num{display:flex;align-items:center;gap:8px}.num input{text-align:right}.num em{font-style:normal;color:var(--muted);font-size:12px;min-width:18px}
+/* Controls guide */
+.controller-layout.single{grid-template-columns:1fr}
+.ctl-diagram{width:100%;max-width:860px}
+.ctl-diagram .d-key{fill:#eee6d4;font:600 14px 'Segoe UI',sans-serif}
+.ctl-diagram .d-job{fill:#b2b6a9;font:12px 'Segoe UI',sans-serif}
+.ctl-diagram .d-hand{fill:#ded6ba;font:11px 'Segoe UI',sans-serif;letter-spacing:3px}
+.jobs .control-row p:first-child{min-width:220px}
+.jobs .control-row{justify-content:flex-start}
+.paper-panel .jobs .control-row{border-bottom-color:#c9c0a8}
+.paper-panel kbd{color:#7a2a1f}
+.guide>summary{font:18px var(--display);color:var(--paper)}
+.guide-intro{font-size:13px;margin:0 0 6px}
+.guide-row{align-items:flex-start}
+.guide-row p:first-child{min-width:220px;color:var(--paper)}
+.guide-row p:last-child{flex:1;text-align:left}
+.guide-row kbd,.jobs kbd{font:600 12px var(--body);color:var(--gold);background:#c8af7a14;border:1px solid #c8af7a40;border-radius:3px;padding:1px 6px;white-space:nowrap}
+.note.warn{border-left-color:var(--red);color:#e5c58d}
+@media(max-width:760px){.guide-row,.jobs .control-row{flex-direction:column;gap:6px}.guide-row p:first-child,.jobs .control-row p:first-child{min-width:0}}
+.controller-art svg.ctl-diagram{width:100%;max-width:820px}
+.controller-layout.single .controller-art{min-height:0;padding:44px 12px 12px}
+.paper-panel .jobs kbd{color:#6e2418;background:#6e24180f;border-color:#6e241855}
+
+.notice-bar{margin:22px 38px 0}.notice-bar h2{margin:0 0 4px}.notice-bar .setup-actions{margin-top:12px}.notice-bar .busy-line{margin:8px 0 0}
+@media(max-width:900px){.notice-bar{margin-left:25px;margin-right:25px}}

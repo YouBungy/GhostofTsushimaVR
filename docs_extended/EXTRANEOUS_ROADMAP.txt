@@ -1,0 +1,14 @@
+-Fix sword swing swish sound
+-Launcher like bldbrnvr (GoT theme, GoT icon, etc)
+   -This launcher should have a headset selector for Quest 3, PSVR2, Index, and custom, to load hand placement presets. Mine are default for Quest 3
+-Make my .ini settings the default
+-Make wheel UI theme visually fit the game
+-Add third person mode
+   -When both hands are raised to headset and triggers are both held for 3 seconds, switches modes
+-Fix HUD only appearing in headset
+-Make it so mythical moves must be unlocked for rumble
+-Make it so back and side pounch only rumble in raidus when you have throwables in inventory
+-Make all grip changes relative to empty hands
+-Fix AER particle effects (such as some smoke near fires, very random) playing in different locations in different eyes
+-Fix bowing gesture and sword blood gesture
+-Turn player to face wall that is being climbed (tween it so it looks good)

@@ -1,0 +1,124 @@
+// Cam_LookAt @ 140804690
+
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
+void Cam_LookAt(longlong param_1,float *param_2,float *param_3,float param_4,float param_5,
+               undefined4 param_6)
+
+{
+  float fVar1;
+  float fVar2;
+  float fVar3;
+  float fVar4;
+  float fVar5;
+  float fVar6;
+  float fVar7;
+  float fVar8;
+  float fVar9;
+  float fVar10;
+  float fVar11;
+  float fVar12;
+  float fVar13;
+  float fVar14;
+  float fVar15;
+  float *pfVar16;
+  float *pfVar17;
+  float fVar18;
+  float fVar19;
+  float fVar20;
+  float fVar21;
+  float fVar22;
+  float fVar23;
+  float fVar24;
+  float fVar25;
+  float fVar26;
+  undefined1 auStack_128 [32];
+  float fStack_108;
+  float afStack_104 [3];
+  float fStack_f8;
+  float fStack_f4;
+  float fStack_f0;
+  float fStack_ec;
+  undefined1 auStack_e8 [64];
+  undefined1 auStack_a8 [64];
+  ulonglong uStack_68;
+  
+  uStack_68 = _DAT_141988190 ^ (ulonglong)auStack_128;
+  fStack_f8 = *param_3 - *param_2;
+  fStack_f4 = param_3[1] - param_2[1];
+  fStack_f0 = param_3[2] - param_2[2];
+  fStack_ec = param_3[3] - param_2[3];
+  FUN_1407d97d0(&fStack_f8,afStack_104,&fStack_108,0);
+  fStack_f8 = 1.0;
+  fStack_f4 = 0.0;
+  fStack_f0 = 0.0;
+  fStack_ec = 0.0;
+  pfVar16 = (float *)FUN_140977df0(auStack_e8,param_4 + afStack_104[0],param_5 + fStack_108);
+  pfVar17 = (float *)FUN_140977f70(auStack_a8,&fStack_f8,param_6);
+  fVar18 = *pfVar16;
+  fVar19 = pfVar16[1];
+  fVar20 = pfVar16[2];
+  fVar1 = pfVar16[4];
+  fVar2 = pfVar16[5];
+  fVar3 = pfVar16[6];
+  fVar4 = pfVar16[8];
+  fVar5 = pfVar16[9];
+  fVar6 = pfVar16[10];
+  fVar21 = pfVar17[8];
+  fVar22 = pfVar17[9];
+  fVar23 = pfVar17[10];
+  fVar7 = pfVar17[4];
+  fVar8 = pfVar17[5];
+  fVar9 = pfVar17[6];
+  fVar10 = *pfVar17;
+  fVar11 = pfVar17[1];
+  fVar12 = pfVar17[2];
+  fVar13 = *param_2;
+  fVar14 = param_2[1];
+  fVar15 = param_2[2];
+  *(float *)(param_1 + 0x130) = fVar13;
+  *(float *)(param_1 + 0x134) = fVar14;
+  *(float *)(param_1 + 0x138) = fVar15;
+  *(undefined4 *)(param_1 + 0x13c) = 0x3f800000;
+  fVar24 = fVar22 * fVar1 + fVar21 * fVar18 + fVar23 * fVar4;
+  fVar25 = fVar22 * fVar2 + fVar21 * fVar19 + fVar23 * fVar5;
+  fVar26 = fVar22 * fVar3 + fVar21 * fVar20 + fVar23 * fVar6;
+  *(float *)(param_1 + 0x120) = fVar24;
+  *(float *)(param_1 + 0x124) = fVar25;
+  *(float *)(param_1 + 0x128) = fVar26;
+  *(undefined4 *)(param_1 + 300) = 0;
+  fVar21 = fVar8 * fVar1 + fVar7 * fVar18 + fVar9 * fVar4;
+  fVar22 = fVar8 * fVar2 + fVar7 * fVar19 + fVar9 * fVar5;
+  fVar23 = fVar8 * fVar3 + fVar7 * fVar20 + fVar9 * fVar6;
+  *(float *)(param_1 + 0x110) = fVar21;
+  *(float *)(param_1 + 0x114) = fVar22;
+  *(float *)(param_1 + 0x118) = fVar23;
+  *(undefined4 *)(param_1 + 0x11c) = 0;
+  fVar18 = fVar11 * fVar1 + fVar10 * fVar18 + fVar12 * fVar4;
+  fVar19 = fVar11 * fVar2 + fVar10 * fVar19 + fVar12 * fVar5;
+  fVar20 = fVar11 * fVar3 + fVar10 * fVar20 + fVar12 * fVar6;
+  *(float *)(param_1 + 0x100) = fVar18;
+  *(float *)(param_1 + 0x104) = fVar19;
+  *(float *)(param_1 + 0x108) = fVar20;
+  *(undefined4 *)(param_1 + 0x10c) = 0;
+  *(float *)(param_1 + 0x890) = fVar18;
+  *(float *)(param_1 + 0x894) = fVar19;
+  *(float *)(param_1 + 0x898) = fVar20;
+  *(undefined4 *)(param_1 + 0x89c) = 0;
+  *(float *)(param_1 + 0x8a0) = fVar21;
+  *(float *)(param_1 + 0x8a4) = fVar22;
+  *(float *)(param_1 + 0x8a8) = fVar23;
+  *(undefined4 *)(param_1 + 0x8ac) = 0;
+  *(float *)(param_1 + 0x8b0) = fVar24;
+  *(float *)(param_1 + 0x8b4) = fVar25;
+  *(float *)(param_1 + 0x8b8) = fVar26;
+  *(undefined4 *)(param_1 + 0x8bc) = 0;
+  *(float *)(param_1 + 0x8c0) = fVar13;
+  *(float *)(param_1 + 0x8c4) = fVar14;
+  *(float *)(param_1 + 0x8c8) = fVar15;
+  *(undefined4 *)(param_1 + 0x8cc) = 0x3f800000;
+  Cam_UpdateWorld(param_1);
+  FUN_140d199e0(uStack_68 ^ (ulonglong)auStack_128);
+  return;
+}
+

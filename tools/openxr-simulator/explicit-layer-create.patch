@@ -1,0 +1,12 @@
+--- a/src/runtime.cpp
++++ b/src/runtime.cpp
+@@ -3137,7 +3137,8 @@
+         (createInfo->enabledExtensionCount && !createInfo->enabledExtensionNames)) {
+         return XR_ERROR_VALIDATION_FAILURE;
+     }
+-    if (createInfo->enabledApiLayerCount != 0) return XR_ERROR_API_LAYER_NOT_PRESENT;
++    // The loader has already validated and loaded explicit layers. Their names
++    // remain in the create info passed to the runtime and are not an error.
+ 
+     char appName[XR_MAX_APPLICATION_NAME_SIZE + 1] = {0};
+     memcpy(appName, createInfo->applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE);

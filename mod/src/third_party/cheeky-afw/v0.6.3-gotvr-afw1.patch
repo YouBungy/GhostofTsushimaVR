@@ -1,0 +1,183 @@
+diff --git a/shared/version.h b/shared/version.h
+index 44ef2c0..28226dd 100644
+--- a/shared/version.h
++++ b/shared/version.h
+@@ -1,4 +1,4 @@
+ #pragma once
+ 
+ // Release version shared by the UI, CMake, and installer build script.
+-#define CHEEKY_VERSION "0.6.2"
++#define CHEEKY_VERSION "0.6.3-gotvr-afw1"
+diff --git a/src/d3d12_ngx_dispatch.cpp b/src/d3d12_ngx_dispatch.cpp
+index 8e78e85..f55a904 100644
+--- a/src/d3d12_ngx_dispatch.cpp
++++ b/src/d3d12_ngx_dispatch.cpp
+@@ -4,6 +4,7 @@
+ #include <atomic>
+ #include <Windows.h>
+ #include "afw_compatibility.hpp"
++#include "host_afw_context.hpp"
+ #include "afw_eye_identity.hpp"
+ #include <mutex>
+ 
+@@ -78,6 +79,7 @@ void publish_afw_rendering_mode(unsigned mode) noexcept {
+     host_rendering_mode_ms = GetTickCount64();
+ }
+ bool afw_coverage_enabled() noexcept {
++    if(host_afw.evaluating)return true;
+     if (!afw_compatibility_enabled()) return false;
+     std::lock_guard lock(afw_projection_mutex);
+     const auto now = GetTickCount64();
+@@ -124,6 +126,7 @@ void allow_afw_stereo_projection(bool allowed) noexcept {
+     afw_projection_allowed.store(allowed, std::memory_order_release);
+ }
+ AfwStereoProjection afw_stereo_projection() noexcept {
++    if(host_afw.evaluating)return host_afw.projection;
+     std::lock_guard lock(afw_projection_mutex);
+     auto result = afw_projection_cache.snapshot(GetTickCount64());
+     result.generation = afw_projection_generation.load();
+@@ -190,6 +193,7 @@ bool afw_pending_depth_copy(ID3D12GraphicsCommandList* list, ID3D12Resource* sou
+         source && current_core_depth->list == list && current_core_depth->source == source;
+ }
+ unsigned afw_current_source_eye() noexcept {
++    if(host_afw.evaluating)return host_afw.input.eye;
+     return current_core_depth && !current_core_depth->ambiguous ? current_core_depth->eye : UINT32_MAX;
+ }
+ bool afw_reject_core_reentry() noexcept {
+diff --git a/src/eye_calibration_capture.hpp b/src/eye_calibration_capture.hpp
+index 8f880fc..bc6e9e3 100644
+--- a/src/eye_calibration_capture.hpp
++++ b/src/eye_calibration_capture.hpp
+@@ -44,8 +44,8 @@ struct CalibrationImageRequest {
+     std::chrono::steady_clock::time_point deadline;
+ };
+ using CalibrationImageRequestPtr = std::shared_ptr<CalibrationImageRequest>;
+-inline std::atomic<CalibrationImageRequestPtr>& calibration_image_request_slot() {
+-    static auto* slot = new std::atomic<CalibrationImageRequestPtr>;
++inline CalibrationImageRequestPtr& calibration_image_request_slot() {
++    static auto* slot = new CalibrationImageRequestPtr;
+     return *slot;
+ }
+ inline CalibrationImageRequestPtr request_calibration_images(bool enabled,
+@@ -54,12 +54,12 @@ inline CalibrationImageRequestPtr request_calibration_images(bool enabled,
+     request->deadline = std::chrono::steady_clock::now() + timeout;
+     request->exposure_generation = begin_exposure_capture(unsigned(std::clamp<long long>(timeout.count(), 0, 5000)));
+     if (!enabled) { request->closed = true; request->status = unavailable; }
+-    calibration_image_request_slot().store(request);
++    std::atomic_store(&calibration_image_request_slot(),request);
+     return request;
+ }
+ inline CalibrationImageRequestPtr claim_calibration_images(std::uint64_t sequence,
+     std::uint64_t session, std::array<std::uint32_t, 2> codes) {
+-    auto request = calibration_image_request_slot().load();
++    auto request = std::atomic_load(&calibration_image_request_slot());
+     if (!request) return {};
+     std::lock_guard lock(request->mutex);
+     if (request->closed || request->claimed || std::chrono::steady_clock::now() >= request->deadline) return {};
+@@ -235,7 +235,7 @@ inline CalibrationImageReport collect_calibration_images(const CalibrationImageR
+     }
+     out << "]}"; result.diagnostics = out.str();
+     result.files.push_back({"stereo-capture.json", result.diagnostics});
+-    auto expected = request; calibration_image_request_slot().compare_exchange_strong(expected, {});
++    auto expected = request; std::atomic_compare_exchange_strong(&calibration_image_request_slot(), &expected, CalibrationImageRequestPtr{});
+     return result;
+ }
+ }
+diff --git a/src/hooks.cpp b/src/hooks.cpp
+index 5ba9cde..8baadf3 100644
+--- a/src/hooks.cpp
++++ b/src/hooks.cpp
+@@ -11,6 +11,7 @@
+ #include "d3d11_peripheral_dlaa.hpp"
+ #include "d3d12_ngx_dispatch.hpp"
+ #include "afw_compatibility.hpp"
++#include "host_afw_context.hpp"
+ #include "afw_warp_abi.hpp"
+ #include "afw_warp_runtime.hpp"
+ #include "rr_contract.hpp"
+@@ -5129,6 +5130,7 @@ NgxResult process_d3d12_evaluation_impl(
+     const D3D12NgxEvaluateFn original,
+     void*
+ ) {
++    HostAfwEvaluationScope host_scope(call.command_list,call.handle,call.parameters,GetTickCount64());
+     log_ngx_exposure<ID3D12Resource>(12, call.handle, call.parameters);
+     if (!has_d3d12_game_view(call.handle)) {
+         if (!recognizable_d3d12_dlss_evaluation(call)) {
+@@ -5341,6 +5343,7 @@ NgxResult evaluate_d3d12_c_impl(
+     if (!scope.outermost()) {
+         return original(command_list, handle, parameters, callback);
+     }
++    HostAfwEvaluationScope host_scope(command_list,handle,parameters,GetTickCount64());
+     if (!has_d3d12_game_view(handle)) {
+         const D3D12NgxEvaluationCall call{D3D12NgxRoute::public_runtime,
+             command_list, handle, parameters, nullptr};
+diff --git a/uevr/runtime.cpp b/uevr/runtime.cpp
+index aa73c7d..766fbd8 100644
+--- a/uevr/runtime.cpp
++++ b/uevr/runtime.cpp
+@@ -1,5 +1,6 @@
+ #include "vulkan_backend.hpp"
+ #include "runtime_api.hpp"
++#include "host_afw_context.hpp"
+ #include "settings_io.hpp"
+ #include "frame_cadence.hpp"
+ #include "gpu_memory.hpp"
+@@ -150,7 +151,9 @@ std::string snapshot_locked(State& s) {
+         if(auto query=reinterpret_cast<CheekyFgCaptureHealthFn>(GetProcAddress(self,"CheekyFG_GetCaptureHealth")))query(&fg_capture);
+     out << "{\"protocol\":1,\"version\":\"" CHEEKY_VERSION "-" << host_id(s.host)
+         << "\",\"host\":\"" << host_id(s.host)
+-        << "\",\"host_supports_afw_projection\":" << (s.host == CheekyRuntimeHost::uevr)
++        << "\",\"host_supports_afw_projection\":" << (s.host == CheekyRuntimeHost::uevr || s.host == CheekyRuntimeHost::standalone)
++        << ",\"host_afw_extension_version\":1,\"host_afw_begins\":" << host_afw_begins.load()
++        << ",\"host_afw_matched_evaluations\":" << host_afw_matches.load()
+         << ",\"request\":" << s.request
+         << ",\"revision\":" << s.revision << ",\"saved_revision\":" << s.saved_revision
+         << ",\"applied_request\":" << s.applied_request
+@@ -672,6 +675,7 @@ extern "C" __declspec(dllexport) bool CheekyUEVR_Start(const CheekyUEVRStart* in
+ extern "C" __declspec(dllexport) void CheekyRuntime_Detach(std::uint64_t attachment) {
+     if (!attachment || active_attachment.load(std::memory_order_acquire) != attachment) return;
+     adapter_attached.store(false, std::memory_order_release);
++    host_afw_attachment.store(0);
+     if(state().host == CheekyRuntimeHost::uevr)fg_uevr_mode_detached();
+     allow_afw_stereo_projection(false);
+     eye_calibration_suspend();
+@@ -697,6 +701,14 @@ extern "C" __declspec(dllexport) bool CheekyUEVR_PublishStereo(std::uint64_t att
+         return true;
+     } catch (...) { return false; }
+ }
++extern "C" __declspec(dllexport) uint64_t CheekyRuntime_BeginHostAfwV1(const CheekyHostAfwV1 *input) {
++    try {
++        auto &s=state(); std::lock_guard lock(s.mutex);
++        if(!adapter_attached.load() || s.host!=CheekyRuntimeHost::standalone || !s.graphics_ready || s.renderer!=1)return 0;
++        return begin_host_afw(input,active_attachment.load(),GetTickCount64());
++    } catch(...) { return 0; }
++}
++extern "C" __declspec(dllexport) void CheekyRuntime_EndHostAfwV1(uint64_t token) { end_host_afw(token); }
+ extern "C" __declspec(dllexport) bool CheekyUEVR_PublishRenderingMode(std::uint64_t attachment, std::uint32_t mode) {
+     try {
+         auto& s = state(); std::lock_guard lock(s.mutex);
+diff --git a/uevr/settings_io.cpp b/uevr/settings_io.cpp
+index 4d00be2..0a6766b 100644
+--- a/uevr/settings_io.cpp
++++ b/uevr/settings_io.cpp
+@@ -23,8 +23,20 @@ template<class T> bool parse(std::string_view s, T& value) {
+         value = static_cast<T>(n); return true;
+     } else {
+         T n{};
++#ifdef _LIBCPP_VERSION
++        if constexpr (std::is_floating_point_v<T>) {
++            if(s.empty() || s.front()=='+')return false;
++            for(char c:s)if(!((c>='0' && c<='9') || c=='.' || c=='e' || c=='E' || c=='-' || c=='+'))return false;
++            std::istringstream stream{std::string(s)}; stream.imbue(std::locale::classic());
++            stream >> std::noskipws >> n;
++            if(stream.fail() || !stream.eof())return false;
++        } else {
++#endif
+         const auto r = std::from_chars(s.data(), s.data() + s.size(), n);
+         if (r.ec != std::errc{} || r.ptr != s.data() + s.size()) return false;
++#ifdef _LIBCPP_VERSION
++        }
++#endif
+         if constexpr (std::is_floating_point_v<T>) if (!std::isfinite(n)) return false;
+         value = n; return true;
+     }

@@ -1,0 +1,94 @@
+Cheeky GoTVR companion extension "afw2": AFW and native stereo (not an official upstream release)
+
+Base: https://github.com/ClarkCheekyKent/CheekyFoveatedDLSS
+Tag v0.6.3, commit 39bfc96214498e5e21cf861f0eb21f875697b428.
+License: GPL-3.0, retained in LICENSE. This directory contains modifications,
+not the complete upstream source. Obtain the pinned base before applying.
+
+Apply v0.6.3-gotvr-afw2.patch at the upstream root, then copy:
+  host_afw_api.hpp -> shared/host_afw_api.hpp
+  host_afw_context.hpp -> src/host_afw_context.hpp
+
+Build the CheekyFoveatedDLSSRuntime target using CMake/Ninja, Release,
+CHEEKY_BUILD_UEVR=ON, CHEEKY_BUILD_STANDALONE=OFF. Despite the CMake option's
+name this runtime is also consumed by the existing standalone adapter.
+For llvm-mingw 20240619 UCRT x86_64 set CMAKE_CXX_FLAGS=-fms-extensions,
+CMAKE_MODULE_LINKER_FLAGS="-static -Wl,--no-insert-timestamp" and explicit
+clang/clang++ compiler paths.
+The target is a CMake MODULE library, so CMAKE_SHARED_LINKER_FLAGS does NOT
+apply. The original companion accidentally imported libc++.dll/libunwind.dll
+and failed to load in the game (Windows error126). Do not distribute another
+build until its imports and isolated loader/startup check pass. Set
+CMAKE_SHARED_LINKER_FLAGS=-static as well only for other SHARED targets.
+The existing standalone adapter DLL need not be rebuilt or replaced.
+
+afw2 (15 Nov 2026) on top of afw1: CheekyHostAfwV1.reserved is now "flags".
+CHEEKY_HOST_AFW_NATIVE_STEREO (1) marks an evaluation of a host that renders
+both eyes itself: AFW coverage is not switched on for it. For every bracketed
+evaluation (AFW or native) the eye's projection is handed to automatic stereo
+alignment as that view's camera (ScopedGazeProjection in the two D3D12 NGX
+paths), so the fovea sits on the eye's forward axis instead of the image
+centre. Needs "Automatic stereo alignment" on (the default) and no OpenXR /
+OpenVR gaze snapshot in the game process. An afw1 runtime refuses a non-zero
+flags value (Begin returns 0) and behaves as before. The status snapshot adds
+host_afw_extension_version 2, host_afw_native_begins and
+host_afw_centered_evaluations. Version string 0.6.3-gotvr-afw2.
+afw2 also corrects the NGX parameter interface for this compiler (src/ngx_abi.hpp).
+NVIDIA's NVSDK_NGX_Parameter is an MSVC class: its overloaded virtual Set / Get
+functions sit in the vtable in REVERSE declaration order within each group
+(slot 0 Set(void*), 1 Set(ID3D12Resource*), 2 Set(ID3D11Resource*), 3 Set(int),
+4 Set(unsigned), 5 Set(double), 6 Set(float), 7 Set(unsigned long long), then
+the eight Get in the same order, 16 Reset). clang for MinGW lays virtuals out
+in declaration order, so the afw1 builds called the wrong slots (a resource
+Get reached NGX's Get(float*)): no colour / depth / motion-vector / output
+resource was read, every evaluation was rejected ("Foveated preparation was
+rejected") and fell back to the game's full DLSS - with afw1 the foveated path
+never ran in the game (the runtime's log has no "D3D12 canonical create" after
+the stock runtime was replaced). Non-MSVC builds now declare the functions in
+the real slot order; tools/cheeky_ngx_vtable_test.cpp checks all 17 slots
+(afw1 tree: 16 wrong, afw2: none). Verified in the game with the OpenXR
+simulator on 15 Nov 2026: state Active, every evaluation bracketed and placed.
+A Linux-hosted llvm-mingw 20240619 UCRT build (case links for Windows.h,
+Psapi.h, Unknwn.h, Winternl.h passed with -isystem) reproduces the afw1 hash
+below bit for bit; afw2 was built the same way.
+
+The patch adds scoped host AFW metadata, attachment invalidation and counters.
+It also uses atomic shared_ptr free functions and a classic-locale numeric
+parser for this compiler's standard library. The parser is checked by
+tools/cheeky_settings_parse_test.cpp; context checks are in
+tools/cheeky_afw_context_test.cpp in the GoTVR project.
+
+The API is synchronous and exact-evaluation scoped, not a global eye toggle.
+It does not change persisted foveation/coverage preferences. Off-thread GoTVR
+evaluations currently fail closed. Real-game interception and visual quality
+are not validated by these offline tests. No binary is installed by this recipe.
+
+Packaging check: tools/cheeky_runtime_load_test.cpp, built statically with
+upstream shared headers. Invoke with the absolute runtime DLL path and an
+isolated configuration directory containing a COPY of the user's INI. It uses
+the same restricted LoadLibraryEx search as the adapter, checks all7exports,
+starts the runtime on a headless D3D12 device, reads its settings snapshot,
+exercises AFW begin/end and verifies detached contexts are rejected. No game
+or XR session is started. Do not point its config directory at the live INI.
+
+For the optional full interception check, also compile with upstream tests/src
+include paths and pass the upstream CheekyFakeNGX nvngx_dlss.dll as the third
+argument. It exercises actual runtime detours with synthetic parameters and a
+D3D12 command list, checks matching-context acceptance and wrong-parameter
+rejection. This fixture is NEVER installed in the game. It performs no NVIDIA
+DLSS rendering and cannot validate visual foveation coverage.
+
+Launcher packaging: pass the verified runtime to tools/build_launcher.py with
+--cheeky-runtime and a separate --output. It checks the hash before packaging
+the runtime, patch, build recipe and license together. The installer also
+verifies the extracted v0.6.3 stock runtime before backing it up and applying
+the extension. The previous known static AFW binary is recognized by hash.
+
+Pinned standalone archive SHA-256:
+  ac8b031f101e3f4043cf1b8a1a4d2dffb88d9c4ac04f096964343477d69d5752
+Extracted stock runtime SHA-256:
+  7333ca613afda6770c0433dbaf54de2c324016714ed585555548536ea762509d
+Timestamp-free static afw2 runtime SHA-256 (the one the launcher installs):
+  29e3a9e733cde730290d3056bc05fd6fe21e53965cd75e81476ec2c9dcc9d39c
+Earlier afw1 runtime (AFW only, and never foveating - see the NGX note; two clean Release builds, Windows and Linux hosts):
+  be8b15fa21f6473b1180adce3ecd7507ff6cf18243a3f5ff24e3465c588f6a60

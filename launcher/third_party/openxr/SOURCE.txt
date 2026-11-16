@@ -1,0 +1,1 @@
+OpenXR headers (openxr.h etc.) from the Khronos OpenXR SDK, Apache-2.0 OR MIT. Same copy GoTVR builds with (deps/openxr/include).

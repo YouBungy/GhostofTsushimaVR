@@ -1,0 +1,4 @@
+*.sh text eol=lf
+# The launcher verifies this profile byte for byte (SHA-256 in launcher/src/services.h): the same bytes on every checkout.
+launcher/ui/defaults/owner-defaults.ini text eol=crlf
+ui-kit/launcher/defaults/owner-defaults.ini text eol=crlf

@@ -1,0 +1,394 @@
+// Optional companions: OFXR Bridge (frame generation in GoTVRHost) and Cheeky Foveated DLSS (foveated DLSS SR in the game).
+// Detection reads the installed files. Updates come only from the projects' official GitHub releases:
+//   OFXR   https://github.com/tig3rmast3r/OFXR-Bridge          -> the runtime DLLs of the archive's ofxr folder go into GoTVR/OFXR
+//   Cheeky https://github.com/ClarkCheekyKent/CheekyFoveatedDLSS -> the Standalone ZIP's CheekyFoveatedDLSS\ folder into the game folder
+// Every download is checked against the SHA-256 digest GitHub publishes for the asset (and OFXR's own SHA256SUMS.txt).
+// Replaced files are backed up first. Settings files (CheekyFoveatedDLSS.ini, ofxr_bridge.ini, profiles, gotvr.ini) are never overwritten.
+#pragma once
+#include "win.h"
+#include "json.h"
+#include "net.h"
+#include "zip.h"
+#include <shellapi.h>
+#include <map>
+#include <mutex>
+#include <functional>
+
+namespace comp {
+
+// pin: the only release the launcher offers or installs. Cheeky is pinned to v0.6.3, the version GoTVR's AFW patch is built
+// on; a newer Cheeky can change anything the patch relies on, so it is not offered until GoTVR is updated for it.
+// pinSha: the SHA-256 of that release's Standalone ZIP as GitHub publishes it; a re-uploaded or changed file is refused.
+struct Pkg { std::string id, name, repo, pin, pinSha; };
+inline const std::vector<Pkg> &pkgs() {
+    static const std::vector<Pkg> p = {{"ofxr", "OFXR Bridge", "tig3rmast3r/OFXR-Bridge", "", ""},
+        {"cheeky", "Cheeky Foveated DLSS", "ClarkCheekyKent/CheekyFoveatedDLSS", "v0.6.3", "ac8b031f101e3f4043cf1b8a1a4d2dffb88d9c4ac04f096964343477d69d5752"}};
+    return p;
+}
+inline const Pkg *find(const std::string &id) { for (auto &p : pkgs()) if (p.id == id) return &p; return nullptr; }
+
+inline std::string lowerA(std::string s) { for (auto &c : s) c = (char)tolower((unsigned char)c); return s; }
+inline bool fileContains(const std::wstring &p, const char *needle) { std::string d; return win::readFile(p, d) && d.find(needle) != std::string::npos; }
+
+static const char *kOfxrFiles[] = {"XR_APILAYER_XRFrameBridge_diagnostic.dll", "nvngx_dlssg.dll", "nvngx.dll_dlssg.dll", "nvngx.dll_dlssnr.dll",
+                                   "ofxr_amd_fidelityfx_framegeneration_dx12.dll", "PDAFWPlugin.dll", "OFXR_vulkan_queue_layer.dll"};
+static const char *kOfxrSettings =
+    "[ofxr]\r\nenabled=0\r\nbackend=fidelityfx\r\nframe_generation=dlss\r\nmotion_vectors=dlss\r\ndlssg_resolution=100\r\ndeep_pipeline=1\r\n"
+    "triple_frame_gen=0\r\ncapture_at_end_frame=1\r\nafw_only=0\r\nsteamvr_separate_queue=1\r\npacing=auto\r\npacing_mode=1\r\n"
+    "[diagnostics]\r\nlogging_enabled=1\r\nmax_file_mb=32\r\n[overlay]\r\nposition=off\r\n"; // as tools/install_render_candidate.py
+
+inline std::wstring ofxrDir(const std::wstring &game) { return win::join(game, L"GoTVR\\OFXR"); }
+inline std::wstring cheekyDir(const std::wstring &game) { return win::join(game, L"CheekyFoveatedDLSS"); }
+
+// ---------------------------------------------------------------- detection
+inline void ofxrJson(json::Writer &w, const std::wstring &game) {
+    std::wstring d = ofxrDir(game), manifest = win::join(d, L"XR_APILAYER_OFXRBridge.json");
+    std::string t, version; json::Value v;
+    if (win::readFile(manifest, t) && json::parse(t, v) && v.get("api_layer")) version = v.get("api_layer")->str("implementation_version");
+    int present = 0; w.key("files").beginArray();
+    for (auto f : kOfxrFiles) { bool ok = win::isFile(win::join(d, win::wide(f))); present += ok; w.beginObject().kv("name", f).kv("present", ok).endObject(); }
+    w.endArray();
+    bool layer = win::isFile(win::join(d, L"XR_APILAYER_XRFrameBridge_diagnostic.dll"));
+    w.kv("installed", layer && win::isFile(manifest)).kv("version", version.empty() ? std::string() : "v" + version)
+     .kv("manifest", win::isFile(manifest)).kvInt("filesPresent", present).kvInt("filesExpected", (long long)(sizeof kOfxrFiles / sizeof *kOfxrFiles))
+     .kv("settings", win::isFile(win::join(d, L"ofxr_bridge.ini"))).kv("dir", win::utf8(d));
+}
+
+inline void cheekyJson(json::Writer &w, const std::wstring &game) {
+    std::wstring d = cheekyDir(game);
+    std::wstring hostDll = win::join(d, L"CheekyFoveatedDLSSHost.dll"), runtimeDll = win::join(d, L"CheekyFoveatedDLSSRuntime.dll");
+    bool installed = win::isFile(hostDll) && win::isFile(runtimeDll);
+    std::string version, status;
+    std::string t; json::Value v;
+    if (win::readFile(win::join(game, L"GoTVR\\cheeky-status.json"), t) && json::parse(t, v)) { version = v.str("version"); status = "from the last game session"; }
+    bool gotvrBuild = installed && fileContains(runtimeDll, "CheekyRuntime_BeginHostAfwV1");
+    bool gotvrNative = gotvrBuild && fileContains(runtimeDll, "host_afw_native_begins");   // afw2: also places the fovea per eye in native stereo
+    std::string loader;
+    for (const wchar_t *l : {L"dxgi.dll", L"version.dll"}) { std::wstring p = win::join(game, l); if (win::isFile(p) && fileContains(p, "Cheeky")) loader = win::utf8(l); }
+    win::FileInfo ri = win::info(runtimeDll);
+    w.kv("installed", installed).kv("version", version).kv("versionSource", status).kv("gotvrAfwBuild", gotvrBuild).kv("gotvrNativeBuild", gotvrNative)
+     .kv("loader", loader).kv("settings", win::isFile(win::join(d, L"CheekyFoveatedDLSS.ini"))).kv("runtimeModified", ri.modified).kv("dir", win::utf8(d));
+}
+
+inline std::string inspect(const std::wstring &game) {
+    json::Writer w; w.beginObject();
+    w.key("ofxr").beginObject(); ofxrJson(w, game); w.endObject();
+    w.key("cheeky").beginObject(); cheekyJson(w, game); w.endObject();
+    w.endObject();
+    return w.text();
+}
+
+// ---------------------------------------------------------------- releases
+struct Asset { std::string tag, name, url, digest; unsigned long long size = 0; };
+inline std::mutex &cacheLock() { static std::mutex m; return m; }
+inline std::map<std::string, std::vector<Asset>> &cache() { static std::map<std::string, std::vector<Asset>> c; return c; }
+
+inline bool assetMatches(const std::string &id, const std::string &name) {
+    std::string n = lowerA(name);
+    if (n.size() < 4 || n.compare(n.size() - 4, 4, ".zip")) return false;
+    if (id == "cheeky") return n.find("standalone") != std::string::npos && n.find("optiscaler") == std::string::npos && n.find("uevr") == std::string::npos;
+    return n.find("ofxr") != std::string::npos && n.find("assetto") == std::string::npos && n.find("source") == std::string::npos && n.find("symbol") == std::string::npos && n.find("pdb") == std::string::npos;
+}
+
+inline std::string releases(const std::string &id, std::string &err) {
+    const Pkg *p = find(id); if (!p) { err = "Unknown companion."; return ""; }
+    std::wstring api = L"https://api.github.com/repos/" + win::wide(p->repo) + (p->pin.empty() ? L"/releases?per_page=15" : L"/releases/tags/" + win::wide(p->pin));
+    net::Result r = net::get(api, L"", 8u << 20);
+    if (!r.ok) { err = p->pin.empty() ? r.error : r.error + " (looking for the pinned release " + p->pin + ")"; return ""; }
+    json::Value v, one;
+    if (!json::parse(r.body, v)) { err = "GitHub returned an unexpected answer."; return ""; }
+    if (!p->pin.empty()) {   // one release object; only it is offered, and only if GitHub still names it by the pinned tag
+        if (v.type != json::Value::Object || v.str("tag_name") != p->pin) { err = "GitHub did not return the pinned release " + p->pin + "."; return ""; }
+        one.type = json::Value::Array; one.a.push_back(v); v = one;
+    }
+    if (v.type != json::Value::Array) { err = "GitHub returned an unexpected answer."; return ""; }
+    std::vector<Asset> found;
+    json::Writer w; w.beginObject().kv("id", id).kv("repo", p->repo).kv("pinned", p->pin).kv("page", "https://github.com/" + p->repo + "/releases").key("releases").beginArray();
+    int listed = 0;
+    for (auto &rel : v.a) {
+        if (rel.boolean("draft")) continue;
+        const json::Value *assets = rel.get("assets");
+        const json::Value *pick = nullptr;
+        if (assets && assets->type == json::Value::Array) for (auto &a : assets->a) if (assetMatches(id, a.str("name"))) { pick = &a; break; }
+        if (!pick) continue;
+        if (!p->pinSha.empty() && lowerA(pick->str("digest")) != "sha256:" + p->pinSha) {   // not the file GoTVR was set up with
+            err = p->name + " " + rel.str("tag_name") + ": GitHub's Standalone ZIP (" + pick->str("name") + ") is not the file GoTVR is pinned to (SHA-256 " + p->pinSha.substr(0, 12) + "...). It may have been re-uploaded or changed, so the launcher will not offer it.";
+            return "";
+        }
+        Asset as; as.tag = rel.str("tag_name"); as.name = pick->str("name"); as.url = pick->str("browser_download_url"); as.digest = pick->str("digest");
+        const json::Value *sz = pick->get("size"); as.size = sz && sz->type == json::Value::Number ? (unsigned long long)sz->n : 0;
+        found.push_back(as);
+        std::string notes = rel.str("body"); if (notes.size() > 6000) notes = notes.substr(0, 6000) + "\n...";
+        w.beginObject().kv("tag", as.tag).kv("title", rel.str("name")).kv("published", rel.str("published_at")).kv("prerelease", rel.boolean("prerelease"))
+         .kv("notes", notes).kv("page", rel.str("html_url")).key("asset").beginObject().kv("name", as.name).kvInt("size", (long long)as.size)
+         .kv("sha256", as.digest.rfind("sha256:", 0) == 0 ? as.digest.substr(7) : std::string()).endObject().endObject();
+        if (++listed >= 6) break;
+    }
+    w.endArray().endObject();
+    { std::lock_guard<std::mutex> g(cacheLock()); cache()[id] = found; }
+    return w.text();
+}
+
+// SHA-256 of the runtime inside the pinned standalone archive, and of the
+// v0.6.3 static GoTVR extension "afw2" built per cheeky-afw/BUILD.txt: the AFW
+// extension plus native stereo (each evaluation's eye and projection place the fovea).
+inline constexpr char kCheekyStockSha[] = "7333ca613afda6770c0433dbaf54de2c324016714ed585555548536ea762509d";
+inline constexpr char kCheekyPatchedSha[] = "29e3a9e733cde730290d3056bc05fd6fe21e53965cd75e81476ec2c9dcc9d39c";
+// Earlier GoTVR builds ("afw1": AFW only). The patch replaces them with afw2:
+// the timestamp-free static build, and the first installed one (two PE timestamps differ).
+inline constexpr char kCheekyAfw1Sha[] = "be8b15fa21f6473b1180adce3ecd7507ff6cf18243a3f5ff24e3465c588f6a60";
+inline constexpr char kCheekyPriorPatchedSha[] = "b89811c43b03574cc11a878f45a0cc64b2a6ff8ef944e972729a6fbce57df4bc";
+inline constexpr wchar_t kCheekyRuntimeRel[] = L"CheekyFoveatedDLSS\\CheekyFoveatedDLSSRuntime.dll";
+inline std::wstring cheekyPatchPayload() {
+    return win::join(win::resDir(), L"cheeky-afw\\CheekyFoveatedDLSSRuntime.dll");
+}
+inline std::string patchCheeky(const std::wstring &game, std::string &err, std::string &code);
+
+// ---------------------------------------------------------------- install
+using Progress = std::function<void(const std::string &phase, unsigned long long got, unsigned long long total)>;
+
+struct Copier {
+    std::wstring backupRoot; std::vector<std::string> written, kept, backedUp; std::string err;
+    bool put(const std::wstring &src, const std::wstring &dst, const std::wstring &backupRel) {
+        std::string a;
+        if (!win::readFile(src, a)) { err = "Cannot read " + win::utf8(src) + "."; return false; }
+        return putBytes(a, dst, backupRel);
+    }
+    bool putBytes(const std::string &a, const std::wstring &dst, const std::wstring &backupRel,
+                  const std::string *expected = nullptr) {
+        std::string b;
+        const bool read = win::readFile(dst, b);
+        if (expected && (!read || b != *expected)) {
+            err = "The installed file changed during verification. Retry after closing other installers.";
+            return false;
+        }
+        if (read && a == b) { kept.push_back(win::utf8(backupRel)); return true; }
+        if (win::isFile(dst)) {
+            std::wstring bk = win::join(backupRoot, backupRel);
+            if (!win::makeDirs(win::parent(bk)) || !CopyFileW(dst.c_str(), bk.c_str(), FALSE)) { err = "Could not back up " + win::utf8(dst) + "; stopped before changing it."; return false; }
+            backedUp.push_back(win::utf8(backupRel));
+        }
+        std::wstring e;
+        if (!win::makeDirs(win::parent(dst)) || !win::writeFileAtomic(dst, a, &e)) { err = "Could not write " + win::utf8(dst) + ": " + win::utf8(e) + "."; return false; }
+        std::string c; if (!win::readFile(dst, c) || c != a) { err = "The copy of " + win::utf8(dst) + " did not verify."; return false; }
+        written.push_back(win::utf8(backupRel));
+        return true;
+    }
+};
+
+inline std::wstring findPrefix(const std::vector<std::wstring> &files, const std::wstring &suffix) {
+    std::wstring ls = suffix; for (auto &c : ls) c = towlower(c);
+    for (auto &f : files) {
+        std::wstring lf = f; for (auto &c : lf) c = towlower(c);
+        if (lf.size() >= ls.size() && lf.compare(lf.size() - ls.size(), ls.size(), ls) == 0 && (lf.size() == ls.size() || lf[lf.size() - ls.size() - 1] == L'\\'))
+            return f.substr(0, f.size() - ls.size());
+    }
+    return L"?";
+}
+
+static std::wstring g_cheekySetup;
+inline std::string installArchive(const std::string &id, const std::string &tag, const std::string &assetName, const std::string &sha,
+                                  const std::wstring &zipPath, const std::wstring &workDir, const std::wstring &game, const Progress &progress, std::string &err); // verified CheekyOpenXRSetup.exe from the last installed release (run only on the player's click)
+
+inline std::string install(const std::string &id, const std::string &tag, const std::wstring &game, bool confirmGotvrBuild, const Progress &progress, std::string &err, std::string &code) {
+    const Pkg *p = find(id); if (!p) { err = "Unknown companion."; return ""; }
+    Asset as; bool have = false;
+    { std::lock_guard<std::mutex> g(cacheLock()); for (auto &a : cache()[id]) if (a.tag == tag) { as = a; have = true; } }
+    if (!have) { err = "Check for releases first."; return ""; }
+    if (!p->pinSha.empty() && lowerA(as.digest) != "sha256:" + p->pinSha) { err = p->name + " " + tag + " is not the file GoTVR is pinned to; nothing was installed."; return ""; }
+    if (!p->pin.empty() && tag != p->pin) { err = p->name + " is pinned to " + p->pin + " for GoTVR; " + tag + " is not installed by this launcher."; return ""; }
+    if (as.digest.rfind("sha256:", 0) != 0 || as.digest.size() != 71) { err = "GitHub does not publish a SHA-256 checksum for " + as.name + ", so the launcher will not install it."; return ""; }
+    if (id == "cheeky" && !confirmGotvrBuild) {
+        std::wstring rtDll = win::join(cheekyDir(game), L"CheekyFoveatedDLSSRuntime.dll");
+        if (win::isFile(rtDll) && fileContains(rtDll, "CheekyRuntime_BeginHostAfwV1")) {
+            code = "confirm"; err = "Your installed Cheeky runtime is the GoTVR build (the eye's projection for AFW and native stereo). The GitHub release does not include that extension."; return "";
+        }
+    }
+    std::wstring safeName; for (wchar_t c : win::wide(as.name)) safeName += (iswalnum(c) || c == L'.' || c == L'-' || c == L'_') ? c : L'_';
+    std::wstring downloads = win::join(win::join(win::knownFolder(FOLDERID_LocalAppData), L"GoTVR\\Launcher"), L"downloads");
+    std::wstring zipPath = win::join(downloads, safeName);
+    progress("download", 0, as.size);
+    net::Result r = net::get(win::wide(as.url), zipPath, 1024ull << 20, [&](unsigned long long g, unsigned long long t) { progress("download", g, t ? t : as.size); });
+    if (!r.ok) { err = r.error; return ""; }
+    progress("verify", 0, 0);
+    if (win::sha256File(zipPath) != as.digest.substr(7)) { DeleteFileW(zipPath.c_str()); err = "The download does not match GitHub's published SHA-256 checksum. Nothing was installed."; return ""; }
+    return installArchive(id, tag, as.name, as.digest.substr(7), zipPath, downloads, game, progress, err);
+}
+
+// Unpack a verified release archive and install it (separate from the download so it is testable offline).
+inline std::string installArchive(const std::string &id, const std::string &tag, const std::string &assetName, const std::string &sha,
+                                  const std::wstring &zipPath, const std::wstring &workDir, const std::wstring &game, const Progress &progress, std::string &err) {
+    Asset as; as.name = assetName;
+    std::wstring stage = win::join(workDir, win::wide(id) + L"-" + win::wide(tag) + L"-" + win::stamp());
+    std::vector<std::wstring> files;
+    progress("unpack", 0, 0);
+    if (!zip::extract(zipPath, stage, files, err)) return "";
+
+    if (win::processRunning(L"GhostOfTsushima.exe") || win::processRunning(L"GoTVRHost.exe")) { err = "Close Ghost of Tsushima before installing."; return ""; }
+    Copier cp; cp.backupRoot = win::join(game, L"GoTVR\\backups\\" + win::wide(id) + L"-" + win::stamp());
+    std::vector<std::string> notes;
+    progress("install", 0, 0);
+
+    if (id == "ofxr") {
+        std::wstring pre = findPrefix(files, L"ofxr\\XR_APILAYER_XRFrameBridge_diagnostic.dll");
+        if (pre == L"?") { err = "This release has no ofxr\\XR_APILAYER_XRFrameBridge_diagnostic.dll; its layout is not one the launcher knows. Nothing was installed."; return ""; }
+        // OFXR ships SHA256SUMS.txt: check every listed file that was unpacked.
+        std::string sums;
+        if (win::readFile(win::join(stage, pre + L"SHA256SUMS.txt"), sums)) {
+            size_t pos = 0; int checked = 0;
+            while (pos < sums.size()) {
+                size_t e = sums.find('\n', pos); if (e == std::string::npos) e = sums.size();
+                std::string line = sums.substr(pos, e - pos); pos = e + 1;
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line.size() < 66) continue;
+                std::string h = lowerA(line.substr(0, 64)), f = line.substr(64);
+                while (!f.empty() && (f[0] == ' ' || f[0] == '*')) f.erase(0, 1);
+                if (!zip::safeName(f)) continue;
+                std::wstring wf = win::wide(f); for (auto &c : wf) if (c == L'/') c = L'\\';
+                std::wstring full = win::join(stage, pre + wf);
+                if (!win::isFile(full)) continue;
+                if (win::sha256File(full) != h) { err = "OFXR's own checksum list does not match " + f + ". Nothing was installed."; return ""; }
+                ++checked;
+            }
+            notes.push_back("OFXR SHA256SUMS.txt: " + std::to_string(checked) + " files checked");
+        }
+        std::wstring src = win::join(stage, pre + L"ofxr"), dst = ofxrDir(game);
+        std::vector<std::wstring> ofxrFiles; win::listFiles(src, L"", ofxrFiles);
+        for (auto &f : ofxrFiles) {
+            if (f.find(L'\\') != std::wstring::npos) continue; // the runtime folder is flat
+            std::wstring lf = f; for (auto &c : lf) c = towlower(c);
+            if (lf.size() < 4 || lf.compare(lf.size() - 4, 4, L".dll")) continue; // runtime DLLs only; never settings or logs
+            if (!cp.put(win::join(src, f), win::join(dst, f), L"GoTVR\\OFXR\\" + f)) { err = cp.err; return ""; }
+        }
+        // GoTVR's private explicit manifest (GoTVRHost requests it by path; no global registration).
+        std::string ver = tag; size_t vp = lowerA(as.name).rfind("-v");
+        if (vp != std::string::npos) { std::string n; for (size_t i = vp + 2; i < as.name.size() && isdigit((unsigned char)as.name[i]); ++i) n += as.name[i]; if (!n.empty()) ver = n; }
+        json::Writer m; m.beginObject().kv("file_format_version", "1.0.0").key("api_layer").beginObject().kv("name", "XR_APILAYER_OFXRBridge")
+            .kv("library_path", ".\\XR_APILAYER_XRFrameBridge_diagnostic.dll").kv("api_version", "1.0").kv("implementation_version", ver)
+            .kv("description", "GoTVR private explicit OFXR Bridge (" + as.name + ")").endObject().endObject();
+        std::wstring mtmp = win::join(stage, L"XR_APILAYER_OFXRBridge.json");
+        win::writeFileAtomic(mtmp, m.text());
+        if (!cp.put(mtmp, win::join(dst, L"XR_APILAYER_OFXRBridge.json"), L"GoTVR\\OFXR\\XR_APILAYER_OFXRBridge.json")) { err = cp.err; return ""; }
+        for (const wchar_t *s : {L"ofxr_bridge.ini", L"profiles\\ofxr-bridge.ini"}) {
+            std::wstring sp = win::join(dst, s);
+            if (win::isFile(sp)) { notes.push_back(win::utf8(s) + " kept as it is"); continue; }
+            win::makeDirs(win::parent(sp)); win::writeFileAtomic(sp, kOfxrSettings); cp.written.push_back("GoTVR\\OFXR\\" + win::utf8(s) + " (new)");
+        }
+    } else {
+        std::wstring pre = findPrefix(files, L"CheekyFoveatedDLSS\\CheekyFoveatedDLSSHost.dll");
+        if (pre == L"?") { err = "This release has no CheekyFoveatedDLSS\\CheekyFoveatedDLSSHost.dll; its layout is not one the launcher knows. Nothing was installed."; return ""; }
+        std::wstring src = win::join(stage, pre + L"CheekyFoveatedDLSS"), dst = cheekyDir(game);
+        std::vector<std::wstring> cf; win::listFiles(src, L"", cf);
+        for (auto &f : cf) {
+            std::wstring lf = f; for (auto &c : lf) c = towlower(c);
+            std::wstring d = win::join(dst, f);
+            if (lf == L"cheekyfoveateddlss.ini" && win::isFile(d)) { notes.push_back("CheekyFoveatedDLSS.ini kept as it is"); continue; }
+            if (lf.rfind(L"vulkan\\", 0) == 0 && win::isFile(d)) { notes.push_back("Vulkan\\" + win::utf8(f.substr(7)) + " kept (Cheeky: preserve CheekyFoveatedDLSS\\Vulkan)"); continue; }
+            if (lf.size() > 4 && (!lf.compare(lf.size() - 4, 4, L".log"))) continue;
+            if (!cp.put(win::join(src, f), d, L"CheekyFoveatedDLSS\\" + f)) { err = cp.err; return ""; }
+        }
+        // Loaders: GoTVR starts Cheeky through its host API, so none is added. An existing Cheeky loader is updated; another mod's is never touched.
+        for (const wchar_t *l : {L"dxgi.dll", L"version.dll", L"CheekyVulkanLayer.dll"}) {
+            std::wstring s = win::join(stage, pre + l), d = win::join(game, l);
+            if (!win::isFile(s)) continue;
+            if (!win::isFile(d)) continue;
+            if (!fileContains(d, "Cheeky")) { notes.push_back(win::utf8(l) + " in the game folder belongs to another mod; left alone"); continue; }
+            if (!cp.put(s, d, l)) { err = cp.err; return ""; }
+        }
+        std::wstring setup = win::join(stage, pre + L"OpenXR\\CheekyOpenXRSetup.exe");
+        if (win::isFile(setup)) { g_cheekySetup = setup; notes.push_back("Cheeky's OpenXR layer installer is ready to run from the launcher"); }
+    }
+    std::string patchBackup;
+    if (id == "cheeky" && tag == find("cheeky")->pin && sha == find("cheeky")->pinSha
+        && win::isFile(cheekyPatchPayload())) {
+        std::string patchError, patchCode;
+        auto result = patchCheeky(game, patchError, patchCode);
+        if (result.empty()) notes.push_back(patchError);
+        else {
+            json::Value receipt;
+            if (json::parse(result, receipt)) patchBackup = receipt.str("backupDir");
+            notes.push_back("The verified GoTVR runtime (AFW and native stereo) was installed.");
+        }
+    }
+    json::Writer w; w.beginObject().kv("id", id).kv("tag", tag).kv("asset", as.name).kv("sha256", sha)
+        .kv("backupDir", cp.backedUp.empty() ? std::string() : win::utf8(cp.backupRoot)).kv("patchBackupDir", patchBackup).kv("cheekySetupReady", id == "cheeky" && !g_cheekySetup.empty());
+    w.key("written").beginArray(); for (auto &s : cp.written) w.str(s); w.endArray();
+    w.key("unchanged").beginArray(); for (auto &s : cp.kept) w.str(s); w.endArray();
+    w.key("backedUp").beginArray(); for (auto &s : cp.backedUp) w.str(s); w.endArray();
+    w.key("notes").beginArray(); for (auto &s : notes) w.str(s); w.endArray();
+    w.key("state").beginObject(); if (id == "ofxr") ofxrJson(w, game); else cheekyJson(w, game); w.endObject();
+    w.endObject();
+    return w.text();
+}
+
+// Restore the most recent backup set of a companion (files that were replaced by the launcher).
+inline std::string restore(const std::string &id, const std::wstring &game, std::string &err) {
+    if (win::processRunning(L"GhostOfTsushima.exe") || win::processRunning(L"GoTVRHost.exe")) { err = "Close Ghost of Tsushima before restoring."; return ""; }
+    std::wstring root = win::join(game, L"GoTVR\\backups");
+    WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(win::join(root, win::wide(id) + L"-*").c_str(), &fd);
+    std::wstring latest;
+    if (h != INVALID_HANDLE_VALUE) { do { if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && std::wstring(fd.cFileName) > latest) latest = fd.cFileName; } while (FindNextFileW(h, &fd)); FindClose(h); }
+    if (latest.empty()) { err = "There is no launcher backup of this companion to restore."; return ""; }
+    std::wstring dir = win::join(root, latest);
+    std::vector<std::wstring> files; win::listFiles(dir, L"", files);
+    Copier cp; cp.backupRoot = win::join(root, L"undo-restore-" + win::wide(id) + L"-" + win::stamp());
+    for (auto &f : files) if (!cp.put(win::join(dir, f), win::join(game, f), f)) { err = cp.err; return ""; }
+    json::Writer w; w.beginObject().kv("restoredFrom", win::utf8(dir));
+    w.key("written").beginArray(); for (auto &s : cp.written) w.str(s); w.endArray();
+    w.key("state").beginObject(); if (id == "ofxr") ofxrJson(w, game); else cheekyJson(w, game); w.endObject();
+    w.endObject();
+    return w.text();
+}
+
+// ---------------------------------------------------------------- Cheeky AFW patch
+inline std::string patchCheekyFrom(const std::wstring &game, const std::wstring &payload,
+                                   std::string &err, std::string &code) {
+    if (win::processRunning(L"GhostOfTsushima.exe") || win::processRunning(L"GoTVRHost.exe")) {
+        code = "running"; err = "Close Ghost of Tsushima before patching Cheeky."; return "";
+    }
+    const auto dest = win::join(game, kCheekyRuntimeRel);
+    std::string original;
+    if (!win::readFile(dest, original)) {
+        code = "missing"; err = "Install the pinned Cheeky v0.6.3 package first."; return "";
+    }
+    const auto hash = win::sha256(original);
+    Copier cp;
+    if (hash != kCheekyPatchedSha) {   // stock v0.6.3 or an earlier GoTVR build (afw1: AFW only) -> afw2
+        if (hash != kCheekyStockSha && hash != kCheekyAfw1Sha && hash != kCheekyPriorPatchedSha) {
+            code = "version"; err = "This Cheeky runtime does not match the pinned v0.6.3 package."; return "";
+        }
+        std::string patched;
+        if (!win::readFile(payload, patched) || win::sha256(patched) != kCheekyPatchedSha) {
+            code = "payload"; err = "The verified GoTVR Cheeky runtime (AFW and native stereo) is missing or damaged."; return "";
+        }
+        if (win::processRunning(L"GhostOfTsushima.exe") || win::processRunning(L"GoTVRHost.exe")) {
+            code = "running"; err = "Close Ghost of Tsushima before patching Cheeky."; return "";
+        }
+        cp.backupRoot = win::join(game, L"GoTVR\\backups\\cheeky-" + win::stamp()
+                                  + L"-afw-" + std::to_wstring(GetTickCount64()));
+        if (!cp.putBytes(patched, dest, kCheekyRuntimeRel, &original)) {
+            code = "write"; err = cp.err;
+            if (!cp.backedUp.empty()) err += " Original backup: " + win::utf8(cp.backupRoot);
+            return "";
+        }
+    }
+    json::Writer w;
+    w.beginObject().kv("backupDir", cp.backedUp.empty() ? std::string() : win::utf8(cp.backupRoot));
+    w.key("written").beginArray(); for (auto &file : cp.written) w.str(file); w.endArray();
+    w.key("state").beginObject(); cheekyJson(w, game); w.endObject();
+    w.endObject();
+    return w.text();
+}
+
+inline std::string patchCheeky(const std::wstring &game, std::string &err, std::string &code) {
+    return patchCheekyFrom(game, cheekyPatchPayload(), err, code);
+}
+
+inline std::string runCheekySetup(std::string &err) {
+    if (g_cheekySetup.empty() || !win::isFile(g_cheekySetup)) { err = "Install or update Cheeky from GitHub in this launcher session first; its verified OpenXR installer is then run from here."; return ""; }
+    HINSTANCE r = ShellExecuteW(nullptr, L"open", g_cheekySetup.c_str(), nullptr, win::parent(g_cheekySetup).c_str(), SW_SHOWNORMAL);
+    if ((INT_PTR)r <= 32) { err = "Windows did not start the Cheeky OpenXR installer."; return ""; }
+    json::Writer w; w.beginObject().kv("started", true).endObject(); return w.text();
+}
+
+} // namespace comp

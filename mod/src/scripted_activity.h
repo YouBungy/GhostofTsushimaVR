@@ -1,0 +1,123 @@
+#pragma once
+#include <cstdint>
+#include <cmath>
+#include <cstring>
+namespace scripted_activity {
+enum Kind { None, Cutscene, Bamboo, Haiku, Clash };
+constexpr uint64_t haikuStart=0x36acf4b00df4fafcULL;
+constexpr uint64_t bambooStart=0xa79e8259d4035073ULL,bambooRound=0xa0f3b03604654264ULL;
+constexpr uint64_t clashHero=0xa9ab2a9dfdfa1978ULL,clashEnemy=0x2102e0d22d5dca56ULL;
+struct Member {int key=0;uintptr_t actor=0;};
+struct Action {uintptr_t actor=0,object=0;uint64_t id=0;uint32_t frame=0;uint64_t time=0,serial=0;};
+struct Observation {uintptr_t hero=0,scene=0;bool valid=false,alive=false;Member members[8]{};int count=0;uintptr_t combatPartner=0;uint64_t time=0;bool standoff=false;};
+struct State {
+    Action actions[256]{};uintptr_t hero=0;Kind kind=None;Member held{};
+    uint64_t sequence=0,evictions=0;Action pairedHero{};Member pairedMember{};
+    bool live(const Action &a)const{for(const auto &x:actions)if(a.object&&x.object==a.object&&x.serial==a.serial)return true;return false;}
+    void clearPair(){pairedHero={};pairedMember={};}
+    void launch(uintptr_t actor,uintptr_t object,uint64_t id,uint32_t frame=0,uint64_t time=0) {
+        if(!actor||!object)return;
+        if(actor==hero && id==clashHero){kind=None;held={};}
+        // Reused native object addresses must not inherit old ownership.
+        for(auto &a:actions)if(a.object==object)a={};
+        Action *slot=nullptr;
+        for(auto &a:actions)if(!a.object){slot=&a;break;}
+        if(!slot){slot=&actions[0];for(auto &a:actions)if(a.serial<slot->serial)slot=&a;++evictions;}
+        *slot={actor,object,id,frame,time,++sequence};
+    }
+    void stop(uintptr_t object){for(auto &a:actions)if(a.object==object)a={};}
+    bool has(uintptr_t actor,uint64_t id)const{for(const auto &a:actions)if(a.actor==actor&&a.id==id)return true;return false;}
+    Kind observe(const Observation &o) {
+        // A torn read cannot prove an exit. Publish no ownership for this tick,
+        // but retain the occurrence so the next valid snapshot can resolve it.
+        if(!o.valid)return None;
+        if(!o.alive || !o.hero || o.count<0 || o.count>8){kind=None;held={};clearPair();if(o.valid&&!o.alive)for(auto &a:actions)a={};return kind;}
+        if(hero && hero!=o.hero){kind=None;held={};clearPair();for(auto &a:actions)if(a.actor==hero)a={};}
+        hero=o.hero;
+        bool retained=false;for(int i=0;i<o.count;i++)retained|=o.members[i].actor==held.actor && o.members[i].key==held.key;
+        if((kind==Bamboo||kind==Haiku) && held.actor && retained)return kind;
+        const Member priorClash=kind==Clash?held:Member{};
+        kind=None;held={};
+        for(int i=0;i<o.count;i++){
+            const auto m=o.members[i];if(!m.actor)continue;
+            // Recorded skippable scene registration belongs to this hero's
+            // native scene member (embedded registration at +0x930), not bars.
+            if(o.scene && o.scene>m.actor && o.scene-m.actor==0x930){clearPair();kind=Cutscene;held=m;return kind;}
+        }
+        // Content-independent native paired-combat ownership. Do not infer
+        // hostility from proximity or from a pairing resource's address.
+        bool samePair=false;
+        for(int i=0;i<o.count;i++)samePair|=o.members[i].actor==pairedMember.actor&&o.members[i].key==pairedMember.key;
+        if(pairedHero.object) {
+            if(!o.scene&&!o.standoff && (samePair || (o.count==0&&live(pairedHero)))) {
+                kind=Clash;held=pairedMember;return kind;
+            }
+            clearPair();
+        }
+        if(!o.scene&&!o.standoff&&o.count==1&&o.combatPartner&&o.members[0].actor==o.combatPartner) {
+            Action newest{};
+            for(const auto &h:actions)if(h.actor==hero&&h.time&&o.time>=h.time&&o.time-h.time<=1500) {
+                for(const auto &e:actions)if(e.actor==o.combatPartner&&e.time&&e.frame==h.frame) {
+                    const auto gap=h.time>e.time?h.time-e.time:e.time-h.time;
+                    if(gap<=50&&h.serial>newest.serial)newest=h;
+                }
+            }
+            if(newest.object){pairedHero=newest;pairedMember=o.members[0];kind=Clash;held=pairedMember;return kind;}
+        }
+        // Jin's recorded bind animation owns the body before membership is
+        // published and through its recovery tail. Facing requires the paired
+        // opponent's matching action, never an arbitrary nearby actor.
+        if(!o.scene&&!o.standoff&&has(hero,clashHero)) {
+            kind=Clash;held=priorClash;
+            if(o.count==1&&has(o.members[0].actor,clashEnemy))held=o.members[0];
+            return kind;
+        }
+        if(o.count==1 && o.members[0].actor) {
+            if(has(hero,haikuStart))kind=Haiku;
+            else if(has(hero,bambooStart)||has(hero,bambooRound))kind=Bamboo;
+            if(kind!=None)held=o.members[0];
+        }
+        return kind;
+    }
+};
+enum Profile { FaceXY, IndexAB, FramePad, VivePad, WmrPad, Simple };
+inline Profile profile(const char *p){
+    if(strstr(p,"/index_controller"))return IndexAB;
+    if(strstr(p,"/frame_controller_valve"))return FramePad;
+    if(strstr(p,"/vive_controller"))return VivePad;
+    if(strstr(p,"/motion_controller"))return WmrPad;
+    if(strstr(p,"/simple_controller"))return Simple;
+    return FaceXY;
+}
+inline const char *prompt(Profile p,int button) {
+    if(button==0)return p==VivePad||p==WmrPad?"A / Cross: right pad":p==Simple?"A / Cross: right select":"A / Cross: right A";
+    if(button==1)return p==VivePad||p==WmrPad?"B / Circle: right menu":p==Simple?"B: bind secondary button":"B / Circle: right B";
+    if(button==2)return p==FramePad?"X / Square: left D-pad down":p==VivePad||p==WmrPad?"X / Square: left pad":p==IndexAB?"X / Square: left A":p==Simple?"X / Square: left select":"X / Square: left X";
+    return p==FramePad?"Y / Triangle: left D-pad up":p==VivePad||p==WmrPad?"Y / Triangle: left menu":p==IndexAB?"Y / Triangle: left B":p==Simple?"Y: bind secondary button":"Y / Triangle: left Y";
+}
+// Quarantine controls held across either ownership boundary until released.
+struct InputGate {
+    bool previous=false;uint32_t blocked[2]{};bool trigger[2]{},grip[2]{};
+    bool transition(bool active){bool changed=active!=previous;previous=active;return changed;}
+    void filter(int hand,bool changed,uint32_t &buttons,float &t,float &g) {
+        if(changed){blocked[hand]|=buttons;trigger[hand]=t>.15f;grip[hand]=g>.15f;}
+        blocked[hand]&=buttons;buttons&=~blocked[hand];
+        if(t<.15f)trigger[hand]=false;if(g<.15f)grip[hand]=false;
+        if(trigger[hand])t=0;if(grip[hand])g=0;
+    }
+};
+inline bool nativeBody(int kind){return kind==Bamboo||kind==Haiku||kind==Clash;}
+inline float wrap(float a){while(a>180)a-=360;while(a<-180)a+=360;return a;}
+inline float gazeAxis(float error) {
+    if(!std::isfinite(error)||fabsf(error)<1.5f)return 0;
+    return copysignf(fminf(.65f,fmaxf(.10f,fabsf(error)/24.f)),error);
+}
+// One entry tween, never continuously fighting free headset movement.
+struct Facing {
+    bool active=false;float remaining=0,elapsed=0,last=0,duration=.65f;
+    void begin(float difference){if(!std::isfinite(difference)){active=false;return;}remaining=wrap(difference);duration=fmaxf(.65f,fabsf(remaining)*1.5f/120.f);elapsed=last=0;active=true;}
+    float step(float dt){if(!active||!std::isfinite(dt)||dt<=0)return 0;
+        elapsed=fminf(duration,elapsed+fminf(dt,.05f));const float t=elapsed/duration,k=t*t*(3-2*t);
+        const float delta=remaining*(k-last);last=k;if(t>=1)active=false;return delta;}
+};
+}

@@ -1,0 +1,96 @@
+# Building from a clean checkout
+
+Builds do not launch or install the game. All outputs are ignored. The small MinHook
+source and OpenXR headers are included under `deps/`, with their licenses. Neither
+Windows game binaries nor third-party runtime programs are committed.
+
+## Mod and host
+
+On Windows install an x64 llvm-mingw toolchain and Python 3, then run:
+
+```text
+python tools/build.py --compiler "C:/toolchains/llvm-mingw/bin"
+```
+
+On Linux/WSL install MinGW-w64, then run:
+
+```sh
+sh mod/build.sh
+# Or: python3 tools/build.py
+```
+
+Both produce `mod/build/xinput1_4.dll` and `mod/build/GoTVRHost.exe`. `MH` overrides
+`deps/minhook`; `OXR` overrides `deps/openxr/include`. The shell build also accepts
+`CC`, `CXX` and `STRIP`. The Python build accepts `--output` and compiler overrides.
+Checked-in AFW shader bytecode allows builds without a Windows shader compiler;
+when changing shader source regenerate it using `tools/build_afw_shaders.py` on Windows.
+
+## Launcher
+
+On Windows, build the production launcher and run isolated fixture tests with:
+
+```text
+python tools/build_launcher.py --compiler "C:/toolchains/llvm-mingw/bin" --tests
+```
+
+For a release, build the single-file launcher - one `GoTVRLauncher.exe` with the UI, the
+WebView2 loader, the mod and the Cheeky patch inside (it unpacks them on first start):
+
+```text
+python tools/build_launcher.py --compiler "C:/toolchains/llvm-mingw/bin" --payload <mod build dir> --cheeky-runtime <verified runtime> --single-exe <out>/GoTVRLauncher.exe
+```
+
+`--payload` is a directory with `xinput1_4.dll` and `GoTVR/GoTVRHost.exe` (plus
+`GoTVR/openxr_loader.dll` and `GoTVR/fonts/` when present). Attach the resulting exe to a
+GitHub release; executables are never committed to the repository. Releases are normally
+built and published by the workflow on every push to `main`: see `docs/RELEASES.md`
+(`tools/ci_release.sh` does the whole build on Linux, including the pinned downloads).
+
+This packages `launcher/ui/`, the current production UI. The older `ui-kit/` copy
+is not the launcher build input. Tests use fake game folders, isolated launcher
+state and a temporary test registry key; they do not change game settings.
+
+Install Python 3 and MinGW-w64 (or set `CXX`/`WINDRES` to llvm-mingw equivalents).
+Fetch the pinned WebView2 loader, verified against its package SHA-256:
+
+```sh
+python tools/fetch_webview2.py
+sh launcher/build.sh
+```
+
+The loader is ignored, never committed. Its license remains beside it. See
+`launcher/third_party/webview2/README.md`. Output is `launcher/dist/GoTVRLauncher/`.
+To package a matching mod pair, set `PAYLOAD` to a directory containing
+`xinput1_4.dll` and `GoTVR/GoTVRHost.exe`; optional runtime files are described in
+the launcher build script. Use absolute payload paths when invoking from elsewhere.
+
+An OpenXR loader is a runtime dependency, not a compile-time dependency: obtain an
+x64 loader from the official Khronos OpenXR-SDK release/build, or your runtime's
+supported distribution. Keep its license. Install it as `<GAME_DIR>/GoTVR/openxr_loader.dll`.
+The user's chosen OpenXR runtime must also be installed and active. Optional Cheeky/OFXR
+integrations require their own compatible runtime components; source adapters alone
+are not those programs. Do not redistribute arbitrary copies from a game folder.
+
+## Optional tests
+
+`tools/build_combat_checks.py --compiler <llvm-mingw-bin> --deps deps` builds and runs
+isolated checks without launching the game. The optional game-backed quick-test wrapper
+`sh tools/qt.sh <test-names>` additionally requires Wine and `GOTVR_TEST_GAME_EXE`
+set to the Windows/Wine path of an authorized local executable. It builds its own
+MinHook objects and test runner. The AFW GPU harness documents its Linux/Wine dependencies
+in `tools/afwscore/gpuharness.sh`; running a simulator requires separate authorization.
+
+## Publication
+
+Run `sh tools/check_publish.sh --all` to scan every indexed file, and
+`sh tools/install_hooks.sh` to install the pre-push guard. New files must be staged
+before checking. The gate checks the proposed tree, not ignored private evidence.
+Old public history needs a separately approved rewrite; a clean tip does not erase it.
+Publish compiled artifacts through a separately authorized GitHub Release with matching
+commit identification and MD5 checksums, not as tracked files.
+
+The optional `python tools/build_afw_row_checks.py --compiler <clang++.exe>`
+checks wide foreground occluders against the actual AFW shader on a D3D11 GPU.
+It verifies that background-only row continuation repairs otherwise black pixels,
+preserves valid samples and agrees with the CPU reference. It opens no game or
+VR session; it does not establish headset acceptance or game-scene performance.

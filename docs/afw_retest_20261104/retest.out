@@ -1,0 +1,904 @@
+start 15:57:55.94 
+afwcap_8.bin: host 1832, 2816x2816 fmt 28, mode 4, afwOn 0, fixed eye 0, 4 images, 2 references
+  img 0: eye 0 frame 23056 fence 22765 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p -0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  img 1: eye 0 frame 23058 fence 22767 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p -0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  img 2: eye 1 frame 23058 fence 22768 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p 0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  img 3: eye 1 frame 23056 fence 22766 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p 0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  ref 0: dst eye 0 A img 2 B img 0 T img 1 | A-D 64.0 mm 0.00 deg | B-D 0.0 mm 0.00 deg
+  ref 1: dst eye 1 A img 1 B img 3 T img 2 | A-D 64.0 mm 0.00 deg | B-D 0.0 mm 0.00 deg
+GHOST SCORE (0 references): GPU near 0.000 edge 0.000 all 0.000 (floor 0.000) | CPU near 0.000 edge 0.000 all 0.000 (floor 0.000) | CPU-GPU agreement min 100.000 %
+afwcap_10.bin: host 1832, 2816x2816 fmt 28, mode 4, afwOn 0, fixed eye 0, 4 images, 2 references
+  img 0: eye 0 frame 14347 fence 14344 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p -0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  img 1: eye 0 frame 14349 fence 14346 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p -0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  img 2: eye 1 frame 14347 fence 14345 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p 0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  img 3: eye 1 frame 14349 fence 14347 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p 0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  ref 0: dst eye 0 A img 3 B img 0 T img 1 | A-D 64.0 mm 0.00 deg | B-D 0.0 mm 0.00 deg
+  ref 1: dst eye 1 A img 1 B img 2 T img 3 | A-D 64.0 mm 0.00 deg | B-D 0.0 mm 0.00 deg
+GHOST SCORE (0 references): GPU near 0.000 edge 0.000 all 0.000 (floor 0.000) | CPU near 0.000 edge 0.000 all 0.000 (floor 0.000) | CPU-GPU agreement min 100.000 %
+afwcap_11.bin: host 1832, 2816x2816 fmt 28, mode 4, afwOn 0, fixed eye 0, 4 images, 2 references
+  img 0: eye 0 frame 16841 fence 16056 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p -0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  img 1: eye 0 frame 16843 fence 16058 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p -0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  img 2: eye 1 frame 16841 fence 16057 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p 0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  img 3: eye 1 frame 16843 fence 16059 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p 0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  ref 0: dst eye 0 A img 3 B img 0 T img 1 | A-D 64.0 mm 0.00 deg | B-D 0.0 mm 0.00 deg
+  ref 1: dst eye 1 A img 1 B img 2 T img 3 | A-D 64.0 mm 0.00 deg | B-D 0.0 mm 0.00 deg
+GHOST SCORE (0 references): GPU near 0.000 edge 0.000 all 0.000 (floor 0.000) | CPU near 0.000 edge 0.000 all 0.000 (floor 0.000) | CPU-GPU agreement min 100.000 %
+afwcap_12.bin: host 1832, 2816x2816 fmt 28, mode 4, afwOn 0, fixed eye 0, 4 images, 2 references
+  img 0: eye 0 frame 19531 fence 17974 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p -0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  img 1: eye 0 frame 19533 fence 17976 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p -0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  img 2: eye 1 frame 19531 fence 17975 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p 0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  img 3: eye 1 frame 19533 fence 17977 depth 1880x1880 near 0.100 flags 0 ok 1
+    pose p 0.0320 1.7000 0.0000 q 0.0000 0.0000 0.0000 1.0000 mvSpan 1
+  ref 0: dst eye 0 A img 3 B img 0 T img 1 | A-D 64.0 mm 0.00 deg | B-D 0.0 mm 0.00 deg
+  ref 1: dst eye 1 A img 1 B img 2 T img 3 | A-D 64.0 mm 0.00 deg | B-D 0.0 mm 0.00 deg
+GHOST SCORE (0 references): GPU near 0.000 edge 0.000 all 0.000 (floor 0.000) | CPU near 0.000 edge 0.000 all 0.000 (floor 0.000) | CPU-GPU agreement min 100.000 %
+=== VERIFY afwcap_8.bin 
+    CPU vs GPU: 99.194 % of pixels within 3 LSB (97.526 % within 1), mean |diff| 0.1195 LSB; mismatches by source A/B/stretch/Bunwarped/trans: 45489/6084/0/0/12313 of 5437977/1622120/442368/0/427391
+    ghost GPU: near 42.612 (969394 px)  edge 8.477 (2698458 px)  all 10.684  | floor 4.941 (far, off the edges)
+    ghost CPU: near 42.643  edge 8.501  all 10.695  | floor 4.939
+    CPU vs GPU: 98.998 % of pixels within 3 LSB (97.531 % within 1), mean |diff| 0.1163 LSB; mismatches by source A/B/stretch/Bunwarped/trans: 42350/8596/0/0/28477 of 5471448/1677641/491520/0/289247
+    ghost GPU: near 40.375 (1000176 px)  edge 9.059 (2977846 px)  all 12.085  | floor 7.436 (far, off the edges)
+    ghost CPU: near 40.323  edge 9.063  all 12.078  | floor 7.431
+=== VERIFY afwcap_10.bin 
+    CPU vs GPU: 98.257 % of pixels within 3 LSB (96.479 % within 1), mean |diff| 0.1598 LSB; mismatches by source A/B/stretch/Bunwarped/trans: 67661/25901/602/0/44082 of 5012874/2144183/376832/0/395967
+    ghost GPU: near 6.953 (2124912 px)  edge 6.219 (2624913 px)  all 5.188  | floor 3.169 (far, off the edges)
+    ghost CPU: near 6.899  edge 6.177  all 5.161  | floor 3.167
+    CPU vs GPU: 98.576 % of pixels within 3 LSB (97.023 % within 1), mean |diff| 0.1500 LSB; mismatches by source A/B/stretch/Bunwarped/trans: 75613/19765/0/0/17517 of 5086219/1845388/507904/0/490345
+    ghost GPU: near 5.913 (2243087 px)  edge 6.149 (2619696 px)  all 5.358  | floor 4.345 (far, off the edges)
+    ghost CPU: near 5.879  edge 6.099  all 5.332  | floor 4.342
+=== VERIFY afwcap_11.bin 
+    CPU vs GPU: 98.254 % of pixels within 3 LSB (96.476 % within 1), mean |diff| 0.1652 LSB; mismatches by source A/B/stretch/Bunwarped/trans: 67341/27701/1058/0/42363 of 4984011/2133763/376832/0/435250
+    ghost GPU: near 7.394 (2129353 px)  edge 6.086 (2634865 px)  all 5.271  | floor 3.245 (far, off the edges)
+    ghost CPU: near 7.332  edge 6.037  all 5.240  | floor 3.241
+    CPU vs GPU: 98.438 % of pixels within 3 LSB (96.742 % within 1), mean |diff| 0.1652 LSB; mismatches by source A/B/stretch/Bunwarped/trans: 75180/17303/0/0/31364 of 5054354/1838329/524288/0/512885
+    ghost GPU: near 5.795 (2244708 px)  edge 5.619 (2617257 px)  all 5.947  | floor 6.289 (far, off the edges)
+    ghost CPU: near 5.776  edge 5.557  all 5.918  | floor 6.279
+=== VERIFY afwcap_12.bin 
+    CPU vs GPU: 99.244 % of pixels within 3 LSB (98.038 % within 1), mean |diff| 0.1105 LSB; mismatches by source A/B/stretch/Bunwarped/trans: 43953/3856/0/0/12126 of 5376886/1709931/425984/0/417055
+    ghost GPU: near 28.828 (1002895 px)  edge 4.779 (2367938 px)  all 8.103  | floor 5.363 (far, off the edges)
+    ghost CPU: near 28.825  edge 4.762  all 8.095  | floor 5.359
+    CPU vs GPU: 98.770 % of pixels within 3 LSB (96.617 % within 1), mean |diff| 0.1555 LSB; mismatches by source A/B/stretch/Bunwarped/trans: 40264/2710/0/0/54568 of 5377273/1458281/491520/0/602782
+    ghost GPU: near 38.774 (1024926 px)  edge 5.875 (2157114 px)  all 11.886  | floor 8.989 (far, off the edges)
+    ghost CPU: near 38.758  edge 5.851  all 11.892  | floor 9.012
+=== B0_base afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 91.78 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 45.742  edge 8.797  all 11.691  | floor 5.893
+    ghost CPU+temporal: near 28.329  edge 9.195  all 9.119  | floor 4.994   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2356661, moved 2438275; pixels taken 1199271: holes 728652, near 470619)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 93.52 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 42.196  edge 9.274  all 12.585  | floor 7.817
+    ghost CPU+temporal: near 31.860  edge 9.181  all 9.773  | floor 4.868   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2174701, moved 2367031; pixels taken 945924: holes 685431, near 260493)
+=== B0_base afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 92.54 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.490  edge 7.453  all 5.930  | floor 4.219
+    ghost CPU+temporal: near 0.647  edge 7.294  all 4.350  | floor 4.212   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1382489, moved 92511; pixels taken 2139332: holes 456893, near 1682439)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 92.08 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 7.076  all 6.024  | floor 5.228
+    ghost CPU+temporal: near 1.304  edge 6.961  all 4.632  | floor 4.937   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1358799, moved 101588; pixels taken 2203333: holes 564540, near 1638793)
+=== B0_base afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 91.81 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.798  edge 7.486  all 6.176  | floor 4.628
+    ghost CPU+temporal: near 0.841  edge 7.360  all 4.584  | floor 4.639   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1300618, moved 18454; pixels taken 2141057: holes 430617, near 1710440)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 91.83 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.733  edge 6.705  all 6.769  | floor 7.454
+    ghost CPU+temporal: near 1.069  edge 6.426  all 4.798  | floor 5.937   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1358026, moved 99773; pixels taken 2215666: holes 564548, near 1651118)
+=== B0_base afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 94.55 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 30.682  edge 5.029  all 8.596  | floor 5.712
+    ghost CPU+temporal: near 4.591  edge 4.621  all 4.740  | floor 4.824   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2169147, moved 2061348; pixels taken 1123363: holes 602607, near 520756)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 92.14 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 41.648  edge 6.386  all 13.142  | floor 10.247
+    ghost CPU+temporal: near 35.863  edge 5.538  all 9.342  | floor 5.510   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2327215, moved 2503775; pixels taken 1156411: holes 878004, near 278407)
+=== B0+pyr afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 95.10 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 44.054  edge 8.662  all 11.217  | floor 5.488
+    ghost CPU+temporal: near 28.259  edge 9.175  all 9.100  | floor 4.987   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2356661, moved 2438275; pixels taken 1199271: holes 728652, near 470619)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 95.51 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 41.755  edge 9.225  all 12.367  | floor 7.527
+    ghost CPU+temporal: near 31.389  edge 9.164  all 9.703  | floor 4.862   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2174701, moved 2367031; pixels taken 945924: holes 685431, near 260493)
+=== B0+pyr afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 93.85 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.733  edge 7.298  all 5.908  | floor 4.149
+    ghost CPU+temporal: near 0.647  edge 7.151  all 4.274  | floor 4.144   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1382489, moved 92511; pixels taken 2139332: holes 456893, near 1682439)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 94.85 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.789  edge 7.074  all 5.949  | floor 5.109
+    ghost CPU+temporal: near 1.304  edge 6.907  all 4.470  | floor 4.587   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1358799, moved 101588; pixels taken 2203333: holes 564540, near 1638793)
+=== B0+pyr afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 92.73 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.455  edge 7.283  all 5.966  | floor 4.523
+    ghost CPU+temporal: near 0.841  edge 7.158  all 4.498  | floor 4.595   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1300618, moved 18454; pixels taken 2141057: holes 430617, near 1710440)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 94.30 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.679  edge 6.658  all 6.697  | floor 7.347
+    ghost CPU+temporal: near 1.069  edge 6.361  all 4.615  | floor 5.542   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1358026, moved 99773; pixels taken 2215666: holes 564548, near 1651118)
+=== B0+pyr afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 96.75 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 29.436  edge 4.929  all 8.268  | floor 5.456
+    ghost CPU+temporal: near 4.591  edge 4.591  all 4.735  | floor 4.830   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2169147, moved 2061348; pixels taken 1123363: holes 602607, near 520756)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 96.16 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 40.972  edge 6.054  all 12.338  | floor 9.187
+    ghost CPU+temporal: near 35.571  edge 5.434  all 9.303  | floor 5.510   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2327215, moved 2503775; pixels taken 1156411: holes 878004, near 278407)
+=== B0+eaa afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 94.14 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 45.723  edge 8.690  all 11.647  | floor 5.884
+    ghost CPU+temporal: near 28.314  edge 9.065  all 9.071  | floor 4.990   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2356661, moved 2438275; pixels taken 1199271: holes 728652, near 470619)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 96.12 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 42.186  edge 9.164  all 12.540  | floor 7.812
+    ghost CPU+temporal: near 31.838  edge 9.048  all 9.715  | floor 4.857   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2174701, moved 2367031; pixels taken 945924: holes 685431, near 260493)
+=== B0+eaa afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 94.54 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.484  edge 7.415  all 5.915  | floor 4.216
+    ghost CPU+temporal: near 0.646  edge 7.244  all 4.332  | floor 4.208   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1382489, moved 92511; pixels taken 2139332: holes 456893, near 1682439)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 93.92 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.848  edge 6.889  all 5.958  | floor 5.222
+    ghost CPU+temporal: near 1.302  edge 6.771  all 4.565  | floor 4.929   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1358799, moved 101588; pixels taken 2203333: holes 564540, near 1638793)
+=== B0+eaa afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 93.93 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.790  edge 7.484  all 6.172  | floor 4.626
+    ghost CPU+temporal: near 0.840  edge 7.348  all 4.579  | floor 4.637   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1300618, moved 18454; pixels taken 2141057: holes 430617, near 1710440)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 93.80 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.729  edge 6.577  all 6.723  | floor 7.445
+    ghost CPU+temporal: near 1.066  edge 6.291  all 4.749  | floor 5.927   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1358026, moved 99773; pixels taken 2215666: holes 564548, near 1651118)
+=== B0+eaa afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 96.01 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 30.673  edge 4.966  all 8.570  | floor 5.700
+    ghost CPU+temporal: near 4.589  edge 4.551  all 4.718  | floor 4.823   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2169147, moved 2061348; pixels taken 1123363: holes 602607, near 520756)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 93.43 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 41.637  edge 6.288  all 13.108  | floor 10.237
+    ghost CPU+temporal: near 35.823  edge 5.427  all 9.296  | floor 5.493   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2327215, moved 2503775; pixels taken 1156411: holes 878004, near 278407)
+=== B0+trfix afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 92.96 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 44.750  edge 8.738  all 11.274  | floor 5.380
+    ghost CPU+temporal: near 28.275  edge 9.133  all 8.829  | floor 4.507   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2356661, moved 2438275; pixels taken 1199474: holes 730117, near 469357)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 94.06 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 40.855  edge 9.219  all 12.351  | floor 7.725
+    ghost CPU+temporal: near 30.534  edge 9.149  all 9.577  | floor 4.833   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2174701, moved 2367031; pixels taken 946314: holes 689649, near 256665)
+=== B0+trfix afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 94.04 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.578  edge 6.341  all 5.167  | floor 3.239
+    ghost CPU+temporal: near 0.648  edge 6.200  all 3.570  | floor 3.232   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1382489, moved 92511; pixels taken 2139332: holes 467290, near 1672042)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 93.46 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.956  edge 6.276  all 5.474  | floor 4.468
+    ghost CPU+temporal: near 1.307  edge 6.204  all 4.109  | floor 4.270   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1358799, moved 101588; pixels taken 2203546: holes 569720, near 1633826)
+=== B0+trfix afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 93.80 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.236  edge 6.227  all 5.328  | floor 3.348
+    ghost CPU+temporal: near 0.843  edge 6.110  all 3.624  | floor 3.359   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1300618, moved 18454; pixels taken 2141068: holes 462741, near 1678327)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 93.39 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.817  edge 5.721  all 6.031  | floor 6.394
+    ghost CPU+temporal: near 1.073  edge 5.513  all 4.109  | floor 4.990   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1358026, moved 99773; pixels taken 2215844: holes 569569, near 1646275)
+=== B0+trfix afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 95.19 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 30.134  edge 4.921  all 8.449  | floor 5.617
+    ghost CPU+temporal: near 4.584  edge 4.549  all 4.663  | floor 4.729   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2169147, moved 2061348; pixels taken 1123501: holes 604305, near 519196)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 93.22 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 39.556  edge 6.276  all 12.737  | floor 10.073
+    ghost CPU+temporal: near 33.780  edge 5.471  all 9.003  | floor 5.423   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2327215, moved 2503775; pixels taken 1156437: holes 878345, near 278092)
+=== B0+trocc afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 92.14 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 44.512  edge 8.705  all 10.926  | floor 4.809
+    ghost CPU+temporal: near 28.239  edge 9.123  all 8.527  | floor 3.965   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2356661, moved 2438275; pixels taken 1199428: holes 732042, near 467386)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 93.66 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 40.399  edge 9.212  all 12.291  | floor 7.712
+    ghost CPU+temporal: near 30.083  edge 9.146  all 9.519  | floor 4.820   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2174701, moved 2367031; pixels taken 946155: holes 697272, near 248883)
+=== B0+trocc afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 93.55 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.569  edge 6.426  all 5.244  | floor 3.356
+    ghost CPU+temporal: near 0.648  edge 6.296  all 3.651  | floor 3.349   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1382489, moved 92511; pixels taken 2139332: holes 467391, near 1671941)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 92.87 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.935  edge 6.463  all 5.605  | floor 4.642
+    ghost CPU+temporal: near 1.304  edge 6.407  all 4.248  | floor 4.445   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1358799, moved 101588; pixels taken 2203573: holes 570606, near 1632967)
+=== B0+trocc afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 93.15 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.219  edge 6.287  all 5.396  | floor 3.466
+    ghost CPU+temporal: near 0.842  edge 6.184  all 3.699  | floor 3.477   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1300618, moved 18454; pixels taken 2141091: holes 462888, near 1678203)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 92.71 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.785  edge 5.939  all 6.178  | floor 6.587
+    ghost CPU+temporal: near 1.068  edge 5.746  all 4.265  | floor 5.183   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1358026, moved 99773; pixels taken 2215893: holes 569952, near 1645941)
+=== B0+trocc afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 94.42 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 29.923  edge 4.867  all 8.209  | floor 5.271
+    ghost CPU+temporal: near 4.579  edge 4.512  all 4.449  | floor 4.383   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2169147, moved 2061348; pixels taken 1123594: holes 604449, near 519145)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 92.62 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 39.139  edge 6.234  all 12.675  | floor 10.067
+    ghost CPU+temporal: near 33.307  edge 5.433  all 8.934  | floor 5.418   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2327215, moved 2503775; pixels taken 1156560: holes 885268, near 271292)
+=== B0+w2 afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 91.78 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 45.742  edge 8.797  all 11.691  | floor 5.893
+    ghost CPU+temporal: near 28.329  edge 9.195  all 9.119  | floor 4.994   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2356661, moved 2438275; pixels taken 1199271: holes 728652, near 470619)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 93.52 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 42.196  edge 9.274  all 12.585  | floor 7.817
+    ghost CPU+temporal: near 31.860  edge 9.181  all 9.773  | floor 4.868   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2174701, moved 2367031; pixels taken 945924: holes 685431, near 260493)
+=== B0+w2 afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 92.54 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.490  edge 7.453  all 5.930  | floor 4.219
+    ghost CPU+temporal: near 0.647  edge 7.294  all 4.350  | floor 4.212   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1382489, moved 92511; pixels taken 2139332: holes 456893, near 1682439)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 92.08 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 7.076  all 6.024  | floor 5.228
+    ghost CPU+temporal: near 1.304  edge 6.961  all 4.632  | floor 4.937   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1358799, moved 101588; pixels taken 2203333: holes 564540, near 1638793)
+=== B0+w2 afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 91.81 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.798  edge 7.486  all 6.176  | floor 4.628
+    ghost CPU+temporal: near 0.841  edge 7.360  all 4.584  | floor 4.639   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1300618, moved 18454; pixels taken 2141057: holes 430617, near 1710440)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 91.83 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.733  edge 6.705  all 6.769  | floor 7.454
+    ghost CPU+temporal: near 1.069  edge 6.426  all 4.798  | floor 5.937   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1358026, moved 99773; pixels taken 2215666: holes 564548, near 1651118)
+=== B0+w2 afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 94.55 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 30.682  edge 5.029  all 8.596  | floor 5.712
+    ghost CPU+temporal: near 4.591  edge 4.621  all 4.740  | floor 4.824   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2169147, moved 2061348; pixels taken 1123363: holes 602607, near 520756)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 92.14 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 41.648  edge 6.386  all 13.142  | floor 10.247
+    ghost CPU+temporal: near 35.863  edge 5.538  all 9.342  | floor 5.510   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2327215, moved 2503775; pixels taken 1156411: holes 878004, near 278407)
+=== B0+w2nodil afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 91.78 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 45.742  edge 8.797  all 11.691  | floor 5.893
+    ghost CPU+temporal: near 28.337  edge 9.225  all 9.129  | floor 4.993   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2315020, moved 2396228; pixels taken 1199140: holes 725441, near 473699)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 93.52 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 42.196  edge 9.274  all 12.585  | floor 7.817
+    ghost CPU+temporal: near 31.830  edge 9.184  all 9.769  | floor 4.868   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2152991, moved 2344092; pixels taken 947686: holes 685233, near 262453)
+=== B0+w2nodil afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 92.54 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.490  edge 7.453  all 5.930  | floor 4.219
+    ghost CPU+temporal: near 0.647  edge 7.289  all 4.348  | floor 4.212   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1377882, moved 87527; pixels taken 2140199: holes 457492, near 1682707)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 92.08 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 7.076  all 6.024  | floor 5.228
+    ghost CPU+temporal: near 1.305  edge 6.962  all 4.632  | floor 4.937   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1356710, moved 99179; pixels taken 2205208: holes 564554, near 1640654)
+=== B0+w2nodil afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 91.81 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.798  edge 7.486  all 6.176  | floor 4.628
+    ghost CPU+temporal: near 0.839  edge 7.359  all 4.585  | floor 4.643   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1300099, moved 17305; pixels taken 2142059: holes 430590, near 1711469)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 91.83 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.733  edge 6.705  all 6.769  | floor 7.454
+    ghost CPU+temporal: near 1.069  edge 6.426  all 4.798  | floor 5.938   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1356063, moved 97517; pixels taken 2216914: holes 564549, near 1652365)
+=== B0+w2nodil afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 94.55 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 30.682  edge 5.029  all 8.596  | floor 5.712
+    ghost CPU+temporal: near 4.562  edge 4.621  all 4.740  | floor 4.830   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2140227, moved 2031136; pixels taken 1125151: holes 602958, near 522193)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 92.14 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 41.648  edge 6.386  all 13.142  | floor 10.247
+    ghost CPU+temporal: near 35.879  edge 5.513  all 9.339  | floor 5.510   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2304658, moved 2480130; pixels taken 1158247: holes 878125, near 280122)
+=== B0+w2ownst afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 91.78 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 45.742  edge 8.797  all 11.691  | floor 5.893
+    ghost CPU+temporal: near 28.329  edge 9.735  all 9.188  | floor 4.785   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2356661, moved 2438275; pixels taken 1199271: holes 728652, near 470619)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 93.52 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 42.196  edge 9.274  all 12.585  | floor 7.817
+    ghost CPU+temporal: near 31.860  edge 9.684  all 9.869  | floor 4.686   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2174701, moved 2367031; pixels taken 945924: holes 685431, near 260493)
+=== B0+w2ownst afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 92.54 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.490  edge 7.453  all 5.930  | floor 4.219
+    ghost CPU+temporal: near 0.645  edge 6.538  all 3.588  | floor 3.012   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1382489, moved 92511; pixels taken 2139332: holes 456893, near 1682439)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 92.08 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 7.076  all 6.024  | floor 5.228
+    ghost CPU+temporal: near 1.304  edge 6.935  all 4.604  | floor 4.890   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1358799, moved 101588; pixels taken 2203333: holes 564540, near 1638793)
+=== B0+w2ownst afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 91.81 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.798  edge 7.486  all 6.176  | floor 4.628
+    ghost CPU+temporal: near 0.838  edge 6.664  all 3.783  | floor 3.301   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1300618, moved 18454; pixels taken 2141057: holes 430617, near 1710440)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 91.83 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.733  edge 6.705  all 6.769  | floor 7.454
+    ghost CPU+temporal: near 1.067  edge 6.083  all 4.363  | floor 5.152   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1358026, moved 99773; pixels taken 2215666: holes 564548, near 1651118)
+=== B0+w2ownst afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 94.55 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 30.682  edge 5.029  all 8.596  | floor 5.712
+    ghost CPU+temporal: near 4.587  edge 4.726  all 4.679  | floor 4.666   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2169147, moved 2061348; pixels taken 1123363: holes 602607, near 520756)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 92.14 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 41.648  edge 6.386  all 13.142  | floor 10.247
+    ghost CPU+temporal: near 35.863  edge 6.262  all 9.464  | floor 5.387   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2327215, moved 2503775; pixels taken 1156411: holes 878004, near 278407)
+=== B0+w2move afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 91.78 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 45.742  edge 8.797  all 11.691  | floor 5.893
+    ghost CPU+temporal: near 28.329  edge 9.167  all 9.106  | floor 4.988   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2948399, moved 3030419; pixels taken 1220336: holes 749717, near 470619)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 93.52 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 42.196  edge 9.274  all 12.585  | floor 7.817
+    ghost CPU+temporal: near 31.860  edge 9.164  all 9.763  | floor 4.861   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2838093, moved 3030795; pixels taken 961864: holes 701371, near 260493)
+=== B0+w2move afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 92.54 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.490  edge 7.453  all 5.930  | floor 4.219
+    ghost CPU+temporal: near 0.631  edge 7.064  all 4.269  | floor 4.211   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1859718, moved 810971; pixels taken 2160295: holes 483181, near 1677114)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 92.08 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 7.076  all 6.024  | floor 5.228
+    ghost CPU+temporal: near 1.463  edge 6.787  all 4.289  | floor 4.138   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2402182: holes 774296, near 1627886)
+=== B0+w2move afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 91.81 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.798  edge 7.486  all 6.176  | floor 4.628
+    ghost CPU+temporal: near 0.838  edge 6.961  all 4.445  | floor 4.625   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1850837, moved 948450; pixels taken 2172815: holes 467677, near 1705138)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 91.83 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.733  edge 6.705  all 6.769  | floor 7.454
+    ghost CPU+temporal: near 1.178  edge 6.227  all 4.111  | floor 4.355   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2412801: holes 772687, near 1640114)
+=== B0+w2move afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 94.55 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 30.682  edge 5.029  all 8.596  | floor 5.712
+    ghost CPU+temporal: near 4.719  edge 4.532  all 4.706  | floor 4.789   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2786449, moved 2848129; pixels taken 1147283: holes 629840, near 517443)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 92.14 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 41.648  edge 6.386  all 13.142  | floor 10.247
+    ghost CPU+temporal: near 35.863  edge 5.539  all 9.342  | floor 5.511   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2907384, moved 3084094; pixels taken 1157011: holes 878604, near 278407)
+=== C_current afwcap_8.bin 
+    ghost CPU: near 42.831  edge 8.409  all 10.372  | floor 4.353
+    ghost CPU+temporal: near 28.166  edge 9.608  all 8.557  | floor 3.734   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1594741: holes 753536, near 841205)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.85 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.592  edge 9.022  all 11.846  | floor 7.416
+    ghost CPU+temporal: near 29.558  edge 9.821  all 9.604  | floor 4.618   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1284552: holes 713667, near 570885)
+=== C_current afwcap_10.bin 
+    ghost CPU: near 6.891  edge 6.082  all 5.124  | floor 3.154
+    ghost CPU+temporal: near 0.627  edge 4.058  all 2.162  | floor 1.606   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3033901: holes 568921, near 2464980)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.35 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 6.009  all 5.299  | floor 4.340
+    ghost CPU+temporal: near 1.460  edge 5.518  all 3.653  | floor 3.608   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2881662: holes 782293, near 2099369)
+=== C_current afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.88 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.385  edge 5.891  all 5.195  | floor 3.207
+    ghost CPU+temporal: near 0.834  edge 3.898  all 2.132  | floor 1.580   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3062008: holes 574532, near 2487476)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.45 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.620  edge 5.441  all 5.840  | floor 6.274
+    ghost CPU+temporal: near 1.170  edge 4.200  all 2.595  | floor 2.288   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2896541: holes 781526, near 2115015)
+=== C_current afwcap_12.bin 
+    ghost CPU: near 28.681  edge 4.686  all 7.864  | floor 5.023
+    ghost CPU+temporal: near 4.689  edge 4.245  all 4.274  | floor 4.197   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1440998: holes 632093, near 808905)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.24 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.214  edge 5.730  all 11.803  | floor 9.001
+    ghost CPU+temporal: near 32.953  edge 6.035  all 8.994  | floor 5.277   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1378806: holes 885969, near 492837)
+=== C-pyr afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 94.57 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 44.494  edge 8.571  all 10.873  | floor 4.799
+    ghost CPU+temporal: near 28.228  edge 9.604  all 8.565  | floor 3.736   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1594741: holes 753536, near 841205)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 96.33 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 40.378  edge 9.075  all 12.234  | floor 7.706
+    ghost CPU+temporal: near 30.053  edge 9.813  all 9.663  | floor 4.618   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1284552: holes 713667, near 570885)
+=== C-pyr afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 96.02 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.562  edge 6.248  all 5.127  | floor 3.223
+    ghost CPU+temporal: near 0.627  edge 4.057  all 2.162  | floor 1.606   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3033901: holes 568921, near 2464980)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 95.35 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.934  edge 6.019  all 5.384  | floor 4.460
+    ghost CPU+temporal: near 1.460  edge 5.518  all 3.653  | floor 3.608   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2881662: holes 782293, near 2099369)
+=== C-pyr afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 95.80 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.210  edge 6.117  all 5.272  | floor 3.312
+    ghost CPU+temporal: near 0.834  edge 3.897  all 2.137  | floor 1.592   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3062008: holes 574532, near 2487476)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 95.35 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.789  edge 5.499  all 5.950  | floor 6.379
+    ghost CPU+temporal: near 1.170  edge 4.201  all 2.595  | floor 2.288   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2896541: holes 781526, near 2115015)
+=== C-pyr afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 96.05 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 29.926  edge 4.789  all 8.186  | floor 5.270
+    ghost CPU+temporal: near 4.689  edge 4.240  all 4.272  | floor 4.197   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1440998: holes 632093, near 808905)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 94.05 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 39.102  edge 6.120  all 12.631  | floor 10.053
+    ghost CPU+temporal: near 33.245  edge 6.135  all 9.032  | floor 5.277   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1378806: holes 885969, near 492837)
+=== C-eaa afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 95.47 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 42.840  edge 8.509  all 10.408  | floor 4.355
+    ghost CPU+temporal: near 28.169  edge 9.807  all 8.626  | floor 3.736   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1594741: holes 753536, near 841205)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 95.02 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.597  edge 9.123  all 11.885  | floor 7.417
+    ghost CPU+temporal: near 29.580  edge 10.005  all 9.681  | floor 4.630   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1284552: holes 713667, near 570885)
+=== C-eaa afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 95.64 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.895  edge 6.073  all 5.123  | floor 3.156
+    ghost CPU+temporal: near 0.627  edge 3.921  all 2.117  | floor 1.607   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3033901: holes 568921, near 2464980)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 95.20 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.855  edge 6.175  all 5.356  | floor 4.346
+    ghost CPU+temporal: near 1.464  edge 5.706  all 3.718  | floor 3.613   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2881662: holes 782293, near 2099369)
+=== C-eaa afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 95.39 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.389  edge 5.853  all 5.183  | floor 3.208
+    ghost CPU+temporal: near 0.835  edge 3.737  all 2.079  | floor 1.580   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3062008: holes 574532, near 2487476)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 95.15 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.623  edge 5.546  all 5.878  | floor 6.281
+    ghost CPU+temporal: near 1.175  edge 4.301  all 2.630  | floor 2.292   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2896541: holes 781526, near 2115015)
+=== C-eaa afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 96.67 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 28.686  edge 4.746  all 7.884  | floor 5.025
+    ghost CPU+temporal: near 4.693  edge 4.281  all 4.285  | floor 4.198   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1440998: holes 632093, near 808905)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 95.79 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.221  edge 5.822  all 11.830  | floor 9.003
+    ghost CPU+temporal: near 32.993  edge 6.182  all 9.051  | floor 5.298   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1378806: holes 885969, near 492837)
+=== C-ownst afwcap_8.bin 
+    ghost CPU: near 42.831  edge 8.409  all 10.372  | floor 4.353
+    ghost CPU+temporal: near 28.166  edge 9.150  all 8.489  | floor 3.894   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1867394: holes 753536, near 1113858)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.85 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.592  edge 9.022  all 11.846  | floor 7.416
+    ghost CPU+temporal: near 29.558  edge 9.552  all 9.591  | floor 4.791   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1499955: holes 713667, near 786288)
+=== C-ownst afwcap_10.bin 
+    ghost CPU: near 6.891  edge 6.082  all 5.124  | floor 3.154
+    ghost CPU+temporal: near 0.631  edge 4.843  all 2.950  | floor 2.843   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 5476511: holes 568921, near 4907590)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.35 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 6.009  all 5.299  | floor 4.340
+    ghost CPU+temporal: near 1.460  edge 5.772  all 4.007  | floor 4.267   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 4640261: holes 782293, near 3857968)
+=== C-ownst afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.88 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.385  edge 5.891  all 5.195  | floor 3.207
+    ghost CPU+temporal: near 0.837  edge 4.636  all 2.977  | floor 2.991   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 5590550: holes 574532, near 5016018)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.45 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.620  edge 5.441  all 5.840  | floor 6.274
+    ghost CPU+temporal: near 1.173  edge 4.531  all 2.862  | floor 2.672   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 4652004: holes 781526, near 3870478)
+=== C-ownst afwcap_12.bin 
+    ghost CPU: near 28.681  edge 4.686  all 7.864  | floor 5.023
+    ghost CPU+temporal: near 4.697  edge 4.165  all 4.345  | floor 4.359   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1745162: holes 632093, near 1113069)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.24 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.214  edge 5.730  all 11.803  | floor 9.001
+    ghost CPU+temporal: near 32.953  edge 5.501  all 8.933  | floor 5.416   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1641315: holes 885969, near 755346)
+=== C-trfix afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 98.00 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 42.845  edge 8.436  all 10.383  | floor 4.354
+    ghost CPU+temporal: near 28.166  edge 9.619  all 8.561  | floor 3.734   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1594823: holes 753281, near 841542)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.77 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.611  edge 9.051  all 11.860  | floor 7.416
+    ghost CPU+temporal: near 29.566  edge 9.842  all 9.613  | floor 4.619   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1284419: holes 713402, near 571017)
+=== C-trfix afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.63 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.879  edge 6.258  all 5.234  | floor 3.284
+    ghost CPU+temporal: near 0.627  edge 4.121  all 2.207  | floor 1.661   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3071545: holes 568680, near 2502865)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 96.76 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.848  edge 6.280  all 5.460  | floor 4.517
+    ghost CPU+temporal: near 1.460  edge 5.666  all 3.717  | floor 3.643   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2914783: holes 781325, near 2133458)
+=== C-trfix afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.31 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.383  edge 6.090  all 5.325  | floor 3.360
+    ghost CPU+temporal: near 0.834  edge 3.967  all 2.188  | floor 1.657   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3105582: holes 574181, near 2531401)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 96.81 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.606  edge 5.767  all 6.025  | floor 6.473
+    ghost CPU+temporal: near 1.170  edge 4.357  all 2.659  | floor 2.318   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2928680: holes 780211, near 2148469)
+=== C-trfix afwcap_12.bin 
+    ghost CPU: near 28.652  edge 4.700  all 7.859  | floor 5.013
+    ghost CPU+temporal: near 4.689  edge 4.241  all 4.264  | floor 4.183   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1442726: holes 631976, near 810750)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.07 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.289  edge 5.747  all 11.820  | floor 9.005
+    ghost CPU+temporal: near 32.976  edge 5.974  all 8.979  | floor 5.276   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1380389: holes 885877, near 494512)
+=== C-trocc afwcap_8.bin 
+    ghost CPU: near 42.643  edge 8.501  all 10.695  | floor 4.939
+    ghost CPU+temporal: near 28.201  edge 9.641  all 8.867  | floor 4.275   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1594586: holes 751377, near 843209)
+    ghost CPU: near 40.323  edge 9.063  all 12.078  | floor 7.431
+    ghost CPU+temporal: near 30.041  edge 9.848  all 9.676  | floor 4.632   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1284469: holes 705785, near 578684)
+=== C-trocc afwcap_10.bin 
+    ghost CPU: near 6.899  edge 6.177  all 5.161  | floor 3.167
+    ghost CPU+temporal: near 0.627  edge 4.082  all 2.171  | floor 1.608   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3045499: holes 568490, near 2477009)
+    ghost CPU: near 5.879  edge 6.099  all 5.332  | floor 4.342
+    ghost CPU+temporal: near 1.463  edge 5.543  all 3.662  | floor 3.608   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2889107: holes 781337, near 2107770)
+=== C-trocc afwcap_11.bin 
+    ghost CPU: near 7.332  edge 6.037  all 5.240  | floor 3.241
+    ghost CPU+temporal: near 0.834  edge 3.936  all 2.154  | floor 1.602   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3077772: holes 573810, near 2503962)
+    ghost CPU: near 5.776  edge 5.557  all 5.918  | floor 6.279
+    ghost CPU+temporal: near 1.175  edge 4.223  all 2.603  | floor 2.289   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2907609: holes 780714, near 2126895)
+=== C-trocc afwcap_12.bin 
+    ghost CPU: near 28.825  edge 4.762  all 8.095  | floor 5.359
+    ghost CPU+temporal: near 4.695  edge 4.298  all 4.486  | floor 4.533   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1440888: holes 631832, near 809056)
+    ghost CPU: near 38.758  edge 5.851  all 11.892  | floor 9.012
+    ghost CPU+temporal: near 33.449  edge 6.089  all 9.072  | floor 5.286   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1378664: holes 878954, near 499710)
+=== C-far afwcap_8.bin 
+    ghost CPU: near 42.831  edge 8.409  all 10.372  | floor 4.353
+    ghost CPU+temporal: near 28.166  edge 9.466  all 8.514  | floor 3.744   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2948399, moved 3030419; pixels taken 1220715: holes 753362, near 467353)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.85 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.592  edge 9.022  all 11.846  | floor 7.416
+    ghost CPU+temporal: near 29.558  edge 9.448  all 9.463  | floor 4.616   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2838093, moved 3030795; pixels taken 962343: holes 713477, near 248866)
+=== C-far afwcap_10.bin 
+    ghost CPU: near 6.891  edge 6.082  all 5.124  | floor 3.154
+    ghost CPU+temporal: near 0.626  edge 5.035  all 2.593  | floor 1.857   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1859718, moved 810971; pixels taken 2160745: holes 494200, near 1666545)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.35 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 6.009  all 5.299  | floor 4.340
+    ghost CPU+temporal: near 1.460  edge 5.741  all 3.646  | floor 3.410   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2404364: holes 782293, near 1622071)
+=== C-far afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.88 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.385  edge 5.891  all 5.195  | floor 3.207
+    ghost CPU+temporal: near 0.834  edge 4.827  all 2.558  | floor 1.856   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 1850837, moved 948450; pixels taken 2174770: holes 502071, near 1672699)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.45 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.620  edge 5.441  all 5.840  | floor 6.274
+    ghost CPU+temporal: near 1.170  edge 4.730  all 2.885  | floor 2.570   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2416118: holes 781526, near 1634592)
+=== C-far afwcap_12.bin 
+    ghost CPU: near 28.681  edge 4.686  all 7.864  | floor 5.023
+    ghost CPU+temporal: near 4.689  edge 4.473  all 4.345  | floor 4.203   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2786449, moved 2848129; pixels taken 1147531: holes 631799, near 515732)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.24 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.214  edge 5.730  all 11.803  | floor 9.001
+    ghost CPU+temporal: near 32.953  edge 5.994  all 8.982  | floor 5.276   (ticks 1.0 / span 1.0, near 1.00 m; B texels splatted 2907384, moved 3084094; pixels taken 1157179: holes 885960, near 271219)
+=== C-move afwcap_8.bin 
+    ghost CPU: near 42.831  edge 8.409  all 10.372  | floor 4.353
+    ghost CPU+temporal: near 28.166  edge 9.664  all 8.576  | floor 3.735   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993651, moved 2438275; pixels taken 1598320: holes 753358, near 844962)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.85 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.592  edge 9.022  all 11.846  | floor 7.416
+    ghost CPU+temporal: near 29.558  edge 9.847  all 9.613  | floor 4.618   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2847212, moved 2367031; pixels taken 1285790: holes 713710, near 572080)
+=== C-move afwcap_10.bin 
+    ghost CPU: near 6.891  edge 6.082  all 5.124  | floor 3.154
+    ghost CPU+temporal: near 0.644  edge 4.065  all 2.168  | floor 1.605   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248301, moved 92511; pixels taken 3038292: holes 569314, near 2468978)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.35 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 6.009  all 5.299  | floor 4.340
+    ghost CPU+temporal: near 1.303  edge 5.446  all 3.584  | floor 3.600   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3272892, moved 101588; pixels taken 2890738: holes 782378, near 2108360)
+=== C-move afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.88 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.385  edge 5.891  all 5.195  | floor 3.207
+    ghost CPU+temporal: near 0.836  edge 3.899  all 2.133  | floor 1.580   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255200, moved 18454; pixels taken 3064186: holes 574870, near 2489316)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.45 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.620  edge 5.441  all 5.840  | floor 6.274
+    ghost CPU+temporal: near 1.062  edge 4.084  all 2.521  | floor 2.267   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3272818, moved 99773; pixels taken 2909607: holes 781651, near 2127956)
+=== C-move afwcap_12.bin 
+    ghost CPU: near 28.681  edge 4.686  all 7.864  | floor 5.023
+    ghost CPU+temporal: near 4.574  edge 4.272  all 4.268  | floor 4.197   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836473, moved 2061348; pixels taken 1443682: holes 632089, near 811593)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.24 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.214  edge 5.730  all 11.803  | floor 9.001
+    ghost CPU+temporal: near 32.953  edge 6.056  all 9.000  | floor 5.277   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922324, moved 2503775; pixels taken 1381313: holes 885947, near 495366)
+=== C-dil afwcap_8.bin 
+    ghost CPU: near 42.831  edge 8.409  all 10.372  | floor 4.353
+    ghost CPU+temporal: near 28.184  edge 9.647  all 8.572  | floor 3.735   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993650, moved 3011538; pixels taken 1590270: holes 753694, near 836576)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.85 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.592  edge 9.022  all 11.846  | floor 7.416
+    ghost CPU+temporal: near 29.510  edge 9.827  all 9.599  | floor 4.617   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2850378, moved 3026836; pixels taken 1282039: holes 713901, near 568138)
+=== C-dil afwcap_10.bin 
+    ghost CPU: near 6.891  edge 6.082  all 5.124  | floor 3.154
+    ghost CPU+temporal: near 0.627  edge 4.057  all 2.162  | floor 1.606   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248163, moved 751064; pixels taken 3031473: holes 569448, near 2462025)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.35 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 6.009  all 5.299  | floor 4.340
+    ghost CPU+temporal: near 1.462  edge 5.490  all 3.639  | floor 3.595   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276925, moved 3277645; pixels taken 2874335: holes 782306, near 2092029)
+=== C-dil afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.88 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.385  edge 5.891  all 5.195  | floor 3.207
+    ghost CPU+temporal: near 0.832  edge 3.896  all 2.131  | floor 1.579   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255328, moved 903419; pixels taken 3065148: holes 575226, near 2489922)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.45 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.620  edge 5.441  all 5.840  | floor 6.274
+    ghost CPU+temporal: near 1.169  edge 4.172  all 2.579  | floor 2.274   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2890169: holes 781527, near 2108642)
+=== C-dil afwcap_12.bin 
+    ghost CPU: near 28.681  edge 4.686  all 7.864  | floor 5.023
+    ghost CPU+temporal: near 4.650  edge 4.254  all 4.276  | floor 4.203   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836811, moved 2834720; pixels taken 1440783: holes 632155, near 808628)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.24 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.214  edge 5.730  all 11.803  | floor 9.001
+    ghost CPU+temporal: near 32.947  edge 6.025  all 8.992  | floor 5.275   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2923665, moved 3082055; pixels taken 1374547: holes 886308, near 488239)
+=== C+cas05 afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 84.63 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 43.134  edge 9.491  all 10.948  | floor 4.676
+    ghost CPU+temporal: near 28.239  edge 10.846  all 9.204  | floor 4.136   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1594741: holes 753536, near 841205)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 83.42 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.823  edge 10.023  all 12.436  | floor 7.790
+    ghost CPU+temporal: near 29.770  edge 10.908  all 10.243  | floor 5.031   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1284552: holes 713667, near 570885)
+=== C+cas05 afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 84.67 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.057  edge 6.787  all 5.752  | floor 3.990
+    ghost CPU+temporal: near 0.633  edge 4.904  all 3.050  | floor 3.030   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3033901: holes 568921, near 2464980)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 84.57 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.055  edge 6.828  all 6.022  | floor 5.323
+    ghost CPU+temporal: near 1.495  edge 6.262  all 4.155  | floor 4.215   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2881662: holes 782293, near 2099369)
+=== C+cas05 afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 83.73 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.538  edge 6.581  all 5.810  | floor 4.032
+    ghost CPU+temporal: near 0.838  edge 4.750  all 3.072  | floor 3.123   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3062008: holes 574532, near 2487476)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 83.79 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.836  edge 6.228  all 6.598  | floor 7.362
+    ghost CPU+temporal: near 1.203  edge 4.949  all 3.155  | floor 3.035   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2896541: holes 781526, near 2115015)
+=== C+cas05 afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 85.67 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 28.944  edge 5.248  all 8.378  | floor 5.565
+    ghost CPU+temporal: near 4.728  edge 4.904  all 4.830  | floor 4.805   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1440998: holes 632093, near 808905)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 84.17 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.465  edge 6.446  all 12.426  | floor 9.659
+    ghost CPU+temporal: near 33.170  edge 6.824  all 9.638  | floor 5.945   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1378806: holes 885969, near 492837)
+=== C+cas0 afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 90.12 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 43.015  edge 9.042  all 10.701  | floor 4.526
+    ghost CPU+temporal: near 28.210  edge 10.353  all 8.933  | floor 3.952   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1594741: holes 753536, near 841205)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 89.34 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.730  edge 9.597  all 12.181  | floor 7.622
+    ghost CPU+temporal: near 29.686  edge 10.463  all 9.973  | floor 4.845   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1284552: holes 713667, near 570885)
+=== C+cas0 afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 90.20 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.963  edge 6.489  all 5.481  | floor 3.637
+    ghost CPU+temporal: near 0.631  edge 4.565  all 2.702  | floor 2.477   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3033901: holes 568921, near 2464980)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 89.63 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.949  edge 6.510  all 5.736  | floor 4.945
+    ghost CPU+temporal: near 1.479  edge 5.965  all 3.944  | floor 3.946   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2881662: holes 782293, near 2099369)
+=== C+cas0 afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 89.62 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.448  edge 6.284  all 5.538  | floor 3.674
+    ghost CPU+temporal: near 0.837  edge 4.407  all 2.700  | floor 2.518   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3062008: holes 574532, near 2487476)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 89.22 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.727  edge 5.913  all 6.295  | floor 6.943
+    ghost CPU+temporal: near 1.189  edge 4.643  all 2.917  | floor 2.709   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2896541: holes 781526, near 2115015)
+=== C+cas0 afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 92.26 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 28.836  edge 5.003  all 8.155  | floor 5.330
+    ghost CPU+temporal: near 4.714  edge 4.630  all 4.594  | floor 4.543   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1440998: holes 632093, near 808905)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 90.75 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.367  edge 6.157  all 12.176  | floor 9.395
+    ghost CPU+temporal: near 33.088  edge 6.520  all 9.383  | floor 5.676   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1378806: holes 885969, near 492837)
+=== C+cr afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.77 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 42.846  edge 8.457  all 10.397  | floor 4.365
+    ghost CPU+temporal: near 28.168  edge 9.639  all 8.574  | floor 3.745   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1594741: holes 753536, near 841205)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.49 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.601  edge 9.050  all 11.864  | floor 7.427
+    ghost CPU+temporal: near 29.569  edge 9.842  all 9.619  | floor 4.629   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1284552: holes 713667, near 570885)
+=== C+cr afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.89 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.895  edge 6.096  all 5.133  | floor 3.163
+    ghost CPU+temporal: near 0.627  edge 4.059  all 2.163  | floor 1.606   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3033901: holes 568923, near 2464978)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.05 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.858  edge 6.055  all 5.339  | floor 4.396
+    ghost CPU+temporal: near 1.461  edge 5.536  all 3.660  | floor 3.609   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2881660: holes 782291, near 2099369)
+=== C+cr afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.76 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.387  edge 5.902  all 5.201  | floor 3.213
+    ghost CPU+temporal: near 0.834  edge 3.899  all 2.132  | floor 1.580   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3062008: holes 574532, near 2487476)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.15 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.628  edge 5.484  all 5.883  | floor 6.340
+    ghost CPU+temporal: near 1.172  edge 4.219  all 2.602  | floor 2.289   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2896541: holes 781526, near 2115015)
+=== C+cr afwcap_12.bin 
+    ghost CPU: near 28.694  edge 4.702  all 7.881  | floor 5.040
+    ghost CPU+temporal: near 4.691  edge 4.252  all 4.286  | floor 4.213   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1440998: holes 632093, near 808905)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.14 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.229  edge 5.761  all 11.830  | floor 9.028
+    ghost CPU+temporal: near 32.966  edge 6.054  all 9.015  | floor 5.302   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1378806: holes 885969, near 492837)
+=== C+seam afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.84 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 42.817  edge 8.396  all 10.365  | floor 4.351
+    ghost CPU+temporal: near 28.157  edge 9.512  all 8.516  | floor 3.721   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1594741: holes 753536, near 841205)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.61 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.589  edge 9.010  all 11.841  | floor 7.414
+    ghost CPU+temporal: near 29.555  edge 9.756  all 9.576  | floor 4.612   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1284552: holes 713667, near 570885)
+=== C+seam afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.91 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.891  edge 6.081  all 5.123  | floor 3.154
+    ghost CPU+temporal: near 0.627  edge 4.072  all 2.189  | floor 1.658   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3033901: holes 568921, near 2464980)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.29 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.851  edge 6.007  all 5.298  | floor 4.339
+    ghost CPU+temporal: near 1.458  edge 5.462  all 3.624  | floor 3.581   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2881662: holes 782293, near 2099369)
+=== C+seam afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.75 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.385  edge 5.888  all 5.194  | floor 3.207
+    ghost CPU+temporal: near 0.835  edge 3.900  all 2.156  | floor 1.634   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3062008: holes 574532, near 2487476)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.38 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.620  edge 5.438  all 5.839  | floor 6.273
+    ghost CPU+temporal: near 1.170  edge 4.153  all 2.560  | floor 2.242   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2896541: holes 781526, near 2115015)
+=== C+seam afwcap_12.bin 
+    ghost CPU: near 28.676  edge 4.684  all 7.862  | floor 5.020
+    ghost CPU+temporal: near 4.682  edge 4.210  all 4.256  | floor 4.186   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1440998: holes 632093, near 808905)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.15 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.212  edge 5.728  all 11.802  | floor 9.000
+    ghost CPU+temporal: near 32.950  edge 5.974  all 8.971  | floor 5.267   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1378806: holes 885969, near 492837)
+=== C+tclamp afwcap_8.bin 
+    ghost CPU: near 42.831  edge 8.409  all 10.372  | floor 4.353
+    ghost CPU+temporal: near 22.433  edge 9.057  all 7.720  | floor 3.673   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1594741: holes 753536, near 841205)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.85 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.592  edge 9.022  all 11.846  | floor 7.416
+    ghost CPU+temporal: near 27.623  edge 9.523  all 9.161  | floor 4.418   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1284552: holes 713667, near 570885)
+=== C+tclamp afwcap_10.bin 
+    ghost CPU: near 6.891  edge 6.082  all 5.124  | floor 3.154
+    ghost CPU+temporal: near 0.974  edge 4.213  all 2.299  | floor 1.602   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3033901: holes 568921, near 2464980)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.35 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 6.009  all 5.299  | floor 4.340
+    ghost CPU+temporal: near 2.187  edge 5.373  all 3.749  | floor 3.419   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2881662: holes 782293, near 2099369)
+=== C+tclamp afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.88 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.385  edge 5.891  all 5.195  | floor 3.207
+    ghost CPU+temporal: near 1.149  edge 4.031  all 2.256  | floor 1.581   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3062008: holes 574532, near 2487476)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.45 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.620  edge 5.441  all 5.840  | floor 6.274
+    ghost CPU+temporal: near 2.101  edge 4.122  all 2.777  | floor 2.116   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2896541: holes 781526, near 2115015)
+=== C+tclamp afwcap_12.bin 
+    ghost CPU: near 28.681  edge 4.686  all 7.864  | floor 5.023
+    ghost CPU+temporal: near 6.397  edge 4.338  all 4.498  | floor 4.197   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1440998: holes 632093, near 808905)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.24 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.214  edge 5.730  all 11.803  | floor 9.001
+    ghost CPU+temporal: near 30.208  edge 5.795  all 8.449  | floor 5.051   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1378806: holes 885969, near 492837)
+=== C+tsub afwcap_8.bin 
+    ghost CPU: near 42.831  edge 8.409  all 10.372  | floor 4.353
+    ghost CPU+temporal: near 27.903  edge 9.485  all 8.480  | floor 3.728   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1594741: holes 753536, near 841205)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.85 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.592  edge 9.022  all 11.846  | floor 7.416
+    ghost CPU+temporal: near 29.523  edge 9.787  all 9.588  | floor 4.620   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1284552: holes 713667, near 570885)
+=== C+tsub afwcap_10.bin 
+    ghost CPU: near 6.891  edge 6.082  all 5.124  | floor 3.154
+    ghost CPU+temporal: near 0.198  edge 2.896  all 1.480  | floor 1.131   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3033901: holes 568921, near 2464980)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.35 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 6.009  all 5.299  | floor 4.340
+    ghost CPU+temporal: near 1.262  edge 5.366  all 3.502  | floor 3.488   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2881662: holes 782293, near 2099369)
+=== C+tsub afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.88 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.385  edge 5.891  all 5.195  | floor 3.207
+    ghost CPU+temporal: near 0.328  edge 2.741  all 1.436  | floor 1.105   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3062008: holes 574532, near 2487476)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.45 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.620  edge 5.441  all 5.840  | floor 6.274
+    ghost CPU+temporal: near 1.004  edge 4.148  all 2.539  | floor 2.309   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2896541: holes 781526, near 2115015)
+=== C+tsub afwcap_12.bin 
+    ghost CPU: near 28.681  edge 4.686  all 7.864  | floor 5.023
+    ghost CPU+temporal: near 3.429  edge 3.881  all 4.006  | floor 4.162   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1440998: holes 632093, near 808905)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.24 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.214  edge 5.730  all 11.803  | floor 9.001
+    ghost CPU+temporal: near 32.993  edge 5.892  all 8.919  | floor 5.209   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1378806: holes 885969, near 492837)
+=== C+thin afwcap_8.bin 
+    ghost CPU: near 42.831  edge 8.409  all 10.372  | floor 4.353
+    ghost CPU+temporal: near 28.166  edge 9.608  all 8.557  | floor 3.734   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1594741: holes 753536, near 841205)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.85 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.592  edge 9.022  all 11.846  | floor 7.416
+    ghost CPU+temporal: near 29.558  edge 9.821  all 9.604  | floor 4.618   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1284552: holes 713667, near 570885)
+=== C+thin afwcap_10.bin 
+    ghost CPU: near 6.891  edge 6.082  all 5.124  | floor 3.154
+    ghost CPU+temporal: near 0.627  edge 4.058  all 2.162  | floor 1.606   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3033901: holes 568921, near 2464980)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.35 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 6.009  all 5.299  | floor 4.340
+    ghost CPU+temporal: near 1.460  edge 5.518  all 3.653  | floor 3.608   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2881662: holes 782293, near 2099369)
+=== C+thin afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.88 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.385  edge 5.891  all 5.195  | floor 3.207
+    ghost CPU+temporal: near 0.834  edge 3.898  all 2.132  | floor 1.580   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3062008: holes 574532, near 2487476)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.45 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.620  edge 5.441  all 5.840  | floor 6.274
+    ghost CPU+temporal: near 1.170  edge 4.200  all 2.595  | floor 2.288   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2896541: holes 781526, near 2115015)
+=== C+thin afwcap_12.bin 
+    ghost CPU: near 28.681  edge 4.686  all 7.864  | floor 5.023
+    ghost CPU+temporal: near 4.689  edge 4.245  all 4.274  | floor 4.197   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1440998: holes 632093, near 808905)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.24 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.214  edge 5.730  all 11.803  | floor 9.001
+    ghost CPU+temporal: near 32.953  edge 6.035  all 8.994  | floor 5.277   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1378806: holes 885969, near 492837)
+=== C+crack2 afwcap_8.bin 
+    ghost CPU: near 42.831  edge 8.409  all 10.372  | floor 4.353
+    ghost CPU+temporal: near 28.166  edge 9.625  all 8.563  | floor 3.734   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1600258: holes 753536, near 846722)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.85 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.592  edge 9.022  all 11.846  | floor 7.416
+    ghost CPU+temporal: near 29.558  edge 9.829  all 9.607  | floor 4.618   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1287753: holes 713667, near 574086)
+=== C+crack2 afwcap_10.bin 
+    ghost CPU: near 6.891  edge 6.082  all 5.124  | floor 3.154
+    ghost CPU+temporal: near 0.627  edge 4.063  all 2.164  | floor 1.606   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3040286: holes 568921, near 2471365)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.35 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 6.009  all 5.299  | floor 4.340
+    ghost CPU+temporal: near 1.460  edge 5.516  all 3.653  | floor 3.608   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2883132: holes 782293, near 2100839)
+=== C+crack2 afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.88 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.385  edge 5.891  all 5.195  | floor 3.207
+    ghost CPU+temporal: near 0.834  edge 3.905  all 2.134  | floor 1.580   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3068310: holes 574532, near 2493778)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.45 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.620  edge 5.441  all 5.840  | floor 6.274
+    ghost CPU+temporal: near 1.170  edge 4.201  all 2.595  | floor 2.288   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2897849: holes 781526, near 2116323)
+=== C+crack2 afwcap_12.bin 
+    ghost CPU: near 28.681  edge 4.686  all 7.864  | floor 5.023
+    ghost CPU+temporal: near 4.689  edge 4.248  all 4.275  | floor 4.197   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1444208: holes 632093, near 812115)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.24 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.214  edge 5.730  all 11.803  | floor 9.001
+    ghost CPU+temporal: near 32.953  edge 6.039  all 8.995  | floor 5.277   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1381922: holes 885969, near 495953)
+=== C_eaa05 afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 96.77 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 42.834  edge 8.405  all 10.371  | floor 4.353
+    ghost CPU+temporal: near 28.167  edge 9.633  all 8.566  | floor 3.734   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1594741: holes 753536, near 841205)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 96.45 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.593  edge 9.027  all 11.848  | floor 7.416
+    ghost CPU+temporal: near 29.566  edge 9.856  all 9.619  | floor 4.621   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1284552: holes 713667, near 570885)
+=== C_eaa05 afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 96.96 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.892  edge 6.025  all 5.105  | floor 3.153
+    ghost CPU+temporal: near 0.626  edge 3.924  all 2.118  | floor 1.606   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3033901: holes 568921, near 2464980)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 96.42 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 6.037  all 5.309  | floor 4.341
+    ghost CPU+temporal: near 1.461  edge 5.553  all 3.666  | floor 3.609   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2881662: holes 782293, near 2099369)
+=== C_eaa05 afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 96.73 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.386  edge 5.816  all 5.170  | floor 3.206
+    ghost CPU+temporal: near 0.834  edge 3.743  all 2.080  | floor 1.580   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3062008: holes 574532, near 2487476)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 96.42 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.620  edge 5.433  all 5.838  | floor 6.275
+    ghost CPU+temporal: near 1.172  edge 4.181  all 2.589  | floor 2.289   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2896541: holes 781526, near 2115015)
+=== C_eaa05 afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.69 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 28.682  edge 4.686  all 7.865  | floor 5.024
+    ghost CPU+temporal: near 4.691  edge 4.223  all 4.267  | floor 4.197   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1440998: holes 632093, near 808905)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 96.64 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.216  edge 5.743  all 11.808  | floor 9.002
+    ghost CPU+temporal: near 32.966  edge 6.068  all 9.008  | floor 5.283   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1378806: holes 885969, near 492837)
+=== C+tol02 afwcap_8.bin 
+    ghost CPU: near 42.831  edge 8.409  all 10.372  | floor 4.353
+    ghost CPU+temporal: near 28.166  edge 9.560  all 8.544  | floor 3.740   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1610321: holes 753536, near 856785)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.85 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.592  edge 9.022  all 11.846  | floor 7.416
+    ghost CPU+temporal: near 29.558  edge 9.786  all 9.593  | floor 4.623   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1301584: holes 713667, near 587917)
+=== C+tol02 afwcap_10.bin 
+    ghost CPU: near 6.891  edge 6.082  all 5.124  | floor 3.154
+    ghost CPU+temporal: near 0.627  edge 4.075  all 2.200  | floor 1.680   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3111987: holes 568921, near 2543066)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.35 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 6.009  all 5.299  | floor 4.340
+    ghost CPU+temporal: near 1.460  edge 5.519  all 3.667  | floor 3.639   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2948308: holes 782293, near 2166015)
+=== C+tol02 afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.88 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.385  edge 5.891  all 5.195  | floor 3.207
+    ghost CPU+temporal: near 0.834  edge 3.914  all 2.171  | floor 1.660   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3140103: holes 574532, near 2565571)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.45 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.620  edge 5.441  all 5.840  | floor 6.274
+    ghost CPU+temporal: near 1.170  edge 4.205  all 2.604  | floor 2.306   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2963980: holes 781526, near 2182454)
+=== C+tol02 afwcap_12.bin 
+    ghost CPU: near 28.681  edge 4.686  all 7.864  | floor 5.023
+    ghost CPU+temporal: near 4.690  edge 4.238  all 4.270  | floor 4.194   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1451097: holes 632093, near 819004)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.24 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.214  edge 5.730  all 11.803  | floor 9.001
+    ghost CPU+temporal: near 32.953  edge 5.999  all 8.982  | floor 5.274   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1384462: holes 885969, near 498493)
+=== C+tol05 afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.54 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 42.851  edge 8.397  all 10.358  | floor 4.328
+    ghost CPU+temporal: near 28.166  edge 9.665  all 8.574  | floor 3.729   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1543989: holes 713460, near 830529)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.69 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.594  edge 9.032  all 11.850  | floor 7.415
+    ghost CPU+temporal: near 29.561  edge 9.868  all 9.619  | floor 4.613   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1258565: holes 702723, near 555842)
+=== C+tol05 afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.96 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.890  edge 6.063  all 5.115  | floor 3.149
+    ghost CPU+temporal: near 0.626  edge 4.026  all 2.109  | floor 1.506   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 2925385: holes 564524, near 2360861)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.27 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.852  edge 6.000  all 5.291  | floor 4.329
+    ghost CPU+temporal: near 1.460  edge 5.508  all 3.630  | floor 3.559   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2780643: holes 776217, near 2004426)
+=== C+tol05 afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.83 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.385  edge 5.878  all 5.189  | floor 3.204
+    ghost CPU+temporal: near 0.833  edge 3.865  all 2.076  | floor 1.474   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 2954923: holes 570437, near 2384486)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.38 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.620  edge 5.429  all 5.832  | floor 6.263
+    ghost CPU+temporal: near 1.170  edge 4.188  all 2.581  | floor 2.265   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2799134: holes 774721, near 2024413)
+=== C+tol05 afwcap_12.bin 
+    ghost CPU: near 28.679  edge 4.685  all 7.867  | floor 5.029
+    ghost CPU+temporal: near 4.690  edge 4.258  all 4.283  | floor 4.206   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1420533: holes 625553, near 794980)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 96.67 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.214  edge 5.710  all 11.743  | floor 8.910
+    ghost CPU+temporal: near 32.953  edge 6.089  all 9.035  | floor 5.320   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1352725: holes 867780, near 484945)
+=== C+blend05 afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 82.45 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 43.078  edge 8.223  all 10.320  | floor 4.322
+    ghost CPU+temporal: near 28.197  edge 9.568  all 8.620  | floor 3.867   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1594741: holes 753536, near 841205)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 82.40 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.849  edge 8.932  all 11.836  | floor 7.403
+    ghost CPU+temporal: near 29.761  edge 9.802  all 9.672  | floor 4.717   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1284552: holes 713667, near 570885)
+=== C+blend05 afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 93.60 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.723  edge 5.760  all 4.772  | floor 2.666
+    ghost CPU+temporal: near 0.627  edge 4.051  all 2.160  | floor 1.606   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 3033901: holes 568921, near 2464980)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 93.47 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.783  edge 5.903  all 5.189  | floor 4.193
+    ghost CPU+temporal: near 1.450  edge 5.513  all 3.649  | floor 3.607   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2881662: holes 782293, near 2099369)
+=== C+blend05 afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 93.00 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.224  edge 5.561  all 4.817  | floor 2.659
+    ghost CPU+temporal: near 0.833  edge 3.898  all 2.132  | floor 1.580   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 3062008: holes 574532, near 2487476)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 93.42 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.477  edge 5.212  all 5.560  | floor 5.856
+    ghost CPU+temporal: near 1.147  edge 4.187  all 2.585  | floor 2.286   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2896541: holes 781526, near 2115015)
+=== C+blend05 afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 84.06 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 28.412  edge 4.597  all 7.900  | floor 5.176
+    ghost CPU+temporal: near 4.717  edge 4.262  all 4.426  | floor 4.442   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1440998: holes 632093, near 808905)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 83.21 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.096  edge 5.848  all 11.867  | floor 9.074
+    ghost CPU+temporal: near 32.840  edge 6.110  all 9.089  | floor 5.420   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1378806: holes 885969, near 492837)
+=== C+compoff afwcap_8.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 97.33 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 42.351  edge 8.393  all 10.308  | floor 4.353
+    ghost CPU+temporal: near 28.166  edge 9.614  all 8.559  | floor 3.734   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2993504, moved 3030419; pixels taken 1595873: holes 756448, near 839425)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 97.57 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 38.289  edge 9.024  all 11.808  | floor 7.415
+    ghost CPU+temporal: near 29.557  edge 9.843  all 9.612  | floor 4.617   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2849178, moved 3030795; pixels taken 1286514: holes 716524, near 569990)
+=== C+compoff afwcap_10.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 96.89 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 6.728  edge 5.903  all 5.009  | floor 3.125
+    ghost CPU+temporal: near 0.627  edge 3.904  all 2.036  | floor 1.430   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3248173, moved 810971; pixels taken 2892619: holes 570509, near 2322110)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 96.32 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.832  edge 5.835  all 5.223  | floor 4.311
+    ghost CPU+temporal: near 1.460  edge 5.369  all 3.558  | floor 3.495   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3276924, moved 3277645; pixels taken 2754378: holes 782540, near 1971838)
+=== C+compoff afwcap_11.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 96.65 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 7.063  edge 5.665  all 5.009  | floor 3.150
+    ghost CPU+temporal: near 0.834  edge 3.734  all 1.999  | floor 1.394   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3255107, moved 948450; pixels taken 2896659: holes 576093, near 2320566)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 95.57 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 5.514  edge 5.202  all 5.703  | floor 6.205
+    ghost CPU+temporal: near 1.170  edge 4.060  all 2.525  | floor 2.230   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 3277469, moved 3277545; pixels taken 2745847: holes 784935, near 1960912)
+=== C+compoff afwcap_12.bin 
+  INVALID REFERENCE 0: the CPU mirror reproduces the GPU warp on only 96.97 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 28.315  edge 4.662  all 7.803  | floor 5.011
+    ghost CPU+temporal: near 4.689  edge 4.243  all 4.267  | floor 4.187   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2836441, moved 2848129; pixels taken 1433024: holes 634702, near 798322)
+  INVALID REFERENCE 1: the CPU mirror reproduces the GPU warp on only 96.42 % of pixels (need >= 98 %) - the CPU settings do not match the capturing host, or the inputs are bad
+    ghost CPU: near 37.777  edge 5.700  all 11.731  | floor 8.989
+    ghost CPU+temporal: near 32.949  edge 6.083  all 9.004  | floor 5.273   (ticks 1.0 / span 1.0, near 1000.00 m; B texels splatted 2922576, moved 3084094; pixels taken 1374412: holes 887173, near 487239)
+done 16:23:58.37 
