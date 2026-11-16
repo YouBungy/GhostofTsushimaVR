@@ -3140,7 +3140,12 @@ static void paceAdapt(bool adapt) {   // 0.22.58 adapt = false (AFW pacing owns 
     const u64 hf = S ? (u64)S->hostFrames : 0, pt = g_pairTicks.load(); const double sec = last ? (now - last) / 1000.0 : 0.0;
     const double hfps = sec > 0 && hf >= lastHF ? (hf - lastHF) / sec : 0.0, pps = sec > 0 ? (pt - lastPT) / sec : 0.0; last = now; lastHF = hf; lastPT = pt;
     if (sec <= 0 || sec > 3.0 || !S) return; g_hostFps = (float)hfps;
-    float dh = g_displayHz.load(); if (hfps > dh) dh = (float)hfps; else dh = dh * 0.999f; g_displayHz = dh;   // the best rate seen = the display's
+    // 0.22.248 (owner: "we need the frame gen to work based on the headset's fps - what if I change back to 72"): everything below is a fraction of the
+    // HEADSET's rate as the host shows it (72 Hz -> 36 real + 36 generated, 90 -> 45 + 45, 120 -> 60 + 60). The rate is the best host loop seen; it used to
+    // sink 0.1 % a second whenever the host ran under it - which under frame generation is always (the host's own loop is the half): after some minutes the
+    // "display" would have read 60, 50 ... While optical frame generation runs the host's loop at a half or a third of the known rate it no longer sinks
+    float dh = g_displayHz.load(); const bool fgHold = g_fgOptical && g_zSF && g_zPhase.load() >= 0 && !g_flatRender.load() && dh >= 50.0f && (fabs(hfps - dh / 2.0) <= 7.0 || fabs(hfps - dh / 3.0) <= 4.0);
+    if (hfps > dh) dh = (float)hfps; else if (!fgHold) dh = dh * 0.999f; g_displayHz = dh;   // the best rate seen = the display's
     if (g_capDisplay && g_cfg.xr == 4 && dh >= 50.0f && dh <= 160.0f) { const int want = (int)(dh + 0.5f); if (want != g_pairCapMax && abs(want - g_pairCapMax) >= 2) { logf("PACE: the pair cap's maximum follows the display: %d -> %d pairs/s (xr_game_fps_cap_display)", g_pairCapMax, want); if (g_pairCap >= g_pairCapMax || g_pairCap > want) g_pairCap = want; g_pairCapMax = want; } }   /* 0.22.154 A2 */
     if (g_capDisplay && g_cfg.xr == 4) dres::second(pps, dh);   // 0.22.172 the render size follows the rate the headset needs
     if (!adapt || !g_paceAdaptive || g_cfg.xr != 4 || g_flatRender.load() || g_pairCapMax <= 0 || dh < 50.0f) return;
@@ -3157,7 +3162,7 @@ static void paceAdapt(bool adapt) {   // 0.22.58 adapt = false (AFW pacing owns 
     // (OFXR's 2x / 3x) the cap is that fraction + 1 and only moves for a change of 3 or more
     if (g_fgOptical && g_zSF && g_zPhase.load() >= 0 && hfps >= 15.0 && hfps < dh - 4.0) { const double r2 = dh / 2.0, r3 = dh / 3.0; const bool lock = fabs(hfps - r2) <= 7.0 || fabs(hfps - r3) <= 4.0;
         int want = (int)((fabs(hfps - r2) <= 7.0 ? r2 : fabs(hfps - r3) <= 4.0 ? r3 : hfps) + 0.5) + 1; if (want > g_pairCapMax) want = g_pairCapMax; if (want < 20) want = 20;
-        if (abs(want - g_pairCap) >= (lock ? 3 : 2)) { static int told = 0; if (told++ < 20) logf("PACE: optical frame generation - the host's loop runs %.0f a second of %.0f; the pair cap follows it: %d -> %d pairs/s", hfps, (double)dh, g_pairCap, want); g_pairCap = want; }
+        if (abs(want - g_pairCap) >= (lock ? 3 : 2)) { static int told = 0; if (told++ < 20) logf("PACE: optical frame generation - the headset runs %.0f Hz, the host's own loop %.0f a second (%s); the game makes up to %d pairs/s for it (was %d)", (double)dh, hfps, fabs(hfps - r2) <= 7.0 ? "half: one generated frame per real one" : fabs(hfps - r3) <= 4.0 ? "a third: two generated frames per real one" : "no even fraction of the headset's rate", want, g_pairCap); g_pairCap = want; }
         return; }
     static int bad = 0; const int was = g_pairCap; g_pairCap = paceStep(g_pairCap, g_pairCapMax, g_pairCapMin, hfps, dh, pps, bad, good);
     if (g_pairCap < was) g_capDowns++; else if (g_pairCap > was) g_capUps++;
@@ -4223,17 +4228,24 @@ static void bodyStep(const float *root, const float *U, const float *F, bool was
             if (addH != 0.0f) { vrin::holdAdd(addH); nHorseFollow++; if (vrin::moveYawOk.load()) vrin::moveYaw = traversal::wrap180(vrin::moveYaw.load() + addH); }   // the stick's forward (when it is not your head's) turns with the view
             if (hf.began) { vrin::turnSeq++; static u64 told = 0; if (hf.turns != t0 && (hf.turns <= 6 || now - told > 10000)) { told = now; logf("HORSE: the horse faces %.0f deg, %.0f deg from where your view was last set to it; your head looks %.0f deg (%.0f deg from the horse's forward) - the view turns, never past your head facing the horse's forward (turn %u; horse_view_follow_deg %.0f, %.0f deg/s)", nyH, traversal::wrap180(nyH - hf.ref), hyH, traversal::wrap180(nyH - hyH), hf.turns, g_horseFollowDeg, g_horseFollowDps); } } }
         rein::stats(now, jmH); (void)horseP; }
-    {   // 0.22.247 (owner, 16 Nov: "just like standoff, could you rotate the player towards the enemy when they do a chain assassinate"): at the chain press
-        // (the left Y sent as Triangle while the game offers one) the view turns at once onto the enemy the chain takes - the nearest offer on another person
-        // than the one just assassinated (wui::assn), else the nearest offer. Your head's own direction is what turns: the enemy ends up straight ahead of
-        // where you look. Nothing turns when no such enemy is known. assassinate_chain_face 0 = off
-        static u64 doneAt = 0; const u64 pa = vrin::assnChainPressAt.load();
-        if (pa && pa != doneAt) { doneAt = pa; const u64 tg = vrin::assnChainTarget.load(); u8 *hr = fp::heroPtr(); float mj[16], mt[16];
-            if (g_chainFace && wasActive && !g_playFlat && headOk && tg && !(tg & 7) && hr && cpyMem(mj, hr + 0x150, 64) && cpyMem(mt, (const u8 *)tg + 0x150, 64) && std::isfinite(mt[12] + mt[13] + mj[12] + mj[13]) && (fabsf(mt[12] - mj[12]) > 1.0f || fabsf(mt[13] - mj[13]) > 1.0f)) {
-                const float tgt = atan2f(mt[13] - mj[13], mt[12] - mj[12]) * D, hyK = atan2f(headF[1], headF[0]) * D, dK = traversal::wrap180(tgt - hyK), su2 = g_cfg.unitsPerM * 0.01f, mK = sqrtf((mt[12] - mj[12]) * (mt[12] - mj[12]) + (mt[13] - mj[13]) * (mt[13] - mj[13])) / su2 * 0.01f;
-                if (fabsf(dK) > 3.0f) { vrin::holdAdd(dK); vrin::turnSeq++; if (vrin::moveYawOk.load()) vrin::moveYaw = traversal::wrap180(vrin::moveYaw.load() + dK); }
-                logf("CHAIN: the chain assassination pressed - the view turned %.0f deg onto its enemy %p (%.1f m off, at %.0f deg; your head looked %.0f deg) (assassinate_chain_face 1)", dK, (void *)tg, mK, tgt, hyK); }
-            else logf("CHAIN: the chain assassination pressed - the view not turned (%s)", !g_chainFace ? "assassinate_chain_face 0" : !tg ? "no enemy with the game's offer is known" : !headOk ? "your head's direction is not known" : "that enemy's place could not be read"); } }
+    {   // 0.22.247 / 0.22.248 (owner, 16 Nov: "just like standoff, could you rotate the player towards the enemy when they do a chain assassinate"; after 247's
+        // snap: "I said EXACTLY LIKE STANDOFF, not a snap turn"). At the chain press (the left Y sent as Triangle while the game offers one) the view EASES round
+        // onto the enemy the chain takes, by the standoff's own rule (mth, 0.19.37): what is left is measured from where your head looks every tick - your own
+        // turn counts - the turn rate goes toward 3 x what is left (150 deg/s at most, smoothed over 0.15 s), and the turn ends once your head is within
+        // 6 deg of that enemy (or after 3 s, or when its place can no longer be read). The enemy: the nearest offer on another person than the one just
+        // assassinated (wui::assn), else the nearest offer. assassinate_chain_face 0 = off
+        static u64 doneAt = 0, chainTg = 0, chainFrom = 0; static float cRate = 0.0f, cSum = 0.0f; const u64 pa = vrin::assnChainPressAt.load();
+        if (pa && pa != doneAt) { doneAt = pa; const u64 tg = vrin::assnChainTarget.load();
+            if (g_chainFace && wasActive && !g_playFlat && headOk && tg && !(tg & 7)) { chainTg = tg; chainFrom = now; cRate = 0.0f; cSum = 0.0f; }
+            else { chainTg = 0; logf("CHAIN: the chain assassination pressed - the view not turned (%s)", !g_chainFace ? "assassinate_chain_face 0" : !tg ? "no enemy with the game's offer is known" : !headOk ? "your head's direction is not known" : "not in first-person play"); } }
+        if (chainTg) { u8 *hr = fp::heroPtr(); float mj[16], mt[16];
+            const bool ok = wasActive && !g_playFlat && headOk && hr && now - chainFrom < 3000 && cpyMem(mj, hr + 0x150, 64) && cpyMem(mt, (const u8 *)chainTg + 0x150, 64) && std::isfinite(mt[12] + mt[13] + mj[12] + mj[13]) && (fabsf(mt[12] - mj[12]) > 1.0f || fabsf(mt[13] - mj[13]) > 1.0f);
+            if (!ok) { logf("CHAIN: the view's turn onto the chain's enemy ended after %.0f deg (%s)", cSum, now - chainFrom >= 3000 ? "3 s" : "its place can no longer be read, or first person ended"); chainTg = 0; }
+            else { const float tgt = atan2f(mt[13] - mj[13], mt[12] - mj[12]) * D, hyK = atan2f(headF[1], headF[0]) * D, pend = traversal::wrap180(tgt - hyK);
+                float want = pend * 3.0f; want = want > 150.0f ? 150.0f : want < -150.0f ? -150.0f : want; cRate += (want - cRate) * (dt > 0.0f ? 1.0f - expf(-dt / 0.15f) : 0.0f);
+                float st = cRate * dt; if (fabsf(st) > fabsf(pend)) st = pend;
+                if (st != 0.0f) { vrin::holdAdd(st); if (cSum == 0.0f) { vrin::turnSeq++; vrin::moveCapture(30); } cSum += st; }
+                if (fabsf(pend) < 6.0f) { logf("CHAIN: the chain assassination - the view eased %.0f deg onto its enemy %p over %llu ms, as in a standoff (assassinate_chain_face 1)", cSum, (void *)chainTg, (unsigned long long)(now - chainFrom)); chainTg = 0; cRate = 0.0f; } } } }
     {   // 0.22.237 a crawlspace's way in / out (fade_hold.h): black while Jin's "use" animation (mode 7) runs, the view onto his facing as it ends
         static fade_hold::State cf; static int jmPrev = -1; const int jmC = g_jinMode.load(); const bool hostOkC = !g_playFlat && S && hostFresh(), onC = g_crawlFade && wasActive && !g_playFlat;
         if (onC && jmC == 7 && jmPrev == 1 && !cf.wantsBlack()) { cf.begin(now); logf("CRAWL: Jin's mode 1 -> 7 (a crawlspace's way in or out, or another thing he uses) - black asked of the headset (request %u), held while it runs, %d ms at most", cf.request, g_crawlMaxMs); }
