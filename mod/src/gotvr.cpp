@@ -22400,7 +22400,65 @@ static int variant = 0; static bool inZ0 = false, ok = false; static FnV1 oParit
 // from the simulation half, made once per tick.
 static int foliageFix = 1; static bool deferGrass = false, deferGrass2 = false;
 static FnV1 oGrassRel = nullptr; static std::atomic<u64> nDeferred{0}, nRemade{0}, nGrassRel{0};
-static int zSync = 0; static std::atomic<u64> syncOk{0}, syncTimeout{0}, syncNoPub{0}, syncUs{0};   // 0.22.2 VR same-frame: wait for the left eye's GPU work first
+static int zSync = 0; static std::atomic<u64> syncOk{0}, syncTimeout{0}, syncNoPub{0}, syncUs{0}, syncSpared{0};   // 0.22.2 VR same-frame: wait for the left eye's GPU work first
+// 0.22.240 INSTANCE STREAMS OF ITS OWN FOR THE RIGHT RENDER (owner, 15 Nov: stereo_sf_gpu_sync off "brought back the shadow flicker"; then "fix the GPU
+// sync then without that ... setting"). The wait cures it, so the cause is CPU-written memory the left eye's GPU work still reads. Read from the
+// executable: the instanced-draw object 0x143376280 keeps 12 instance streams per frame parity (pointer table +0x1D4B0, [parity * 12 + stream]; stream =
+// 0x38 bytes: u32 used, u32 chunk, chunk list +8 / size +0x10 / tag 5 +0x18 / capacity +0x1C, SRW lock +0x20, mapped chunk +0x28, element size +0x30,
+// elements per 256 KB chunk +0x34). 0x6177E0 (Sched_FrameBegin - the right render's step 0) sets used = 0 on the streams of the frame's parity, and
+// every instanced batch (0xAACED0: the shadow manager 0x64651C and the mesh renderer 0xAAE6A1) takes its instances from them (0x6074D0), writes them
+// into the CPU-mapped chunk and binds the chunk (0x608EF0). Both renders of a pair share the frame number, so the right render rewrote, from offset 0
+// and in whatever order its jobs ran, the instance data the left eye's shadow and mesh draws had not yet been executed with on the GPU: the left eye
+// drew some batches with other objects' transforms for one image. The table has exactly these three users. Now the 12 table entries of the frame's
+// parity point at mod-owned streams (two sets, taken by parity as the game takes its own) from before the right render's step 0 until its Parity has
+// returned; the game's own code fills, grows and binds them. The game's streams keep the left render's data until the next tick with that parity.
+// The mod-owned chunks are never freed (the object is torn down only at exit). stereo_sf_instance_streams (default 1 in the test build, 0 otherwise
+// until a headset run has shown it). stereo_sf_gpu_sync = 2 (the new default) waits for the left eye's GPU work only while the right render has no
+// buffers of its own.
+namespace instBank {
+static std::atomic<int> on{0};
+alignas(16) static u8 mine[2][12][0x38]; static u8 *saved[12], *game[24]; static u64 gameUse[12];
+static bool sigChecked = false, sigOk = false, made = false, swapped = false, bad = false; static int par = 0, samples = 0;
+static std::atomic<u64> nSwap{0}, nLeftTouched{0}, nUnused{0};
+static u8 **table() { return (u8 **)(g_base + 0x3376280 + 0x1D4B0); }
+static bool streamOk(const u8 *s) { if (!s || !readable(s, 0x38)) return false; const u32 el = *(const u32 *)(s + 0x30), cap = *(const u32 *)(s + 0x34);
+    return el >= 4 && el <= 0x4000 && cap == 0x40000 / el && *(const u32 *)(s + 0x18) == 5 && *(const u32 *)(s + 4) <= 4096 && *(const u32 *)(s + 0x10) <= 4096; }
+static bool usable() { return on.load() != 0 && made && !bad; }   // from the tick before: the wait is decided before the right render starts
+static bool begin() {
+    if (!on.load() || bad || g_zPhase.load() != 1 || g_flatRender.load()) return false;
+    if (!sigChecked) { sigChecked = true;
+        const Sig a = {"instance streams: frame-begin reset", 0x61787F, "48 8B BC CB B0 D4 01 00"}, b2 = {"instance streams: take", 0x60750F, "48 8B 9C D1 B0 D4 01 00"},
+            c = {"instance streams: bind", 0x608F4D, "49 8B 84 CE B0 D4 01 00"}, d = {"instance streams: reset entry", 0x6177E0, "48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 30"},
+            e = {"instance streams: made with tag 5", 0x6189CE, "48 C7 40 18 05 00 00 00"}, f = {"instance streams: 256 KB chunks", 0x6189E4, "B8 00 00 04 00 99 F7 F9 41 89 40 34"};
+        sigOk = checkSig(a) && checkSig(b2) && checkSig(c) && checkSig(d) && checkSig(e) && checkSig(f);
+        logf("INSTANCE STREAMS: the game's stream code %s", sigOk ? "matches - the right render gets streams of its own" : "differs in this build - off (stereo_sf_gpu_sync 2 waits instead)"); }
+    if (!sigOk) { bad = true; return false; }
+    u8 **t = table(); if (!readable(t, 24 * sizeof(u8 *))) return false;
+    if (!made || memcmp(game, t, sizeof game)) {   // first use, or the game made its streams anew: check all 24 again
+        for (int k = 0; k < 24; k++) { if (!streamOk(t[k])) return false; for (int b = 0; b < 2; b++) for (int i = 0; i < 12; i++) if (t[k] == mine[b][i]) return false; }
+        for (int i = 0; i < 12; i++) if (*(const u32 *)(t[i] + 0x30) != *(const u32 *)(t[12 + i] + 0x30)) return false;
+        if (made) { for (int i = 0; i < 12; i++) if (*(const u32 *)(t[i] + 0x30) != *(const u32 *)(mine[0][i] + 0x30)) { bad = true; logf("INSTANCE STREAMS: the game's stream sizes changed - off"); return false; } }
+        else { for (int b = 0; b < 2; b++) for (int i = 0; i < 12; i++) { u8 *m = mine[b][i]; memset(m, 0, 0x38); *(u64 *)(m + 0x18) = 5; memcpy(m + 0x30, t[i] + 0x30, 8); }
+            made = true; char z[128]; int n = 0; for (int i = 0; i < 12; i++) n += snprintf(z + n, sizeof z - n, "%s%u", i ? " " : "", *(const u32 *)(t[i] + 0x30));
+            logf("INSTANCE STREAMS: 2 x 12 streams of the right render's own made (element bytes %s)", z); }
+        memcpy(game, t, sizeof game); }
+    par = (int)(*(volatile u32 *)(g_base + 0x19F1A50) & 1);
+    for (int i = 0; i < 12; i++) { saved[i] = t[par * 12 + i]; gameUse[i] = *(const u64 *)saved[i]; t[par * 12 + i] = mine[par][i]; }
+    swapped = true; nSwap++; return true;
+}
+static void end() {
+    if (!swapped) return; swapped = false; u8 **t = table(); bool moved = false, touched = false; u32 used = 0, chunks = 0;
+    for (int i = 0; i < 12; i++) { if (t[par * 12 + i] != mine[par][i]) moved = true; t[par * 12 + i] = saved[i];
+        if (*(const u64 *)saved[i] != gameUse[i]) touched = true; used += *(const u32 *)mine[par][i] + *(const u32 *)(mine[par][i] + 4) * *(const u32 *)(mine[par][i] + 0x34); chunks += *(const u32 *)(mine[par][i] + 0x10); }
+    memcpy(game, t, sizeof game);
+    if (touched) nLeftTouched++; if (!used) nUnused++;
+    if (moved) { bad = true; logf("INSTANCE STREAMS: the game replaced a table entry during the right render - off (stereo_sf_gpu_sync 2 waits instead)"); }
+    // the left render's streams must be exactly as it left them; a write past the table would show here
+    if (touched && nLeftTouched.load() >= 8 && !bad) { bad = true; logf("INSTANCE STREAMS: the left render's streams were written during 8 right renders - not separated, off (stereo_sf_gpu_sync 2 waits instead)"); }
+    if (samples < 8) logf("INSTANCE STREAMS sample %d: parity %d, the right render took %u instances from its own streams (%u chunks), the left render's streams %s", ++samples, par, used, chunks, touched ? "CHANGED" : "untouched");
+}
+struct Scope { bool active = false; void start() { active = begin(); } ~Scope() { if (active) end(); } };   // started right before the right render's step 0
+}
 #include "celestial_query.inc"
 #ifdef GOTVR_ISOLATED_VR_TEST
 #include "flare_diagnostics.inc"
@@ -22449,6 +22507,7 @@ static void end(){if(!swapped)return;u8 *s=slots();
     }
     memcpy(eye,s,64);memcpy(s,saved,64);swapped=false;
 }
+static bool usable(){return ownerDestroy&&g_sfLightEyeBuffers.load()!=0&&ready;}   // 0.22.240 from the tick before
 struct Scope {bool active;Scope():active(begin()){}~Scope(){if(active)end();}};
 static u64 hOwnerDestroy(u8 *owner){
     // Native 63FF50 retires owner+14FB0 and +14F90 at 640027,
@@ -22687,6 +22746,7 @@ static void secondHalf() {
 #ifdef GOTVR_ISOLATED_VR_TEST
     lightEyes::Scope lightScope;
 #endif
+    instBank::Scope instScope;   // 0.22.240 started below, right before step 0 (the stream reset); ends when Parity has returned
     LARGE_INTEGER q0, q1, qf; QueryPerformanceCounter(&q0);
     float *c = (float *)G(0x1489DF0), sv[24]; memcpy(sv, c, sizeof sv); g_psTickDt = sv[18];
     {   const int k = g_sfClockKeep.load(std::memory_order_relaxed);   // 0.22.167 S2 in same-frame (near.txt sfclk / stereo_sf_clock_keep): the right render keeps these clock fields as the left tick wrote them
@@ -22697,6 +22757,7 @@ static void secondHalf() {
     if (g_cfg.xr == 4 && g_zPhase.load() == 1) { const bool zt = (g_psZone.load() & 2) != 0; const float k18 = c[18]; if (zt) c[18] = 0.0f; if (sfTail && tailOk) runTail(); if (zt) c[18] = k18; if (sfBank) bankRestore(); }   // 0.22.4 the frame end between the eyes, the used-up values back
     if (g_cfg.xr == 4 && g_zPhase.load() == 1 && zdiff::mode == 1) zdiff::atRightStart();   // 0.22.3 the right eye's start state
     if (g_cfg.xr == 4 && g_zPhase.load() == 1 && hdiff::sf()) hdiff::point(2);   // 0.22.10
+    instScope.start();   // the tail above still belongs to the left render
     Z0S(0, ((F1i)G(0x577920))(G(0x148A3F0), 3));
     if (done_() != 0) { aborts++; logf("Z0 abort: %d jobs still counted complete after FrameBegin - Parity, nothing else", done_()); Z0S(55, oParity(G(0x148A3F0))); goto out; }
     if (g_cfg.xr == 4 && g_zPhase.load() == 1 && sfPrep && prepOk) { g_crumb = 8900; const bool zp_ = (g_psZone.load() & 1) != 0; float *ckp = (float *)G(0x1489DF0); const float k18p = ckp[18]; if (zp_) ckp[18] = 0.0f; runPrep(); if (zp_) ckp[18] = k18p; }   // 0.22.7 the frame's render preparation, as the frozen tick runs it
@@ -22800,7 +22861,15 @@ static void hParity(void *p) {
 #ifdef GOTVR_ISOLATED_VR_TEST
     {const u64 until=g_shadowSerialUntil.load();serialProbe=until&&GetTickCount64()<until;}
 #endif
-    if (vrSF && (zSync||serialProbe)) {   // Bounded control distinguishes cross-eye in-flight overwrite from culling/history errors.
+    const bool ownBuffers = instBank::usable()
+#ifdef GOTVR_ISOLATED_VR_TEST
+        && lightEyes::usable()
+#else
+        && false   // the shadow records' own buffers exist in the test build only so far
+#endif
+        ;
+    const bool waitNow = zSync == 1 || (zSync == 2 && !ownBuffers); if (zSync == 2 && !waitNow) syncSpared++;
+    if (vrSF && (waitNow||serialProbe)) {   // Bounded control distinguishes cross-eye in-flight overwrite from culling/history errors.
         const u32 lid = frameCtr();   // still the left eye's id here (g_zPhase 0)
         const LARGE_INTEGER a = [] { LARGE_INTEGER q; QueryPerformanceCounter(&q); return q; }(); const int r = pub::gpuDone(lid, 40);
         LARGE_INTEGER b, fq; QueryPerformanceCounter(&b); QueryPerformanceFrequency(&fq); syncUs += (u64)((b.QuadPart - a.QuadPart) * 1000000 / (fq.QuadPart ? fq.QuadPart : 1));
@@ -22843,10 +22912,10 @@ static void tick1s() {   // the per-second line
     static u64 h0 = 0, a0 = 0, s0 = 0, u0 = 0, d0 = 0, r0 = 0, w0[NSTAMP] = {}, zr0 = 0, sy0[4] = {}, tb0[3] = {}; const u64 h = halves.load(), a = aborts.load(), sk = skipped.load(), us = sumUs.load();
     int top[3] = {-1, -1, -1}; for (int i = 0; i < 64; i++) for (int k = 0; k < 3; k++) if (top[k] < 0 || maxMs[i] > maxMs[top[k]]) { for (int j = 2; j > k; j--) top[j] = top[j - 1]; top[k] = i; break; }
     static u64 pb0 = 0, tk0 = 0; const u64 pb = g_passBodies.load(), tk = c_tick.load(); const double ppt = tk > tk0 ? (double)(pb - pb0) / (double)(tk - tk0) : 0.0; pb0 = pb; tk0 = tk;
-    logf("   Z0/s: [%s] second halves %llu, aborted %llu, skipped (not gameplay, or off by Ctrl+Alt+F12) %llu | the second half took %.2f ms on average | main-view passes per tick %.1f (doubles when the second render really draws) | slowest steps ever: %d (%u ms) %d (%u ms) %d (%u ms) | scheduler allocated %d completed %d | foliage fix %s: releases moved %llu, re-made by the second render %llu | history fix %s: stamps put back TAA %llu/%llu/%llu light %llu fx %llu %llu | right eyes on the left eye's position %llu | sync %s: done %llu, timed out %llu, not published %llu, waited %.2f ms avg | tail %s %llu, bank %s %llu, prep %s %llu", !g_zLive.load() ? "off" : variant == 1 ? "variant I" : "variant N",
+    logf("   Z0/s: [%s] second halves %llu, aborted %llu, skipped (not gameplay, or off by Ctrl+Alt+F12) %llu | the second half took %.2f ms on average | main-view passes per tick %.1f (doubles when the second render really draws) | slowest steps ever: %d (%u ms) %d (%u ms) %d (%u ms) | scheduler allocated %d completed %d | foliage fix %s: releases moved %llu, re-made by the second render %llu | history fix %s: stamps put back TAA %llu/%llu/%llu light %llu fx %llu %llu | right eyes on the left eye's position %llu | sync %s: done %llu, timed out %llu, not published %llu, waited %.2f ms avg | tail %s %llu, bank %s %llu, prep %s %llu | own buffers (totals): the wait not needed %llu, right renders on their own instance streams %llu, the left render's streams changed %llu", !g_zLive.load() ? "off" : variant == 1 ? "variant I" : "variant N",
          (unsigned long long)(h - h0), (unsigned long long)(a - a0), (unsigned long long)(sk - s0), h > h0 ? (us - u0) / 1000.0 / (double)(h - h0) : 0.0, ppt, top[0], top[0] >= 0 ? maxMs[top[0]] : 0, top[1], top[1] >= 0 ? maxMs[top[1]] : 0, top[2], top[2] >= 0 ? maxMs[top[2]] : 0, alloc_(), done_(), foliageFix ? "on" : "off", (unsigned long long)(nDeferred.load() - d0), (unsigned long long)(nRemade.load() - r0), historyFix ? "on" : "off",
-         (unsigned long long)(nRewound[0].load() - w0[0]), (unsigned long long)(nRewound[1].load() - w0[1]), (unsigned long long)(nRewound[2].load() - w0[2]), (unsigned long long)(nRewound[3].load() - w0[3]), (unsigned long long)(nRewound[4].load() - w0[4]), (unsigned long long)(nRewound[5].load() - w0[5]), (unsigned long long)(g_zRfix.load() - zr0), zSync ? "on" : "off", (unsigned long long)(syncOk.load() - sy0[0]), (unsigned long long)(syncTimeout.load() - sy0[1]), (unsigned long long)(syncNoPub.load() - sy0[2]),
-         (syncOk.load() + syncTimeout.load() + syncNoPub.load() - sy0[0] - sy0[1] - sy0[2]) ? (double)(syncUs.load() - sy0[3]) / 1000.0 / (double)(syncOk.load() + syncTimeout.load() + syncNoPub.load() - sy0[0] - sy0[1] - sy0[2]) : 0.0, sfTail && tailOk ? "on" : "off", (unsigned long long)(nTail.load() - tb0[0]), sfBank ? "on" : "off", (unsigned long long)(nBank.load() - tb0[1]), sfPrep && prepOk ? "on" : "off", (unsigned long long)(nPrep.load() - tb0[2]));
+         (unsigned long long)(nRewound[0].load() - w0[0]), (unsigned long long)(nRewound[1].load() - w0[1]), (unsigned long long)(nRewound[2].load() - w0[2]), (unsigned long long)(nRewound[3].load() - w0[3]), (unsigned long long)(nRewound[4].load() - w0[4]), (unsigned long long)(nRewound[5].load() - w0[5]), (unsigned long long)(g_zRfix.load() - zr0), zSync == 1 ? "on" : zSync == 2 ? "auto" : "off", (unsigned long long)(syncOk.load() - sy0[0]), (unsigned long long)(syncTimeout.load() - sy0[1]), (unsigned long long)(syncNoPub.load() - sy0[2]),
+         (syncOk.load() + syncTimeout.load() + syncNoPub.load() - sy0[0] - sy0[1] - sy0[2]) ? (double)(syncUs.load() - sy0[3]) / 1000.0 / (double)(syncOk.load() + syncTimeout.load() + syncNoPub.load() - sy0[0] - sy0[1] - sy0[2]) : 0.0, sfTail && tailOk ? "on" : "off", (unsigned long long)(nTail.load() - tb0[0]), sfBank ? "on" : "off", (unsigned long long)(nBank.load() - tb0[1]), sfPrep && prepOk ? "on" : "off", (unsigned long long)(nPrep.load() - tb0[2]), (unsigned long long)syncSpared.load(), (unsigned long long)instBank::nSwap.load(), (unsigned long long)instBank::nLeftTouched.load());
     { static u64 lastP = 0, p0 = 0; const u64 tnP = GetTickCount64(); if (tnP - lastP >= 10000) { lastP = tnP; const u64 pn = g_psOnceN.load();   // 0.22.235
         logf("   PARTICLES ONCE/10s: stereo_sf_particles_once %d (%s) - right renders that drew the particles the left render simulated (no preparation and no step of their own) %llu", g_psOnce.load(), psOnceOn() ? "in effect" : g_psOnce.load() ? "NOT in effect: the game's particle functions differ from the build they were read from" : "off", (unsigned long long)(pn - p0)); p0 = pn; } }
     { static u64 lastSt = 0; const u64 tn2 = GetTickCount64(); if (tn2 - lastSt >= 10000) { lastSt = tn2; LARGE_INTEGER fq; QueryPerformanceFrequency(&fq); char ln[1200]; int o = 0; double tot = 0;   // 0.22.92 Z0STEP/10s: where the second half's time goes (P3's target)
@@ -22900,7 +22969,24 @@ static void install(const wchar_t *ini) {
         // (0.22.2's test, costs a few ms a pair) - if the flicker goes with it, that class is the cause. Default 0. Ctrl+Alt+F12 still resets it to 0.
         // 0.22.239 default 1 (owner, 15 Nov, after a session with it off: "getting rid of the gpu sync setting brought back the shadow flicker, we need it back ...
         // on by default in the release build"): the flicker IS that class. Until the right render has buffers of its own this wait is the fix; it costs ~16 ms a pair.
-        zSync = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_gpu_sync", 1, ini) ? 1 : 0; logf("SAME-FRAME: stereo_sf_gpu_sync %d - the right render %s for the left eye's GPU work (on: no shadow flicker, slower pairs)", zSync, zSync ? "waits" : "does NOT wait");
+        // 0.22.240 (owner: "fix the GPU sync then without that ... setting"): 2 = the new default - wait only while the right render has no buffers of
+        // its own (instBank + the shadow records' buffers). 1 always waits, 0 never.
+        zSync = (int)GetPrivateProfileIntW(L"gotvr", L"stereo_sf_gpu_sync", 2, ini); if (zSync < 0 || zSync > 2) zSync = 2;
+        {
+#ifdef GOTVR_ISOLATED_VR_TEST
+            const int dflt = 1;
+#else
+            const int dflt = 0;   // not shown in a headset yet: the release build keeps the wait
+#endif
+            instBank::on = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_instance_streams", dflt, ini) ? 1 : 0;
+#ifdef GOTVR_ISOLATED_VR_TEST
+            g_sfLightEyeBuffers = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_shadow_records", 1, ini) ? 1 : 0;
+            logf("SAME-FRAME: the right render's own buffers - instance streams %d (stereo_sf_instance_streams), shadow records %d (stereo_sf_shadow_records)", instBank::on.load(), g_sfLightEyeBuffers.load());
+#else
+            logf("SAME-FRAME: the right render's own instance streams %d (stereo_sf_instance_streams)", instBank::on.load());
+#endif
+        }
+        logf("SAME-FRAME: stereo_sf_gpu_sync %d - the right render %s for the left eye's GPU work (waiting: no shadow flicker, slower pairs)", zSync, zSync == 1 ? "always waits" : zSync == 2 ? "waits only while it has no buffers of its own" : "never waits");
         sfTail = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_tail", 1, ini) ? 1 : 0; sfBank = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_bank", 1, ini) ? 1 : 0; tailOk = tailCheck();
         logf("SAME-FRAME: tail between the eyes %s (%d calls checked %s), bank of %d used-up values %s", sfTail ? "on" : "off", (int)(sizeof kTail / sizeof kTail[0]), tailOk ? "OK" : "FAILED - off", (int)NBANK, sfBank ? "on" : "off"); }
     if (vrsf) { const MH_STATUS fb = MH_CreateHook(g_base + 0x577920, (void *)hFB, (void **)&oFB); if (fb != MH_OK) { oFB = nullptr; logf("ZDIFF: the FrameBegin hook failed (%s) - Ctrl+Alt+Home does nothing", MH_StatusToString(fb)); }

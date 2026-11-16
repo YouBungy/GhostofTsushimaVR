@@ -17,6 +17,11 @@ int main() {
     control(false, false, true, false); check(!state.desired.enabled, "startup FG disabled");
     control(true, false, false, true); check(active && state.desired.enabled && state.desired.frame_generation == 2 && state.desired.motion_vectors == 1, "native DLSSG enabled");
     int n = requests; control(true, false, false, true); check(requests == n, "unchanged control has no new request");
+    // OFXR forces backend 0 with DLSS frame generation in its own settings code; a provider request must ask for the same
+    check(state.desired.backend == 0, "DLSS generation is requested with backend 0");
+    state.desired.backend = 2; n = requests; control(true, false, false, true); check(requests == n + 1 && state.desired.backend == 0, "a profile backend of 2 is corrected to 0");
+    cfg.ofxrBackend = -1; state.desired.backend = 2; n = requests; control(true, false, false, true); check(requests == n && state.desired.backend == 2, "ofxr_dlssg_backend=-1 leaves the profile backend");
+    cfg.ofxrBackend = 0; control(true, false, false, true); check(state.desired.backend == 0, "back to backend 0");
     auto send = [](int eye, unsigned frame, unsigned depth, unsigned motion, float ms = 16) {
         guides(eye, (ID3D12Resource*)1, (ID3D12Resource*)2, (ID3D12Resource*)3,
                (ID3D12CommandQueue*)4, (ID3D12GraphicsCommandList*)5, 2816, 2816,

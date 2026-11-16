@@ -75,7 +75,12 @@ static void control(bool native, bool afw, bool flat, bool fresh) {
     auto want = state.desired; want.enabled = allow ? 1 : 0;
     want.frame_generation = cfg.frameGen == 2 ? 2 : 0;
     want.motion_vectors = cfg.frameGen == 2 ? 1 : 0;
-    if (want.enabled != state.desired.enabled || want.frame_generation != state.desired.frame_generation || want.motion_vectors != state.desired.motion_vectors) {
+    if (cfg.frameGen == 2 && cfg.ofxrBackend >= 0) want.backend = cfg.ofxrBackend;
+    if (want.enabled != state.desired.enabled || want.frame_generation != state.desired.frame_generation || want.motion_vectors != state.desired.motion_vectors || want.backend != state.desired.backend) {
+        static int told = 0;
+        if (told < 8) { ++told; logf("OFXR request: enabled %d->%d, generator %d->%d, guides %d->%d, backend %d->%d (preset %d scale %d; OFXR revision %llu, sessions %u, providers %u)",
+            state.desired.enabled, want.enabled, state.desired.frame_generation, want.frame_generation, state.desired.motion_vectors, want.motion_vectors,
+            state.desired.backend, want.backend, want.preset, want.scale, (unsigned long long)state.revision, state.sessions, state.providers); }
         if (!setControl(&want)) { active = false; logf("OFXR: mode request refused"); return; }
     }
     if (active != allow) { previousFrame[0] = previousFrame[1] = 0;
@@ -84,9 +89,14 @@ static void control(bool native, bool afw, bool flat, bool fresh) {
     static uint64_t lastStats = 0; const uint64_t now = GetTickCount64();
     if (active && statistics && now - lastStats > 10000) {
         lastStats = now; OFXR_DlssGuideStatisticsV2 s{};
-        if (statistics(&s)) { logf("OFXR guide status: published %llu matched %llu used %llu stale %llu failures %llu status %u; ready %u errors %u last %d",
+        if (statistics(&s)) { static uint64_t usedBefore = 0, publishedBefore = 0;
+            // 'used' rises only when OFXR's generator made a frame pair from a guide pair: none in 10 s = no generated frames.
+            const uint64_t du = s.used >= usedBefore ? s.used - usedBefore : s.used, dp = s.published >= publishedBefore ? s.published - publishedBefore : s.published;
+            usedBefore = s.used; publishedBefore = s.published;
+            logf("OFXR guide status: published %llu matched %llu used %llu stale %llu failures %llu status %u; ready %u errors %u last %d | last 10 s: published %llu, used %llu%s; backend %d generator %d",
             (unsigned long long)s.published, (unsigned long long)s.matched, (unsigned long long)s.used,
-            (unsigned long long)s.resolve_stale_pairs, (unsigned long long)s.snapshot_failures, s.status, state.ready, state.errors, state.last_error);
+            (unsigned long long)s.resolve_stale_pairs, (unsigned long long)s.snapshot_failures, s.status, state.ready, state.errors, state.last_error,
+            (unsigned long long)dp, (unsigned long long)du, dp > 20 && !du ? " - NO GENERATED FRAMES" : "", state.desired.backend, state.desired.frame_generation);
             // Input acceptance is not a generated-frame presentation receipt.
             logf("OFXR input detail: invalid publications %llu, missing streams %llu, queue mismatches %llu, temporal rejects %llu, invalid rejects %llu, history-gap resets %llu (per-eye); pending %u bypass %u",
                 (unsigned long long)s.invalid_publications,(unsigned long long)s.resolve_missing_streams,
