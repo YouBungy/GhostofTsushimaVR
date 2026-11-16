@@ -4535,7 +4535,7 @@ static void bodyStep(const float *root, const float *U, const float *F, bool was
         // log: back in first person after each scripted shot "BODY OFF: the drawn body is -161 deg from your headset's direction ... riding 1" - on foot the
         // body is set to your heading after a scene, in the saddle it cannot be, and nothing turned the view): in the saddle the VIEW goes onto Jin's facing,
         // once per scene end / first-person start (the mount itself has its own turn, horse_mount.h)
-        else if (g_fp.bodyAlignOnLoad && headOk && ride && GetTickCount64() < bodyAlignUntil.load()) { static u64 doneFor = 0; const u64 until = bodyAlignUntil.load();
+        else if (g_fp.bodyAlignOnLoad && headOk && ride && g_jinMode.load() == 15 && GetTickCount64() < bodyAlignUntil.load()) { static u64 doneFor = 0;   /* 0.22.261 the game's Horse mode only: after the opening's fall the riding flag was still up for 170 ms on foot (mode 1) and the view was turned 166 deg off Jin */ const u64 until = bodyAlignUntil.load();
             if (doneFor != until) { doneFor = until; const float dV = wrapPi(nodeYaw - headYaw) * D;
                 if (fabsf(dV) > 5.0f) { vrin::holdAdd(dV); vrin::turnSeq++; }
                 logf("BODY ALIGN: %s in the saddle - the view turns %.0f deg onto Jin's facing (node %.1f, head %.1f deg; Jin's mode %d)", bodyAlignWhy.load() == 2 ? "the view was faced after a scene / load" : "first person started", dV, nodeYaw * D, headYaw * D, g_jinMode.load()); } }
