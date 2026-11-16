@@ -9,18 +9,24 @@
 // panel: native pixels per eye (manufacturer / spec pages); hz: refresh rates the headset offers; scheme: its controllers.
 window.GOTVR_HEADSETS = {
   quest3:  {name: 'Meta Quest 3', panel: [2064, 2208], hz: [72, 80, 90, 120], scheme: 'touch'},
+  quest3s: {name: 'Meta Quest 3S', panel: [1832, 1920], hz: [72, 80, 90, 120], scheme: 'touch'},
   quest2:  {name: 'Meta Quest 2', panel: [1832, 1920], hz: [72, 80, 90, 120], scheme: 'touch'},
+  questpro:{name: 'Meta Quest Pro', panel: [1800, 1920], hz: [72, 90], scheme: 'touch'},
+  pico4:   {name: 'Pico 4 / 4 Ultra', panel: [2160, 2160], hz: [72, 90], scheme: 'touch'},
   index:   {name: 'Valve Index', panel: [1440, 1600], hz: [80, 90, 120, 144], scheme: 'index'},
   frame:   {name: 'Steam Frame', panel: [2160, 2160], hz: [72, 80, 90, 120, 144], scheme: 'frame'},
   psvr2:   {name: 'PlayStation VR2', panel: [2000, 2040], hz: [90, 120], scheme: 'sense'},
   dreamair:{name: 'Pimax Dream Air', panel: [3840, 3552], hz: [72, 90], scheme: 'pimax'},
   other:   {name: 'Other OpenXR headset', panel: null, hz: null, scheme: 'touch'},
 };
-window.GOTVR_HEADSET_ORDER = ['quest3', 'quest2', 'index', 'frame', 'psvr2', 'dreamair', 'other'];
+window.GOTVR_HEADSET_ORDER = ['quest3', 'quest3s', 'quest2', 'questpro', 'index', 'frame', 'psvr2', 'pico4', 'dreamair', 'other'];
 // A name reported by Windows, the runtime or SteamVR -> headset id.
 window.GOTVR_HEADSET_FROM_NAME = name => {
   const n = String(name || '').toLowerCase();
+  if (/quest\s*3\s*s/.test(n)) return 'quest3s';
   if (/quest\s*3/.test(n)) return 'quest3';
+  if (/quest\s*pro/.test(n)) return 'questpro';
+  if (/\bpico\b/.test(n)) return 'pico4';
   if (/quest\s*2/.test(n)) return 'quest2';
   if (/dream\s*air/.test(n)) return 'dreamair';
   if (/steam\s*frame/.test(n)) return 'frame';
@@ -39,7 +45,7 @@ window.GOTVR_SCHEMES = {
   sense: {name: 'PlayStation VR2 Sense controllers', labels: {LX: '□ Square', LY: '△ Triangle', LM: 'Create', RA: '✕ Cross', RB: '○ Circle', LT: 'L2', RT: 'R2', LG: 'L1', RG: 'R1', LS: 'Left stick', RS: 'Right stick', LSC: 'L3 (left stick click)', RSC: 'R3 (right stick click)', RECENTER: 'Recenter in SteamVR, or F11'},
     note: 'Sense controllers have no OpenXR profile of their own: SteamVR presents them to games as Touch controllers, so Square and Triangle work as X and Y, Cross and Circle as A and B. If a button acts differently, change it in SteamVR → Settings → Controllers → Manage controller bindings → Ghost of Tsushima VR.'},
   index: {name: 'Valve Index controllers', labels: {LX: 'Left A (lower)', LY: 'Left B (upper)', LM: 'Left trackpad (press firmly)', RA: 'A (lower)', RB: 'B (upper)', LT: 'Left trigger', RT: 'Right trigger', LG: 'Left grip (squeeze the handle)', RG: 'Right grip (squeeze the handle)', LS: 'Left stick', RS: 'Right stick', LSC: 'Left stick click', RSC: 'Right stick click', RECENTER: 'Recenter in SteamVR, or F11'},
-    note: 'The lower button works as Quest X / A and the upper as Y / B on each hand. Index has no menu button (its system button belongs to SteamVR), so the pause menu is a firm press of the left trackpad.', needsNewHost: true},
+    note: 'The lower button works as Quest X / A and the upper as Y / B on each hand. Index has no menu button (its system button belongs to SteamVR), so the pause menu is a firm press of the left trackpad. The grips answer to a squeeze (their force sensor), not to a hand merely resting on them; Settings › Controls sets how hard.', needsNewHost: true},
   frame: {name: 'Steam Frame controllers', labels: {LX: 'D-pad down', LY: 'D-pad up (or left / right)', LM: 'View', RA: 'A', RB: 'B (or X / Y)', LT: 'Left trigger', RT: 'Right trigger', LG: 'Left grip', RG: 'Right grip', LS: 'Left stick', RS: 'Right stick', LSC: 'Left stick click', RSC: 'Right stick click', RECENTER: 'Recenter in SteamVR, or F11'},
     note: 'Laid out the way SteamVR itself maps Touch games onto the Frame controller: the D-pad\'s bottom button is X and its other three are Y; View is the menu; A is A and the other three right buttons are B. The bumpers are free.', needsNewHost: true},
   pimax: {name: 'Pimax controllers', labels: {LX: 'X (lower left button)', LY: 'Y (upper left button)', LM: 'Menu: assign in SteamVR', RA: 'A (lower right button)', RB: 'B (upper right button)', LT: 'Left trigger', RT: 'Right trigger', LG: 'Left grip', RG: 'Right grip', LS: 'Left stick', RS: 'Right stick', LSC: 'Left stick click', RSC: 'Right stick click', RECENTER: 'Recenter in Pimax Play / SteamVR, or F11'},

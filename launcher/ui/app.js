@@ -115,7 +115,10 @@
   const handFmt=a=>a.map(x=>String(+(+x).toFixed(2))).join(' ');
   function syncHandSet(){
     if(!fileOk('gotvr')||!HAND_KEYS)return '';
-    const id=headsetId()||'quest3', cur=draft.fp_hand_headset||'', now=handParse(HAND_KEYS.map(k=>draft[k]).join(' '));
+    const cur=draft.fp_hand_headset||'', now=handParse(HAND_KEYS.map(k=>draft[k]).join(' '));
+    // A headset you chose, or one that is proven (the runtime's own name, a device ID, GoTVR's last session), switches the hand values. A guess (a device
+    // name, a streamer running, SteamVR's log) never does: the values stay with the headset they belong to.
+    let id=headsetId()||'quest3'; if(headsetChoice()==='auto'&&!det?.strong)id=cur&&HS[cur]?cur:'quest3';
     if(!now||!HS[id])return '';
     if(cur===id){if(draft['fp_hand_set_'+id]!==handFmt(now))draft['fp_hand_set_'+id]=handFmt(now);return '';}   // this headset's set follows the live values (the in-headset keys change them)
     const ownerSet=handParse(HAND_KEYS.map(k=>owner[k]).join(' '))||now;
@@ -163,7 +166,7 @@
     await detectNow(false);
     render();
   }
-  const PROFILES={'/interaction_profiles/oculus/touch_controller':['Touch controllers','quest3'],'/interaction_profiles/meta/touch_controller_plus':['Touch Plus controllers','quest3'],'/interaction_profiles/facebook/touch_controller_pro':['Touch Pro controllers','quest3'],'/interaction_profiles/valve/index_controller':['Index controllers','index'],'/interaction_profiles/valve/frame_controller_valve':['Steam Frame controllers','frame'],'/interaction_profiles/htc/vive_controller':['Vive wands',''],'/interaction_profiles/microsoft/motion_controller':['Windows Mixed Reality controllers',''],'/interaction_profiles/khr/simple_controller':['Simple controller','']};
+  const PROFILES={'/interaction_profiles/oculus/touch_controller':['Touch controllers','quest3'],'/interaction_profiles/meta/touch_controller_plus':['Touch Plus controllers','quest3'],'/interaction_profiles/facebook/touch_controller_pro':['Touch Pro controllers','quest3'],'/interaction_profiles/valve/index_controller':['Index controllers','index'],'/interaction_profiles/valve/frame_controller_valve':['Steam Frame controllers','frame'],'/interaction_profiles/htc/vive_controller':['Vive wands',''],'/interaction_profiles/microsoft/motion_controller':['Windows Mixed Reality controllers',''],'/interaction_profiles/khr/simple_controller':['Simple controller',''],'/interaction_profiles/bytedance/pico4_controller':['Pico 4 controllers','pico4'],'/interaction_profiles/hp/mixed_reality_controller':['HP Reverb G2 controllers',''],'/interaction_profiles/htc/vive_cosmos_controller':['Vive Cosmos controllers',''],'/interaction_profiles/htc/vive_focus3_controller':['Vive Focus 3 controllers','']};
   const profileName=p=>p?(PROFILES[p]?.[0]||p):'controllers not reported';
   const nameToId=window.GOTVR_HEADSET_FROM_NAME;
   // Which headset is this? Proof outranks a name, and a name outranks a guess:
@@ -175,15 +178,15 @@
   //  6. SteamVR running and its log naming a headset recently.
   // A PS VR2 is never concluded from a name alone (its USB name shares Sony's vendor ID with the DualSense, and "vr2" matched other
   // peripherals): it needs the Sony vendor ID with the PS VR2 name, the runtime's own word, or GoTVRHost's last session.
-  const VENDOR_OF={quest3:'meta',quest2:'meta',index:'valve',frame:'valve',psvr2:'sony'};
+  const VENDOR_OF={quest3:'meta',quest3s:'meta',quest2:'meta',questpro:'meta',index:'valve',frame:'valve',psvr2:'sony'};
   function decide(raw){
-    if(probeRes?.headset){const id=nameToId(probeRes.headset);if(id)return {id,evidence:`headset check: ${probeRes.headset}`};}
+    if(probeRes?.headset){const id=nameToId(probeRes.headset);if(id)return {id,strong:true,evidence:`headset check: ${probeRes.headset}`};}
     const devs=raw?.devices||[];
-    for(const d of devs){const id=nameToId(d.name);if(id&&d.vendor&&VENDOR_OF[id]===d.vendor)return {id,evidence:`connected: ${d.name}`};}
-    if(devs.some(d=>d.vendor==='meta'||/vid_2833/i.test(d.hardwareId)))return {id:'quest3',evidence:'a Meta headset is connected (model not reported; Quest 3 assumed)'};
+    for(const d of devs){const id=nameToId(d.name);if(id&&d.vendor&&VENDOR_OF[id]===d.vendor)return {id,strong:true,evidence:`connected: ${d.name}`};}
+    if(devs.some(d=>d.vendor==='meta'||/vid_2833/i.test(d.hardwareId)))return {id:'quest3',strong:true,evidence:'a Meta headset is connected (model not reported; Quest 3 assumed)'};
     const ls=raw?.lastSession;
-    if(ls?.found&&ls.system){const id=nameToId(ls.system);if(id)return {id,evidence:`last GoTVR session: ${ls.system}`};}
-    if(ls?.found&&PROFILES[ls.leftProfile]?.[1])return {id:PROFILES[ls.leftProfile][1],evidence:`last GoTVR session: ${profileName(ls.leftProfile)}`};
+    if(ls?.found&&ls.system){const id=nameToId(ls.system);if(id)return {id,strong:true,evidence:`last GoTVR session: ${ls.system}`};}
+    if(ls?.found&&PROFILES[ls.leftProfile]?.[1])return {id:PROFILES[ls.leftProfile][1],strong:true,evidence:`last GoTVR session: ${profileName(ls.leftProfile)}`};
     for(const d of devs){const id=nameToId(d.name);if(id&&id!=='psvr2')return {id,evidence:`connected (by name): ${d.name}`};}
     if((raw?.services||[]).includes('virtualdesktop'))return {id:'quest3',evidence:'Virtual Desktop streamer running (a Meta headset over Wi-Fi; Quest 3 assumed)'};
     if((raw?.services||[]).includes('steamvr')&&raw?.steamvrLog?.model&&(raw.steamvrLog.ageSec==null||raw.steamvrLog.ageSec<3600)){const id=nameToId(raw.steamvrLog.model);if(id)return {id,evidence:`SteamVR (running) reports ${raw.steamvrLog.model}`};}
