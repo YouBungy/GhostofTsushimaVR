@@ -43,6 +43,13 @@ int main() {
     cfg.frameGen = 1; control(true, false, false, true);
     check(active && state.desired.frame_generation == 0 && state.desired.motion_vectors == 0, "optical comparison mode");
     n = publications; send(0, 112, 112, 112); check(publications == n, "optical mode does not publish DLSS guides");
+    // optical frame generation: the backend follows the multiplier OFXR's profile holds - FidelityFX (0) at 2x, the NVIDIA route that can do 3x (3) at 3x
+    check(state.desired.backend == 0, "optical 2x is requested with backend 0");
+    cfg.ofxrTriple = true; n = requests; control(true, false, false, true); check(requests == n + 1 && state.desired.backend == 3, "optical 3x is requested with backend 3");
+    n = requests; control(true, false, false, true); check(requests == n, "no second request while nothing changes");
+    cfg.ofxrOptical3xBackend = -1; state.desired.backend = 1; n = requests; control(true, false, false, true); check(requests == n && state.desired.backend == 1, "ofxr_optical_3x_backend=-1 leaves the profile backend");
+    cfg.ofxrOptical3xBackend = 3; cfg.ofxrTriple = false; control(true, false, false, true); check(state.desired.backend == 0, "back at 2x: backend 0 again");
+    cfg.frameGen = 2; cfg.ofxrTriple = true; state.desired.backend = 3; control(true, false, false, true); check(state.desired.backend == 0, "DLSS generation keeps backend 0 whatever the multiplier"); cfg.frameGen = 1; cfg.ofxrTriple = false; control(true, false, false, true);
     const float a[4] = {-.8f,.6f,.7f,-.65f}, b[4] = {-.6f,.9f,.6f,-.7f};
     const float f = render_policy::coverageFov(.9f, a, b, 1, 5);
     check(f > 1.97f && f < 1.98f, "shadow coverage includes outer right eye plus margin");

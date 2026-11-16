@@ -16,6 +16,12 @@ static uint64_t accepted = 0, rejected = 0, gapResets = 0;
 static bool file(const wchar_t *path) { const DWORD a = GetFileAttributesW(path); return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY); }
 static bool runtime(const wchar_t *dir) {
     wchar_t ini[MAX_PATH], value[MAX_PATH] = {}; swprintf(ini, MAX_PATH, L"%ls\\gotvr.ini", dir); cfg.read(ini);
+    {   // the multiplier OFXR itself will run: its per-app profile for this host, else its profile folder's own file (the launcher writes both)
+        wchar_t p[MAX_PATH]; int t = -1; swprintf(p, MAX_PATH, L"%ls\\OFXR\\profiles\\Profiles\\GoTVRHost.exe.ini", dir); if (file(p)) t = (int)GetPrivateProfileIntW(L"ofxr", L"triple_frame_gen", -1, p);
+        if (t < 0) { swprintf(p, MAX_PATH, L"%ls\\OFXR\\profiles\\ofxr-bridge.ini", dir); if (file(p)) t = (int)GetPrivateProfileIntW(L"ofxr", L"triple_frame_gen", -1, p); }
+        cfg.ofxrTriple = t > 0;
+        if (cfg.frameGen == 1) logf("OFXR optical frame generation: OFXR's profile asks for %s -> backend %d is requested (%s; ofxr_optical_backend %d, ofxr_optical_3x_backend %d)", cfg.ofxrTriple ? "3x (two generated frames per real one)" : t == 0 ? "2x" : "2x (no triple_frame_gen found)",
+            cfg.ofxrTriple ? cfg.ofxrOptical3xBackend : cfg.ofxrOpticalBackend, (cfg.ofxrTriple ? cfg.ofxrOptical3xBackend : cfg.ofxrOpticalBackend) == 3 ? "NVIDIA optical flow, the route that can do 3x" : (cfg.ofxrTriple ? cfg.ofxrOptical3xBackend : cfg.ofxrOpticalBackend) == 0 ? "FidelityFX optical flow: 2x only" : (cfg.ofxrTriple ? cfg.ofxrOptical3xBackend : cfg.ofxrOpticalBackend) < 0 ? "left as OFXR has it" : "NVIDIA optical flow", cfg.ofxrOpticalBackend, cfg.ofxrOptical3xBackend); }
     wchar_t selection[32]; GetPrivateProfileStringW(L"gotvr", L"vr_runtime", L"", selection, 32, ini);
     // Preserve the older explicit-manifest option only when the new selector is absent.
     if ((!selection[0] && cfg.runtimeJson[0]) || !_wcsicmp(cfg.runtime, L"custom")) {
@@ -76,6 +82,7 @@ static void control(bool native, bool afw, bool flat, bool fresh) {
     want.frame_generation = cfg.frameGen == 2 ? 2 : 0;
     want.motion_vectors = cfg.frameGen == 2 ? 1 : 0;
     if (cfg.frameGen == 2 && cfg.ofxrBackend >= 0) want.backend = cfg.ofxrBackend;
+    if (cfg.frameGen == 1) { const int b = cfg.ofxrTriple ? cfg.ofxrOptical3xBackend : cfg.ofxrOpticalBackend; if (b >= 0) want.backend = b; }   // optical: the backend that fits the multiplier (3x needs OFXR's backend 3)
     if (want.enabled != state.desired.enabled || want.frame_generation != state.desired.frame_generation || want.motion_vectors != state.desired.motion_vectors || want.backend != state.desired.backend) {
         static int told = 0;
         if (told < 8) { ++told; logf("OFXR request: enabled %d->%d, generator %d->%d, guides %d->%d, backend %d->%d (preset %d scale %d; OFXR revision %llu, sessions %u, providers %u)",
