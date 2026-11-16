@@ -1,8 +1,8 @@
 // Generated from the exact owner baseline. Do not hand-edit.
 window.GOTVR_OWNER_DEFAULTS = {
   "source": "<GAME_DIR>/GoTVR/gotvr.ini",
-  "capturedAt": "2026-11-16T05:33:47.000Z",
-  "sha256": "44dafdd854fa498f3c58aa1e23530d54f583375b4831d6cd42ccb1c5888974ee",
+  "capturedAt": "2026-11-16T05:43:00.000Z",
+  "sha256": "175b85c75d5492ae621f2c0f0395feb2e2e7b7805caf4d7fe0783a8dad3149cf",
   "policy": "Owner-approved baseline. Never rewrite, optimize, or replace without explicit owner instruction. Existing live INI wins on load.",
   "values": {
     "particle_upright_basis": "2",
@@ -100,7 +100,7 @@ window.GOTVR_OWNER_DEFAULTS = {
     "perf_fast_memcheck": "2",
     "perf_lod_scale": "1.0",
     "foveated_dlss": "1",
-    "debug_fill_consumables": "1",
+    "debug_fill_consumables": "0",
     "debug_particle_census": "1",
     "debug_throw_research": "0",
     "research_fx_hooks": "0",
@@ -612,6 +612,12 @@ window.GOTVR_OWNER_DEFAULTS = {
       "by": "owner request",
       "change": "profile renewed from the owner's current settings (\"make sure my ini is the default for the release build, minus the VR runtime/resolution/cheekyDLSS/frame gen stuff\"): kept from the previous profile - render_size 2816, fp_head_joint 123; left out - isolated_vr_test; new - stereo_sf_instance_streams 1, stereo_sf_shadow_records 1, stereo_sf_gpu_sync 2, horse_view_follow 1, horse_view_follow_deg 40",
       "previousSha256": "aa32a0c950e0d7f7d408aae7e9a11a6f61605d5f96c7076341bf7e9cd21013fb"
+    },
+    {
+      "date": "2026-11-16",
+      "by": "owner request",
+      "change": "debug_fill_consumables 1 -> 0 (\"Debug fill consumable should be zero\")",
+      "previousSha256": "44dafdd854fa498f3c58aa1e23530d54f583375b4831d6cd42ccb1c5888974ee"
     }
   ]
 };

@@ -4381,8 +4381,12 @@ static bool validate(u8 *h) {   // on hero / joint-array change only (VirtualQue
     // 140 cm) is remembered in gotvr.ini (fp_head_joint / fp_neck_joint for this joint count); a low pick uses the remembered joints
     { wchar_t ini[MAX_PATH]; swprintf(ini, MAX_PATH, L"%ls\\gotvr.ini", g_dir); const int sj = GetPrivateProfileIntW(L"gotvr", L"fp_head_joint", -1, ini), sn = GetPrivateProfileIntW(L"gotvr", L"fp_head_joints", -1, ini);
       const float sc = g_nativeUnitsPerM * 0.01f;
-      if (top >= 0 && topUp >= 140.0f * sc) { if (sj != top || sn != nJ) { wchar_t b[16]; swprintf(b, 16, L"%d", top); WritePrivateProfileStringW(L"gotvr", L"fp_head_joint", b, ini); swprintf(b, 16, L"%d", nJ); WritePrivateProfileStringW(L"gotvr", L"fp_head_joints", b, ini); logf("first person: head joint %d remembered (standing, %.0f cm)", top, topUp / sc); } savedNeck = -1; lowPick = false; }
-      else if (sj >= 0 && sj < nJ && sn == nJ) { const float *m = J(sj); if (saneLoose(m, root) && shown(m)) { logf("first person: Jin is low (the pick %d at %.0f cm) - the remembered standing head joint %d is used", top, topUp / sc, sj); top = sj;
+      // 0.22.242 (owner, 16 Nov: "why did my mod pick the wrong head joint? Was it because I started on horse?" - yes: in the saddle Jin leans, another joint
+      // was the highest near the body axis, and at 164 cm it counted as a standing pick and replaced the remembered 123 with 22): on a horse a remembered
+      // joint for this skeleton is used and kept; only a standing pick on foot is remembered
+      const bool rideKeep = g_jinMode.load() == 15 && sj >= 0 && sj < nJ && sn == nJ;
+      if (top >= 0 && topUp >= 140.0f * sc && !rideKeep) { if (sj != top || sn != nJ) { wchar_t b[16]; swprintf(b, 16, L"%d", top); WritePrivateProfileStringW(L"gotvr", L"fp_head_joint", b, ini); swprintf(b, 16, L"%d", nJ); WritePrivateProfileStringW(L"gotvr", L"fp_head_joints", b, ini); logf("first person: head joint %d remembered (standing, %.0f cm)", top, topUp / sc); } savedNeck = -1; lowPick = false; }
+      else if (sj >= 0 && sj < nJ && sn == nJ) { const float *m = J(sj); if (saneLoose(m, root) && shown(m)) { logf("first person: Jin is %s (the pick %d at %.0f cm) - the remembered standing head joint %d is used", rideKeep ? "on a horse" : "low", top, topUp / sc, sj); top = sj;
             const float e[3] = {m[12] - root[12], m[13] - root[13], m[14] - root[14]}; const float l = len3(root + 8); topUp = l > 1e-4f ? (e[0] * root[8] + e[1] * root[9] + e[2] * root[10]) / l : topUp;
             savedNeck = GetPrivateProfileIntW(L"gotvr", L"fp_neck_joint", -1, ini); lowPick = true; } } }
     headIdx = top; botIdx = -1;
