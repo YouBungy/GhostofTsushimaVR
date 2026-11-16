@@ -118,7 +118,7 @@ if args.tests:
     tests = Path(tempfile.mkdtemp(prefix='tests-', dir=obj))
     shutil.copytree(ui / 'defaults', tests / 'ui/launcher/defaults')
     run(sys.executable, 'tests/make_test_zips.py', tests / 'zips')
-    for name in ('ini_test', 'svc_test', 'gamegfx_test', 'companions_test', 'update_test'):
+    for name in ('ini_test', 'svc_test', 'gamegfx_test', 'companions_test', 'update_test', 'report_test'):
         exe = tests / (name + '.exe')
         unicode = [] if name == 'ini_test' else ['-municode']
         run(cxx, *common, '-DGOTVR_TEST_STATE', *unicode, f'tests/{name}.cpp', *objects, '-o', exe, *libs)

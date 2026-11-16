@@ -63,3 +63,4 @@ ul.plain{padding-left:18px;color:var(--muted);font-size:13px;line-height:1.8}
 
 .notice-bar{margin:22px 38px 0}.notice-bar h2{margin:0 0 4px}.notice-bar .setup-actions{margin-top:12px}.notice-bar .busy-line{margin:8px 0 0}
 @media(max-width:900px){.notice-bar{margin-left:25px;margin-right:25px}}
+.report-lines{margin:10px 0 0;padding:0;list-style:none}.report-lines li{font-family:var(--mono,ui-monospace,Consolas,monospace);font-size:12px;line-height:1.45;color:var(--muted,#b9b4a6);word-break:break-word;padding:6px 0;border-top:1px solid rgba(255,255,255,.07)}

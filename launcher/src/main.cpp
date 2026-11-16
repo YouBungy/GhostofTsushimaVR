@@ -12,6 +12,7 @@
 #include "gamegfx.h"
 #include "bundle.h"
 #include "update.h"
+#include "report.h"
 #include <thread>
 #include <atomic>
 #include <objbase.h>
@@ -70,6 +71,9 @@ template <class I, class... A, class F> I *make(F f) { return new Handler<I, A..
 // ---- bridge
 static const UINT WM_APP_POST = WM_APP + 1; // lParam = new std::string (JSON) to post to the UI from any thread
 static const UINT WM_APP_RESTART = WM_APP + 2; // an update took this exe's place: start it and close
+static const UINT WM_APP_CRASH = WM_APP + 3;   // GoTVRHost saw the game end badly and started the launcher again ("--crash-report"): show the Report page
+static bool g_startOnReport = false;           // this instance was started that way
+static std::wstring g_lastReport;              // the report ZIP this launcher wrote last (the only path "revealReport" opens)
 
 static void postJson(const std::string &j) {
     if (GetCurrentThreadId() == GetWindowThreadProcessId(g_hwnd, nullptr)) { if (g_webview) g_webview->PostWebMessageAsJson(win::wide(j).c_str()); return; }
@@ -205,6 +209,16 @@ static std::string dispatch(const std::string &action, const json::Value &args, 
         return result;
     }
     if (action == "openFolder") return svc::openFolder(g_gameDir, args.str("which"), err);
+    if (action == "reportSession") return report::session(g_gameDir);   // what a problem report would hold, and the crash note if there is one
+    if (action == "createReport") {   // the player pressed "Create report ZIP": ask where, build it, write it. Nothing is uploaded.
+        const json::Value *inc = args.get("includeSettings");
+        const std::wstring target = report::askWhere(g_hwnd);
+        std::string e, code; std::string r = report::create(g_gameDir, args.str("description"), inc && inc->type == json::Value::Bool && inc->b, target, e, code);
+        if (!e.empty()) { err = {code.empty() ? "report" : code, e}; return ""; }
+        g_lastReport = target; return r;
+    }
+    if (action == "revealReport") { if (g_lastReport.empty() || !report::reveal(g_lastReport)) { err = {"missing", "The report file is no longer where it was saved."}; return ""; } return "{\"opened\":true}"; }
+    if (action == "openIssues") { if (!report::openIssues()) { err = {"browser", "The browser could not be opened. The address is https://github.com/" + std::string(update::kRepo) + "/issues/new"}; return ""; } return "{\"opened\":true}"; }
     if (action == "scanRuntime") {
         std::string choice = liveIni(g_gameDir, "vr_runtime"); if (choice.empty()) choice = "auto";
         json::Writer w; w.beginObject().key("runtime").raw(rt::scan(svc::modDir(g_gameDir), choice, win::wide(liveIni(g_gameDir, "xr_runtime_json"))))
@@ -348,7 +362,7 @@ static void startWebView() {
                                     return S_OK;
                                 }), &tok);
                             resize();
-                            g_webview->Navigate(kStartUrl);
+                            g_webview->Navigate(g_startOnReport ? (std::wstring(kStartUrl) + L"#crash").c_str() : kStartUrl);
                             return S_OK;
                         }));
                 return S_OK;
@@ -357,6 +371,13 @@ static void startWebView() {
 }
 
 // ---- window
+// Above the other windows without stealing the keyboard: Windows does not let a process that is not in front take the foreground,
+// and after a crash nothing of GoTVR is in front.
+static void raise(HWND h) {
+    SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    SetForegroundWindow(h);
+}
 static LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_SIZE: resize(); return 0;
@@ -365,6 +386,7 @@ static LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (!update::startNew()) MessageBoxW(h, L"The launcher was updated. Start GoTVRLauncher.exe again.", L"GoTVR Launcher", MB_ICONINFORMATION | MB_OK);
         DestroyWindow(h);
         return 0;
+    case WM_APP_CRASH: postJson("{\"event\":\"crash\"}"); ShowWindow(h, IsIconic(h) ? SW_RESTORE : SW_SHOW); raise(h); return 0;
     case WM_APP_POST: { std::string *j = (std::string *)l; if (g_webview) g_webview->PostWebMessageAsJson(win::wide(*j).c_str()); delete j; return 0; }
     case WM_GETMINMAXINFO: {
         UINT dpi = GetDpiForWindow(h); if (!dpi) dpi = 96;
@@ -394,6 +416,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
       // "--unpack-check" does only that and reports through the exit code (0 ready, 3 failed; 4 = nothing embedded) and unpack-check.txt.
       const bool check = argv && argc >= 2 && !wcscmp(argv[1], L"--unpack-check");
       updated = argv && argc >= 2 && !wcscmp(argv[1], L"--updated");
+      g_startOnReport = argv && argc >= 2 && !wcscmp(argv[1], L"--crash-report");   // started by GoTVRHost after the game ended badly (mod/src/crash_watch.h)
       const bool checkUpd = argv && argc >= 2 && !wcscmp(argv[1], L"--check-update"), applyUpd = argv && argc >= 2 && !wcscmp(argv[1], L"--apply-update");
       if (argv) LocalFree(argv);
       std::string bundleErr; const bool bundleOk = bundle::prepare(svc::stateDir(), bundleErr);
@@ -422,10 +445,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         single = CreateMutexW(nullptr, TRUE, L"GoTVR.Launcher.SingleInstance");
     }
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        if (HWND other = FindWindowW(kClass, nullptr)) { ShowWindow(other, SW_RESTORE); SetForegroundWindow(other); }
+        if (HWND other = FindWindowW(kClass, nullptr)) {
+            if (g_startOnReport) PostMessageW(other, WM_APP_CRASH, 0, 0);   // the launcher that is already open goes to its Report page
+            else { ShowWindow(other, SW_RESTORE); SetForegroundWindow(other); } }
         return 0;
     }
     g_single = single;
+    report::rememberLauncher(update::exePath());   // where GoTVRHost finds this launcher after a crash
     update::cleanup(updated ? 30 : 1);   // the exe this one replaced
     if (auto setId = (SetAppIdFn)(void *)GetProcAddress(GetModuleHandleW(L"shell32.dll"), "SetCurrentProcessExplicitAppUserModelID")) setId(L"GoTVR.Launcher");
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -449,8 +475,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     DwmSetWindowAttribute(g_hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
     SendMessageW(g_hwnd, WM_SETICON, ICON_BIG, (LPARAM)wc.hIcon);
     SendMessageW(g_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)wc.hIconSm);
-    ShowWindow(g_hwnd, show);
+    ShowWindow(g_hwnd, g_startOnReport ? SW_SHOWNORMAL : show);
     UpdateWindow(g_hwnd);
+    if (g_startOnReport) raise(g_hwnd);
     startWebView();
 
     MSG msg;

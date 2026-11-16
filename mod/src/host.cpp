@@ -43,7 +43,8 @@ static void logf(const char *fmt, ...) {
 }
 
 #include "render_bridge.h"
-static GvShared *S; static HANDLE g_game; static u32 g_pid;
+#include "crash_watch.h"
+static GvShared *S; static HANDLE g_game; static u32 g_pid; static bool g_gameCode = false;   // g_gameCode: the handle may read the game's exit code (crash_watch.h)
 static void setState(GvHostState st, const char *msg) {
     S->hostState = st; if (msg) { strncpy(S->hostMsg, msg, sizeof S->hostMsg - 1); S->hostMsg[sizeof S->hostMsg - 1] = 0; }
     logf("state %d %s", (int)st, msg ? msg : "");
@@ -1480,6 +1481,12 @@ static void frame() {
                             (long long)S->gamePublished, (long long)S->gameMismatch, shown[0].frame, shown[1].frame, leadNs / 1e6, lagEma / 1e6, (unsigned long long)lagN);
 }
 
+// The game is gone (owner: "a crash reporter that pops up when the game crashes ... a button to generate a zip so they can just put it on
+// github"): crash_watch.h decides from the exit code and the end of gotvr.log whether it ended badly, leaves crash-session.json beside the
+// logs and starts the GoTVR launcher on its Report page (a message naming the log folder when no launcher is known on this PC).
+// A normal end removes an old note. crash_report 0 (gotvr.ini) = the note only, no window.
+static void gameEnded() { crash_watch::ended(g_dir, g_game, g_gameCode, HOST_VERSION, [](const char *m) { logf("%s", m); }, true); }
+
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
     int argc = 0; wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     GetModuleFileNameW(nullptr, g_dir, MAX_PATH); if (wchar_t *s = wcsrchr(g_dir, L'\\')) *s = 0;
@@ -1497,7 +1504,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
         return 1;
     }
     g_pid = (u32)wcstoul(argv[1], nullptr, 10);
-    g_game = OpenProcess(SYNCHRONIZE, FALSE, g_pid); if (!g_game) { logf("game pid %u not found", g_pid); return 1; }
+    g_game = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, g_pid); g_gameCode = g_game != nullptr;   // the exit code tells a crash from a quit (crash_watch.h)
+    if (!g_game) g_game = OpenProcess(SYNCHRONIZE, FALSE, g_pid); if (!g_game) { logf("game pid %u not found", g_pid); return 1; }
     wchar_t nm[96]; gvName(nm, 96, g_pid, nullptr);
     HANDLE m = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, nm); if (!m) { logf("shared block %ls missing", nm); return 1; }
     S = (GvShared *)MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(GvShared));
@@ -1546,6 +1554,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
     }
     if (inst) { xrDestroyInstance_(inst); inst = XR_NULL_HANDLE; }
     logf("teardown complete");
+    if (!gameAlive()) gameEnded();   // a crash or a freeze: the note and the launcher's Report page (crash_watch.h)
     TerminateProcess(GetCurrentProcess(), 0);   // skip DLL-detach ordering of third-party runtime modules
     return 0;
 }

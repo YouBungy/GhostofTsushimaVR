@@ -517,7 +517,26 @@
     page=['play','settings','controls','updates','crash','setup'].includes(next)?next:'play';
     if(!booting&&!installed()&&['play','settings','updates'].includes(page))page='setup';
     clearTimeout(toastTimer);$('#toast').classList.remove('visible');render();
+    if(page==='crash')loadReport();   // fresh every time the page is opened: the logs change with every session
   }
+  // ---------------------------------------------------------------- the Report page (crash-report.js draws it; report.h does the work)
+  const R=window.GOTVR_REPORT;
+  async function loadReport(){
+    if(!N.available||R.loading)return;
+    R.loading=true;R.error='';if(page==='crash')render();
+    try{R.session=await N.call('reportSession');}catch(err){R.session=null;R.error=err.message;}
+    R.loading=false;if(page==='crash')render();
+  }
+  async function createReport(){
+    if(R.busy)return;
+    R.busy=true;R.result=null;render();
+    try{R.result=await N.call('createReport',{description:R.description,includeSettings:!!R.includeSettings});notify('Report saved.');}
+    catch(err){if(err.code!=='cancelled')failModal('Report not saved',err);}
+    R.busy=false;if(page==='crash')render();
+  }
+  document.addEventListener('change',e=>{if(e.target.id==='report-settings'){R.includeSettings=e.target.checked;if(page==='crash')render();}});
+  // GoTVRHost saw the game end badly and started the launcher again: an open launcher is told so and turns to the Report page
+  window.addEventListener('gotvr-crash',()=>{R.result=null;if(location.hash==='#crash'){go();}else location.hash='crash';});
   window.addEventListener('hashchange',go);
   function applyChange(key,value){
     if(key==='headset'){setPref('headset',value);render();if(value!=='auto')notify(`${HS[value].name}: controls and resolution steps follow it.`);return;}
@@ -568,7 +587,9 @@
     if(action==='continue'){location.hash='play';go();return;}
     if(action==='details'){detailsModal();return;}
     if(action==='open-mod'){N.call('openFolder',{which:'mod'}).catch(err=>failModal('Folder not opened',err));return;}
-    if(action==='create-report'){modal('Report export unavailable','<p>Crash collection and ZIP export are not connected yet. No archive has been created or uploaded.</p><p>Your description stays in this window while you navigate. Your INI and defaults remain unchanged.</p>');return;}
+    if(action==='create-report'){createReport();return;}
+    if(action==='report-reveal'){N.call('revealReport').catch(err=>failModal('File not shown',err));return;}
+    if(action==='report-issues'){N.call('openIssues').catch(err=>failModal('GitHub not opened',err));return;}
     if(action==='settings'){location.hash='settings';return;}
     if(action==='save'){save();return;}
     if(action==='discard'){modal('Discard changes?','<p>Return to the values in your settings files. Nothing is changed.</p>','Discard changes',()=>{draft={...saved};render();});return;}
