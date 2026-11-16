@@ -7,6 +7,7 @@
 #pragma once
 #include "win.h"
 #include "json.h"
+#include "profile.h"
 #include "net.h"
 #include "zip.h"
 #include <shellapi.h>
@@ -60,7 +61,7 @@ inline void cheekyJson(json::Writer &w, const std::wstring &game) {
     bool installed = win::isFile(hostDll) && win::isFile(runtimeDll);
     std::string version, status;
     std::string t; json::Value v;
-    if (win::readFile(win::join(game, L"GoTVR\\cheeky-status.json"), t) && json::parse(t, v)) { version = v.str("version"); status = "from the last game session"; }
+    if (win::readFile(win::join(prof::dir(game), L"cheeky-status.json"), t) && json::parse(t, v)) { version = v.str("version"); status = "from the last game session"; }
     bool gotvrBuild = installed && fileContains(runtimeDll, "CheekyRuntime_BeginHostAfwV1");
     bool gotvrNative = gotvrBuild && fileContains(runtimeDll, "host_afw_native_begins");   // afw2: also places the fovea per eye in native stereo
     std::string loader;

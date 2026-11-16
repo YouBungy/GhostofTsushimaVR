@@ -4,6 +4,7 @@
 #include "win.h"
 #include "json.h"
 #include "ini.h"
+#include "profile.h"
 #include <shobjidl.h>
 #include <shellapi.h>
 #include <set>
@@ -39,11 +40,12 @@ inline void saveGameDir(const std::wstring &dir) {
 }
 
 // ---------------------------------------------------------------- paths
-inline std::wstring modDir(const std::wstring &game) { return win::join(game, L"GoTVR"); }
+// The settings folder of the mod that is in the game folder: GoTVR, or GoTVR-vr-test for a test build (profile.h).
+inline std::wstring modDir(const std::wstring &game) { return prof::dir(game); }
 inline std::wstring iniPath(const std::wstring &game) { return win::join(modDir(game), L"gotvr.ini"); }
 inline bool isGameDir(const std::wstring &d) { return !d.empty() && win::isFile(win::join(d, kGameExe)); }
 inline bool modInstalled(const std::wstring &d) {
-    return win::isFile(win::join(d, L"xinput1_4.dll")) && win::isFile(win::join(modDir(d), kHostExe));
+    return win::isFile(win::join(d, L"xinput1_4.dll")) && (win::isFile(win::join(modDir(d), kHostExe)) || win::isFile(win::join(win::join(d, prof::kRelease), kHostExe)));
 }
 inline bool gameRunning() { return win::processRunning(kGameExe) || win::processRunning(kHostExe); }
 
@@ -131,7 +133,8 @@ inline bool matchesPackage(const std::wstring &dir) {
 
 inline void installationJson(json::Writer &w, const std::wstring &dir, const std::string &source) {
     w.beginObject();
-    w.kv("dir", win::utf8(dir)).kv("source", source).kv("gameFound", isGameDir(dir)).kv("modInstalled", modInstalled(dir)).kv("matchesPackage", matchesPackage(dir));
+    w.kv("dir", win::utf8(dir)).kv("source", source).kv("gameFound", isGameDir(dir)).kv("modInstalled", modInstalled(dir)).kv("matchesPackage", matchesPackage(dir))
+     .kv("profile", win::utf8(prof::name(dir))).kv("testBuild", prof::isTest(dir));
     fileJson(w, "dll", win::join(dir, L"xinput1_4.dll"), true);
     fileJson(w, "host", win::join(modDir(dir), kHostExe), true);
     {   // does the installed GoTVRHost carry the 2026-11-08 controller layout (Steam Frame profile, Index menu on the left trackpad)?

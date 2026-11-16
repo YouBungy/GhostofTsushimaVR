@@ -1,5 +1,6 @@
 // Native service tests (Windows exe; run under Wine or Windows) against a fake game folder - never the real one.
 #include "../src/services.h"
+#include "../src/inifiles.h"
 #include <cstdio>
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); ++fails; } } while (0)
@@ -98,6 +99,51 @@ int wmain(int argc, wchar_t **argv) {
     const json::Value *inst = in.get("installation");
     CHECK(inst && inst->type == json::Value::Object && inst->boolean("modInstalled"));
     CHECK(in.get("payload") && in.get("payload")->boolean("complete"));
+
+    // 7 a test build of the mod in the game folder: every settings file is the one in GoTVR-vr-test, the folder that build reads
+    {   CHECK(inst && inst->str("profile") == "GoTVR" && !inst->boolean("testBuild"));
+        CHECK(inifiles::path(game, *inifiles::find("gotvr")) == win::join(game, L"GoTVR\\gotvr.ini"));
+        CHECK(inifiles::path(game, *inifiles::find("ofxr")) == win::join(game, L"GoTVR\\OFXR\\ofxr_bridge.ini"));
+        CHECK(inifiles::path(game, *inifiles::find("cheeky")) == win::join(game, L"CheekyFoveatedDLSS\\CheekyFoveatedDLSS.ini"));
+        const std::string releaseIni = "[gotvr]\r\nvr_frame_generation=0\r\n", testIni = "[gotvr]\r\nvr_frame_generation=2\r\n";
+        put(win::join(game, L"GoTVR\\gotvr.ini"), releaseIni);
+        put(win::join(game, L"GoTVR-vr-test\\gotvr.ini"), testIni);
+        put(win::join(game, L"GoTVR-vr-test\\GoTVRHost.exe"), "host test");
+        put(win::join(game, L"GoTVR\\OFXR\\XR_APILAYER_XRFrameBridge_diagnostic.dll"), "layer");
+        put(win::join(game, L"GoTVR\\OFXR\\ofxr_bridge.ini"), "[ofxr]\r\ntriple_frame_gen=0\r\n");
+        put(win::join(game, L"GoTVR\\OFXR\\profiles\\Profiles\\GoTVRHost.exe.ini"), "[ofxr]\r\ntriple_frame_gen=0\r\n");
+        put(win::join(game, L"GoTVR-vr-test\\OFXR\\profiles\\Profiles\\GoTVRHost.exe.ini"), "[ofxr]\r\ntriple_frame_gen=0\r\n[route.dlssg]\r\ntriple_frame_gen=0\r\n");
+        // the test profile's manifest names the layer DLL in GoTVR\OFXR by its full path, with forward or back slashes
+        std::string lib = win::utf8(win::join(game, L"GoTVR\\OFXR\\XR_APILAYER_XRFrameBridge_diagnostic.dll")), esc;
+        for (char c : lib) { if (c == '\\') esc += "\\\\"; else esc += c; }
+        put(win::join(game, L"GoTVR-vr-test\\OFXR\\XR_APILAYER_OFXRBridge.json"), "{\"file_format_version\":\"1.0.0\",\"api_layer\":{\"name\":\"XR_APILAYER_OFXRBridge\",\"library_path\":\"" + esc + "\"}}");
+        static const wchar_t marker[] = L"%.*ls\\GoTVR-vr-test";
+        std::string dll = "MZ test build "; dll.append((const char *)marker, sizeof marker); dll += " tail";
+        CHECK(prof::carriesTestFolder(dll) && !prof::carriesTestFolder("MZ GoTVR-vr-test in plain bytes is not the mod's folder name"));
+        put(win::join(game, L"xinput1_4.dll"), dll);
+        CHECK(prof::isTest(game) && prof::name(game) == L"GoTVR-vr-test");
+        CHECK(svc::modDir(game) == win::join(game, L"GoTVR-vr-test") && svc::modInstalled(game));
+        CHECK(inifiles::path(game, *inifiles::find("gotvr")) == win::join(game, L"GoTVR-vr-test\\gotvr.ini"));
+        CHECK(inifiles::path(game, *inifiles::find("ofxr-host")) == win::join(game, L"GoTVR-vr-test\\OFXR\\profiles\\Profiles\\GoTVRHost.exe.ini"));
+        CHECK(inifiles::path(game, *inifiles::find("ofxr-profile")) == win::join(game, L"GoTVR-vr-test\\OFXR\\profiles\\ofxr-bridge.ini"));
+        CHECK(inifiles::path(game, *inifiles::find("ofxr")) == win::join(game, L"GoTVR\\OFXR\\ofxr_bridge.ini"));   // beside the layer DLL the manifest names
+        // a save lands in the test profile and leaves the release profile's file alone
+        std::string e2, code; json::Value f = J(inifiles::read(game, "ofxr-host", e2));
+        CHECK(f.boolean("exists") && f.str("path") == win::utf8(win::join(game, L"GoTVR-vr-test\\OFXR\\profiles\\Profiles\\GoTVRHost.exe.ini")));
+        inifiles::save(game, "ofxr-host", J("[{\"section\":\"ofxr\",\"key\":\"triple_frame_gen\",\"value\":\"1\"},{\"section\":\"route.dlssg\",\"key\":\"triple_frame_gen\",\"value\":\"1\"}]"), f.str("revision"), e2, code);
+        CHECK(code.empty()); if (!code.empty()) printf("  profile save error: %s\n", e2.c_str());
+        CHECK(get(win::join(game, L"GoTVR-vr-test\\OFXR\\profiles\\Profiles\\GoTVRHost.exe.ini")) == "[ofxr]\r\ntriple_frame_gen=1\r\n[route.dlssg]\r\ntriple_frame_gen=1\r\n");
+        CHECK(get(win::join(game, L"GoTVR\\OFXR\\profiles\\Profiles\\GoTVRHost.exe.ini")) == "[ofxr]\r\ntriple_frame_gen=0\r\n");
+        CHECK(get(svc::iniPath(game)) == testIni);
+        json::Value in2 = J(svc::inspect()); const json::Value *i2 = in2.get("installation");
+        CHECK(i2 && i2->str("profile") == "GoTVR-vr-test" && i2->boolean("testBuild") && i2->boolean("modInstalled") && !i2->boolean("matchesPackage"));
+        // a manifest that names a DLL outside the game folder is not followed
+        put(win::join(game, L"GoTVR-vr-test\\OFXR\\XR_APILAYER_OFXRBridge.json"), "{\"api_layer\":{\"library_path\":\"C:\\\\Windows\\\\System32\\\\x.dll\"}}");
+        CHECK(inifiles::path(game, *inifiles::find("ofxr")) == win::join(game, L"GoTVR\\OFXR\\ofxr_bridge.ini"));
+        // installing the launcher's release build over it: back to GoTVR, whose gotvr.ini is kept
+        err = {}; svc::install(game, err); CHECK(err.code.empty());
+        CHECK(!prof::isTest(game) && get(svc::iniPath(game)) == releaseIni && get(win::join(game, L"GoTVR-vr-test\\gotvr.ini")) == testIni);
+        }
 
     printf(fails ? "%d FAILED\n" : "all service tests passed\n", fails);
     return fails != 0;

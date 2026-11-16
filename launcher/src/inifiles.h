@@ -1,25 +1,33 @@
 // Every INI the launcher may show and edit, by id. Paths are fixed here; the UI never sends a path.
+// "{P}" is the settings folder of the mod in the game folder (GoTVR, or GoTVR-vr-test for a test build - profile.h); "{OFXR}" the folder of
+// the OFXR layer DLL that profile loads (OFXR keeps ofxr_bridge.ini beside its DLL and its profiles in {P}\OFXR\profiles).
 // Reading never writes. Saving patches only the changed keys (ini::patch) with a revision check, backup, atomic replace and read-back.
 #pragma once
 #include "win.h"
 #include "json.h"
 #include "ini.h"
+#include "profile.h"
 
 namespace inifiles {
 
 struct File { const char *id, *label, *rel, *owner; };
 inline const std::vector<File> &all() {
     static const std::vector<File> f = {
-        {"gotvr", "GoTVR settings", "GoTVR\\gotvr.ini", "GoTVR mod and host"},
+        {"gotvr", "GoTVR settings", "{P}\\gotvr.ini", "GoTVR mod and host"},
         {"cheeky", "Cheeky Foveated DLSS", "CheekyFoveatedDLSS\\CheekyFoveatedDLSS.ini", "Cheeky (also editable in its F8 menu)"},
-        {"ofxr", "OFXR Bridge", "GoTVR\\OFXR\\ofxr_bridge.ini", "OFXR Bridge in GoTVRHost"},
-        {"ofxr-profile", "OFXR Bridge profile", "GoTVR\\OFXR\\profiles\\ofxr-bridge.ini", "OFXR Bridge profile folder"},
-        {"ofxr-host", "OFXR per-app profile (GoTVRHost)", "GoTVR\\OFXR\\profiles\\Profiles\\GoTVRHost.exe.ini", "OFXR Bridge, GoTVRHost.exe"},
+        {"ofxr", "OFXR Bridge", "{OFXR}\\ofxr_bridge.ini", "OFXR Bridge in GoTVRHost"},
+        {"ofxr-profile", "OFXR Bridge profile", "{P}\\OFXR\\profiles\\ofxr-bridge.ini", "OFXR Bridge profile folder"},
+        {"ofxr-host", "OFXR per-app profile (GoTVRHost)", "{P}\\OFXR\\profiles\\Profiles\\GoTVRHost.exe.ini", "OFXR Bridge, GoTVRHost.exe"},
     };
     return f;
 }
 inline const File *find(const std::string &id) { for (auto &f : all()) if (id == f.id) return &f; return nullptr; }
-inline std::wstring path(const std::wstring &game, const File &f) { return win::join(game, win::wide(f.rel)); }
+inline std::wstring path(const std::wstring &game, const File &f) {
+    const std::wstring rel = win::wide(f.rel);
+    if (rel.rfind(L"{P}\\", 0) == 0) return win::join(prof::dir(game), rel.substr(4));
+    if (rel.rfind(L"{OFXR}\\", 0) == 0) return win::join(prof::ofxrLayerDir(game), rel.substr(7));
+    return win::join(game, rel);
+}
 
 inline std::string list(const std::wstring &game) {
     json::Writer w; w.beginArray();

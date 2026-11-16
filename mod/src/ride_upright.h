@@ -1,0 +1,74 @@
+#pragma once
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+// 0.22.238 (owner, 15 Nov after build 237: "we need to stop Jin's animation when sprinting with the horse, because his body clips through the camera and
+// leans too far down"). At a gallop Jin rises in the stirrups and leans far forward over the horse's neck; the first-person view rides his animated head, so
+// it went forward and down with it, and the drawn chest came up through it.
+// In the saddle the upper body is now kept upright: every joint above the pelvis is turned, as one rigid piece about the hip centre, by the rotation that
+// takes the direction hips -> neck back onto its direction when Jin SITS (ref: learned while he sits - the thigh near level - and is within 25 deg of
+// straight up; straight up until then). The same rotation says where the neck would be without the lean; the difference (fix) is published so the view is
+// taken from the upright head instead of the leaning one. The seat itself - the hips going up and down with the horse - is left as it is.
+// It fades in 1.2 s after riding begins (the mount animation is not straightened) over 0.4 s, and out at once when riding ends.
+// Poses are row-major 4x4 per joint: rows 0..2 the axes, floats 12..14 the place (model space, z up).
+namespace ride_upright {
+inline bool norm(float *v) { const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); if (!(l > 1e-6f) || !std::isfinite(l)) return false; v[0] /= l; v[1] /= l; v[2] /= l; return true; }
+// R (row-major 3x3, acting on column vectors: v' = R v): the shortest turn that takes unit a onto unit b, scaled by w (0..1) in angle; false when there is nothing to turn
+inline bool between(const float *a, const float *b, float w, float maxDeg, float R[9], float *angDeg) {
+    float ax[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; const float sn = std::sqrt(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]), cs = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    float ang = std::atan2(sn, cs); if (angDeg) *angDeg = ang * 57.2957795f;
+    if (!(ang > 0.0087f) || !std::isfinite(ang) || !norm(ax) || ang * 57.2957795f > maxDeg) return false;   // under half a degree, or more than a lean can be
+    ang *= w < 0.0f ? 0.0f : w > 1.0f ? 1.0f : w; const float c = std::cos(ang), s = std::sin(ang), t = 1.0f - c, x = ax[0], y = ax[1], z = ax[2];
+    R[0] = t * x * x + c; R[1] = t * x * y - s * z; R[2] = t * x * z + s * y; R[3] = t * x * y + s * z; R[4] = t * y * y + c; R[5] = t * y * z - s * x; R[6] = t * x * z - s * y; R[7] = t * y * z + s * x; R[8] = t * z * z + c;
+    return ang > 1e-5f; }
+inline void mul(const float R[9], const float *v, float *o) { const float x = v[0], y = v[1], z = v[2]; o[0] = R[0] * x + R[1] * y + R[2] * z; o[1] = R[3] * x + R[4] * y + R[5] * z; o[2] = R[6] * x + R[7] * y + R[8] * z; }
+// turn joint `top` and everything under it about pivot. parents[j] < j is not assumed: membership is found by walking up (scratch: one byte per joint).
+inline int rotate(float *pose, const int16_t *parents, int cnt, int top, const float pivot[3], const float R[9], uint8_t *scratch) {
+    if (!pose || !parents || top < 0 || top >= cnt) return 0; std::memset(scratch, 0, (size_t)cnt); scratch[top] = 1; int n = 0;
+    for (int j = 0; j < cnt; j++) { if (scratch[j] == 0) { int k = j, g = 0; uint8_t in = 2; while (k >= 0 && k < cnt && g++ < 256) { if (scratch[k] == 1) { in = 1; break; } if (scratch[k] == 2 && k != j) break; k = parents[k]; } scratch[j] = in; }
+        if (scratch[j] != 1) continue; float *M = pose + (size_t)j * 16;
+        for (int r = 0; r < 3; r++) { float o[3]; mul(R, M + 4 * r, o); M[4 * r] = o[0]; M[4 * r + 1] = o[1]; M[4 * r + 2] = o[2]; }
+        const float d[3] = {M[12] - pivot[0], M[13] - pivot[1], M[14] - pivot[2]}; float o[3]; mul(R, d, o); M[12] = pivot[0] + o[0]; M[13] = pivot[1] + o[1]; M[14] = pivot[2] + o[2]; n++; }
+    return n; }
+struct State {
+    float ref[3] = {0.0f, 0.0f, 1.0f}, t = 0.0f, w = 0.0f, lastDeg = 0.0f; bool refLearned = false; uint32_t applied = 0;
+    void off() { t = 0.0f; w = 0.0f; lastDeg = 0.0f; }
+    // d: hips -> neck (model space). seated: Jin sits (the thigh near level). Returns true with R to apply and fix = where the neck goes minus where it is.
+    bool step(const float *d, bool seated, float dt, float R[9], float fix[3], float startS = 1.2f, float fadeS = 0.4f, float maxDeg = 75.0f) {
+        fix[0] = fix[1] = fix[2] = 0.0f; if (!(dt > 0.0f) || !std::isfinite(dt)) dt = 0.0f; if (dt > 0.05f) dt = 0.05f; t += dt;
+        float n[3] = {d[0], d[1], d[2]}; if (!norm(n)) return false;
+        { float k = (t - startS) / (fadeS > 0.01f ? fadeS : 0.01f); k = k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k; w = k * k * (3.0f - 2.0f * k); }
+        if (seated && t > startS + fadeS && n[2] > 0.906f) {   // sitting, within 25 deg of straight up: this is "upright"
+            const float a = refLearned ? 1.0f - std::exp(-dt / 0.5f) : 1.0f; for (int k = 0; k < 3; k++) ref[k] += (n[k] - ref[k]) * a; if (!norm(ref)) { ref[0] = ref[1] = 0.0f; ref[2] = 1.0f; } refLearned = true; }
+        if (w <= 0.0f) { lastDeg = 0.0f; return false; }
+        float ang = 0.0f; if (!between(n, ref, w, maxDeg, R, &ang)) { lastDeg = ang <= maxDeg ? 0.0f : ang; return false; }
+        lastDeg = ang; float o[3]; mul(R, d, o); for (int k = 0; k < 3; k++) fix[k] = o[k] - d[k]; applied++; return true; }
+};
+inline bool selfTest() {
+    bool ok = true; const float D = 57.2957795f;
+    {   // the turn between two directions; scaled; nothing for the same direction or a turn no lean can be
+        const float a[3] = {std::sin(40.0f / D), 0.0f, std::cos(40.0f / D)}, up[3] = {0.0f, 0.0f, 1.0f}; float R[9], o[3], ang = 0;
+        ok &= between(a, up, 1.0f, 75.0f, R, &ang) && std::fabs(ang - 40.0f) < 0.01f; mul(R, a, o); ok &= std::fabs(o[0]) < 1e-5f && std::fabs(o[1]) < 1e-5f && std::fabs(o[2] - 1.0f) < 1e-5f;
+        ok &= between(a, up, 0.5f, 75.0f, R, nullptr); mul(R, a, o); ok &= std::fabs(std::atan2(o[0], o[2]) * D - 20.0f) < 0.01f;
+        ok &= !between(up, up, 1.0f, 75.0f, R, nullptr); const float b[3] = {1.0f, 0.0f, 0.0f}; ok &= !between(b, up, 1.0f, 75.0f, R, &ang) && std::fabs(ang - 90.0f) < 0.01f; }
+    {   // a body: pelvis 0, a leg 1 under it, spine 2, chest 3, neck 4, an arm 5 on the chest; leaning 35 deg forward (about y). Upright again: the spine and
+        // everything on it turned about the hips, the pelvis and the leg untouched, lengths kept, the neck straight above the hips
+        static float P[6 * 16]; std::memset(P, 0, sizeof P); const int16_t par[6] = {-1, 0, 0, 2, 3, 3}; const float L = 35.0f / D, sx = std::sin(L), cz = std::cos(L);
+        const float pos[6][3] = {{0, 0, 100}, {0, 10, 60}, {10 * sx, 0, 100 + 10 * cz}, {40 * sx, 0, 100 + 40 * cz}, {60 * sx, 0, 100 + 60 * cz}, {40 * sx, 25, 100 + 40 * cz}};
+        for (int j = 0; j < 6; j++) { float *M = P + j * 16; M[0] = M[5] = M[10] = M[15] = 1.0f; if (j >= 2) { M[0] = cz; M[2] = -sx; M[8] = sx; M[10] = cz; } M[12] = pos[j][0]; M[13] = pos[j][1]; M[14] = pos[j][2]; }
+        const float pivot[3] = {0, 0, 100}; State s; float R[9], fix[3]; uint8_t sc[6]; bool did = false; const float d[3] = {P[4 * 16 + 12] - pivot[0], P[4 * 16 + 13] - pivot[1], P[4 * 16 + 14] - pivot[2]};
+        for (int i = 0; i < 100; i++) ok &= !s.step(d, false, 0.011f, R, fix) && fix[0] == 0.0f;                      // the first 1.1 s: the mount animation is left alone
+        for (int i = 0; i < 60; i++) did = s.step(d, false, 0.011f, R, fix);                                          // faded in
+        ok &= did && std::fabs(s.w - 1.0f) < 1e-4f && std::fabs(s.lastDeg - 35.0f) < 0.01f && std::fabs(fix[0] + 60.0f * sx) < 1e-3f && std::fabs(fix[2] - 60.0f * (1.0f - cz)) < 1e-3f;
+        const int n = rotate(P, par, 6, 2, pivot, R, sc);
+        ok &= n == 4 && P[12] == 0.0f && P[14] == 100.0f && P[1 * 16 + 13] == 10.0f && P[1 * 16 + 14] == 60.0f;      // pelvis and leg as they were
+        ok &= std::fabs(P[4 * 16 + 12]) < 1e-3f && std::fabs(P[4 * 16 + 14] - 160.0f) < 1e-3f && std::fabs(P[2 * 16 + 14] - 110.0f) < 1e-3f;   // neck and spine straight above the hips
+        ok &= std::fabs(P[5 * 16 + 12]) < 1e-3f && std::fabs(P[5 * 16 + 13] - 25.0f) < 1e-3f && std::fabs(P[5 * 16 + 14] - 140.0f) < 1e-3f;      // the arm went with the chest
+        ok &= std::fabs(P[3 * 16] - 1.0f) < 1e-4f && std::fabs(P[3 * 16 + 2]) < 1e-4f && std::fabs(P[3 * 16 + 10] - 1.0f) < 1e-4f; }                // its axes upright again
+    {   // sitting teaches what upright is (a seat that leans 8 deg is not straightened); a gallop is turned back to THAT; a fall (80 deg off it) is left alone; off: starts over
+        State s; float R[9], fix[3]; const float seat[3] = {std::sin(8.0f / D) * 60.0f, 0.0f, std::cos(8.0f / D) * 60.0f}, run[3] = {std::sin(40.0f / D) * 60.0f, 0.0f, std::cos(40.0f / D) * 60.0f}, fall[3] = {std::sin(88.0f / D) * 60.0f, 0.0f, std::cos(88.0f / D) * 60.0f};
+        for (int i = 0; i < 300; i++) s.step(seat, true, 0.011f, R, fix); ok &= s.refLearned && std::fabs(std::atan2(s.ref[0], s.ref[2]) * D - 8.0f) < 0.05f && !s.step(seat, true, 0.011f, R, fix);
+        ok &= s.step(run, false, 0.011f, R, fix) && std::fabs(s.lastDeg - 32.0f) < 0.1f; float o[3]; mul(R, run, o); ok &= std::fabs(std::atan2(o[0], o[2]) * D - 8.0f) < 0.1f;
+        ok &= !s.step(fall, false, 0.011f, R, fix) && fix[0] == 0.0f; s.off(); ok &= s.w == 0.0f && !s.step(run, false, 0.011f, R, fix); }
+    return ok; }
+}
