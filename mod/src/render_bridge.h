@@ -55,6 +55,20 @@ static bool setup(const wchar_t *dir) {
     SetEnvironmentVariableW(L"XRFG_DISABLE_OFXR_BRIDGE", L"1");
     swprintf(path, MAX_PATH, L"%ls\\OFXR\\profiles", dir); CreateDirectoryW(path, nullptr);
     SetEnvironmentVariableW(L"OFXR_BRIDGE_PROFILE_DIR", path);
+    {   // 0.22.256 (owner, 16 Nov: "Turn it on but ONLY for 3x optical fg because the other settings seemed to work fine"): OFXR v773 at 3x on its Virtual
+        // Desktop path makes no generated frame once its frame generation was switched off once (a menu, a load: its presenter's stop request stays latched and
+        // every 3x pair is refused "synthesis busy" - his logs of 13:36 and 13:49, openxr_layer.cpp 12297 - 12311). OFXR's other transport ("SteamVR path",
+        // [tray] pacing = force_steamvr in its profile folder's ofxr-bridge.ini, read at session creation) has no such refusal - the same build ran 3x on it on
+        // the simulator through the same off / on switches. So: optical frame generation AND 3x -> force_steamvr for this session; anything else -> the value is
+        // put back to auto, but only where this host had set it (its own marker). ofxr_3x_steamvr_path 0 in gotvr.ini = never touch it
+        wchar_t gi[MAX_PATH], oi[MAX_PATH], cur[32] = {}; swprintf(gi, MAX_PATH, L"%ls\\gotvr.ini", dir); swprintf(oi, MAX_PATH, L"%ls\\ofxr-bridge.ini", path);
+        const bool on = GetPrivateProfileIntW(L"gotvr", L"ofxr_3x_steamvr_path", 1, gi) != 0, want = on && cfg.frameGen == 1 && cfg.ofxrTriple;
+        const bool mine = GetPrivateProfileIntW(L"gotvr_host", L"pacing_set", 0, oi) != 0; GetPrivateProfileStringW(L"tray", L"pacing", L"auto", cur, 32, oi);
+        if (want && _wcsicmp(cur, L"force_steamvr")) { const BOOL ok = WritePrivateProfileStringW(L"tray", L"pacing", L"force_steamvr", oi) && WritePrivateProfileStringW(L"gotvr_host", L"pacing_set", L"1", oi);
+            logf("OFXR 3x: its SteamVR transport is asked for this session ([tray] pacing %ls -> force_steamvr in OFXR's profile folder: %s) - OFXR's Virtual Desktop path makes no 3x frames after its first switch-off (ofxr_3x_steamvr_path 1)", cur, ok ? "written" : "COULD NOT write"); }
+        else if (want) logf("OFXR 3x: its SteamVR transport is asked for this session ([tray] pacing is force_steamvr already; ofxr_3x_steamvr_path 1)");
+        else if (mine && !_wcsicmp(cur, L"force_steamvr")) { WritePrivateProfileStringW(L"tray", L"pacing", L"auto", oi); WritePrivateProfileStringW(L"gotvr_host", L"pacing_set", L"0", oi);
+            logf("OFXR: [tray] pacing put back to auto (this session is not optical 3x; the host had set force_steamvr)"); } }
     return true;
 }
 static void bind() {
