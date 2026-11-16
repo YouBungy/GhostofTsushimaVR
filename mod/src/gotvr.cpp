@@ -106,7 +106,7 @@ static std::atomic<u32> g_mountReq{0}, g_mountBlack{0}, g_mountReleased{0}; stat
 // blowgun in neither hand: at the saddle, fp_ride_rein_rest_fwd_cm 35 / _up_cm 5 from the hips); the camera's LOD distances as at the game's own field of
 // view (vr_lod_fov_fix 1: the game shrinks them for a wide field of view - to 45 % with the headset's)
 static std::atomic<u32> g_crawlReq{0}, g_crawlBlack{0}, g_crawlReleased{0}; static std::atomic<int> g_sceneBarsPub{0}; static int g_horseMaxMs = 2500, g_horseFollow = 1, g_crawlFade = 1, g_crawlMaxMs = 2200, g_reinLeftOnly = 1;
-static float g_horseFollowDeg = 30.0f, g_horseFollowDps = 120.0f, g_reinRestFwd = 35.0f, g_reinRestUp = 5.0f, g_lodFovFix = 1.0f;
+static float g_horseFollowDeg = 40.0f /* 0.22.241 owner: 40 */, g_horseFollowDps = 120.0f, g_reinRestFwd = 35.0f, g_reinRestUp = 5.0f, g_lodFovFix = 1.0f;
 // 0.22.238 (owner, after build 237): the mount's black on the HORSE's own facing, at once (horse_mount_early 1; horse_seat_yaw_deg - Jin's seated facing minus
 // the horse object's, checked on every mount and saved when it is off); a smoother follow (horse_view_follow_omega 3); upright in the saddle (ride_upright 1:
 // ride_upright.h); the game's own marker anchor (world_ui_game_anchor 1); the rein socket moves off (fp_ride_rein_sockets 0 - they did not move the reins) with
@@ -773,7 +773,7 @@ static void loadConfig() {
     // first-frame state: unaccumulated jitter/dither (object flicker) and unconverged temporal effects (black streaks).
     g_cfg.histReset = GetPrivateProfileIntW(L"gotvr", L"history_reset", g_cfg.xr == 3 ? 1 : 0, ini);
     g_cfg.mirrorWide = GetPrivateProfileIntW(L"gotvr", L"desktop_mirror_widescreen", 1, ini)!=0;
-    { const int mode = GetPrivateProfileIntW(L"gotvr", L"particle_upright_basis", 0, ini); psysbasis::on = mode >= 0 && mode <= 2 ? mode : 0; } // 0 native, 1 roll-free, 2 axial candidate; read only
+    { const int mode = GetPrivateProfileIntW(L"gotvr", L"particle_upright_basis", 2, ini); psysbasis::on = mode >= 0 && mode <= 2 ? mode : 2; }   /* 0.22.241 default 2: the owner's setting, in every build */ // 0 native, 1 roll-free, 2 axial candidate; read only
     g_cfg.mirrorLeft = GetPrivateProfileIntW(L"gotvr", L"monitor_left_eye", 1, ini);
     g_hostStart = GetPrivateProfileIntW(L"gotvr", L"host_start", 1, ini) ? 1 : 0;
     g_renderSize = GetPrivateProfileIntW(L"gotvr", L"render_size", 2304, ini); if (g_renderSize != 0 && (g_renderSize < 512 || g_renderSize > 4096)) g_renderSize = 2304;
@@ -956,7 +956,7 @@ static void loadConfig() {
         g_fp.bodyStartDeg = fl(L"fp_body_follow_start_deg", 80.0f, 10.0f, 170.0f); g_fp.bodyFullDeg = fl(L"fp_body_follow_full_deg", 130.0f, 20.0f, 180.0f);
         if (g_fp.bodyFullDeg < g_fp.bodyStartDeg + 5.0f) g_fp.bodyFullDeg = fminf(180.0f, g_fp.bodyStartDeg + 5.0f);
         g_cheekyNative = fl(L"foveated_dlss_native_center", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_psOnce = fl(L"stereo_sf_particles_once", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_assnDebug = fl(L"debug_assassinate", 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;   /* 0.22.235 */ g_horseFade = fl(L"horse_mount_fade", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseSeatMs = (int)fl(L"horse_mount_seat_ms", 1200.0f, 0.0f, 5000.0f);   /* no longer used (0.22.237: horse_mount_max_ms) */
-        g_horseMaxMs = (int)fl(L"horse_mount_max_ms", 2500.0f, 700.0f, 6000.0f); g_horseFollow = fl(L"horse_view_follow", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseFollowDeg = fl(L"horse_view_follow_deg", 30.0f, 5.0f, 170.0f); g_horseFollowDps = fl(L"horse_view_follow_dps", 120.0f, 10.0f, 720.0f);
+        g_horseMaxMs = (int)fl(L"horse_mount_max_ms", 2500.0f, 700.0f, 6000.0f); g_horseFollow = fl(L"horse_view_follow", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseFollowDeg = fl(L"horse_view_follow_deg", 40.0f, 5.0f, 170.0f); g_horseFollowDps = fl(L"horse_view_follow_dps", 120.0f, 10.0f, 720.0f);
         g_crawlFade = fl(L"crawl_fade", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_crawlMaxMs = (int)fl(L"crawl_fade_max_ms", 2200.0f, 300.0f, 6000.0f); g_reinLeftOnly = fl(L"fp_ride_rein_left_only", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;
         g_reinRestFwd = fl(L"fp_ride_rein_rest_fwd_cm", 35.0f, -100.0f, 100.0f); g_reinRestUp = fl(L"fp_ride_rein_rest_up_cm", 5.0f, -100.0f, 100.0f); g_lodFovFix = fl(L"vr_lod_fov_fix", 1.0f, 0.0f, 1.0f);   /* 0.22.237 */
         g_horseEarly = fl(L"horse_mount_early", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseSeatYaw = fl(L"horse_seat_yaw_deg", 0.0f, -180.0f, 180.0f); g_horseFollowAccel = fl(L"horse_view_follow_accel", 600.0f, 60.0f, 5000.0f); g_horseAtOnce = fl(L"horse_mount_at_once", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_reinHorse = fl(L"fp_ride_rein_horse", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_rideUpright = fl(L"ride_upright", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;
@@ -3993,7 +3993,7 @@ static std::atomic<u64> bodyAlignUntil{0}, nBodyAligned{0}; static std::atomic<i
 static void bodyAlignArm(int why) { bodyAlignWhy = why; bodyAlignUntil = GetTickCount64() + bodyAlignMs; }
 static float bodyYawCur = 0; static std::atomic<float> bodyYaw{0}; static u64 bodyLastMs = 0; static float lastRoot[3] = {0, 0, 0}; static bool lastRootOk = false;
 static int lone[16]; static int nLone = 0;
-static std::atomic<u64> nBodyFrames{0}, nBodyRiding{0}, nBodyFast{0}, nBodyRefused{0}, nBodyJobs{0}; static void reinCensus(u64 now, int jmH, bool horseOk, u8 *horseP); namespace rein { static void stats(u64 now, int jm); static void publish(const float *pose, int cnt); }   /* 0.22.239 the reins on the horse's own pose (before hAnimJob) */   /* 0.22.238 below (the arms / fingers) */ static bool rideUnarmedNow();   /* 0.22.237 below (the sword state) */ static std::atomic<u64> nHorseFollow{0}, nReinMoved[2]{}; static int reinPlan();
+static std::atomic<u64> nBodyFrames{0}, nBodyRiding{0}, nBodyFast{0}, nBodyRefused{0}, nBodyJobs{0}; static void reinCensus(u64 now, int jmH, bool horseOk, u8 *horseP); namespace rein { static void stats(u64 now, int jm); static void publish(const float *pose, int cnt); }   /* 0.22.239 the reins on the horse's own pose (before hAnimJob) */   /* 0.22.238 below (the arms / fingers) */ static bool rideUnarmedNow();   /* 0.22.237 below (the sword state) */ static std::atomic<u64> nHorseFollow{0}, nReinMoved[2]{}; static int reinPlan(bool asRiding = false);
 static std::atomic<float> rideFix[3]; static std::atomic<u64> rideFixAt{0}, nRideUpright{0}, nRideEye{0}, nRideSeat{0}; static std::atomic<float> rideLeanDeg{0.0f};   // 0.22.238 ride_upright.h: where the upright neck is minus where the leaning one is (model space), for the eye anchor
 static std::atomic<float> bodyDeg{0}, facingDeg{0}, speedMs{0}, rootVel[2]; static std::atomic<float> nodeYawDeg{0}; static std::atomic<u64> nodeYawAt{0};   /* 0.19.27 Jin's node yaw (world, deg) */   // rootVel: 0.18.72 Jin's root velocity, world units / s
 static bool soWide() { return g_fp.soFaceHead && g_mythStandoff.load() != 0; }   /* 0.19.74 fp_standoff_face_head */
@@ -4562,8 +4562,8 @@ static int reinPlanFor(bool riding, int swordState, int onHilt, int onSheath, in
     if (bow) return 4;
     if (onSheath || twoHand || thrL) return 0;
     return swordState == sword::S_SHEATHED && !onHilt && !thrR ? 3 : 1; }
-static int reinPlan() { SwordPub sp; const int k = swordSnapshot(sp); const bool has = k >= 0;
-    return reinPlanFor(ridingNow.load() != 0, has ? sp.state : sword::S_SHEATHED, has ? sp.onHilt : 0, has ? sp.onSheath : 0, has ? sp.twoHand : 0, vrin::bowHeld.load() != 0, vrin::thrHeld[0].load() != 0, vrin::thrHeld[1].load() != 0, g_rideFists, g_reinLeftOnly); }
+static int reinPlan(bool asRiding) { SwordPub sp; const int k = swordSnapshot(sp); const bool has = k >= 0;   // asRiding: 0.22.241 the reins are handled from the mount button on
+    return reinPlanFor(asRiding || ridingNow.load() != 0, has ? sp.state : sword::S_SHEATHED, has ? sp.onHilt : 0, has ? sp.onSheath : 0, has ? sp.twoHand : 0, vrin::bowHeld.load() != 0, vrin::thrHeld[0].load() != 0, vrin::thrHeld[1].load() != 0, g_rideFists, g_reinLeftOnly); }
 static bool rideUnarmedNow() { SwordPub sp; const int k = swordSnapshot(sp); const int st = k >= 0 ? sp.state : sword::S_SHEATHED, oh = k >= 0 ? sp.onHilt : 0; return st == sword::S_SHEATHED && !oh && !vrin::bowHeld.load() && !vrin::thrHeld[0].load() && !vrin::thrHeld[1].load(); } static std::atomic<u64> nHoldPosed[2]{};
 // 0.22.238 the REIN census (the socket moves of 0.22.237 did not take the rein out of the right hand): 3, 10 and 20 s into a ride, and once with the
 // bow up - which of Jin's joints sit at his hands (outside the hands' own fingers), and which of the horse's joints do
@@ -6822,6 +6822,11 @@ namespace rein {
 static int &on = g_reinHorse; static std::atomic<float> handM[2][3], hipM[3]; static std::atomic<u64> pubAt{0};
 static SRWLOCK lk = SRWLOCK_INIT; static rein_follow::Track trk[4];
 static std::atomic<u64> nJobs{0}, nToLeft{0}, nToRest{0}; static std::atomic<int> nowL{0}, nowR{0}, told{0}; static std::atomic<u32> everOk{0}, everCrowded{0};
+// 0.22.241: the hands' own frames (under lk), when Jin was last riding, the rein ends known by the model's joint count (the 0.22.239 session: a model of
+// 13 joints, ends 3 and 9), and how many ends were placed through the left hand's frame / believed at once / were on a model too big to be a rein
+enum { ReinMaxJoints = 40 };
+static rein_follow::Frame handF[2]; static std::atomic<u64> rideAt{0}, known[ReinMaxJoints + 1]; static std::atomic<bool> knownInit{false};
+static std::atomic<u64> nFramed{0}, nAtOnce{0}, nBigModel{0};
 static void publish(const float *pose, int cnt) {   // Jin's own job, at its end: his hands and hip centre as drawn, his model space
     const int hl = armsD[0].hand, hr = armsD[1].hand; if (!pose || hl < 0 || hr < 0 || hl >= cnt || hr >= cnt) return; const float u = g_cfg.unitsPerM * 0.01f;
     for (int k = 0; k < 3; k++) { handM[0][k] = pose[(size_t)hl * 16 + 12 + k]; handM[1][k] = pose[(size_t)hr * 16 + 12 + k]; }
@@ -6829,39 +6834,68 @@ static void publish(const float *pose, int cnt) {   // Jin's own job, at its end
     if (legsReady.load() && a >= 0 && c >= 0 && a < cnt && c < cnt) for (int k = 0; k < 3; k++) hipM[k] = 0.5f * (pose[(size_t)a * 16 + 12 + k] + pose[(size_t)c * 16 + 12 + k]);
     else if (sl >= 0 && sr >= 0 && sl < cnt && sr < cnt) for (int k = 0; k < 3; k++) hipM[k] = 0.5f * (pose[(size_t)sl * 16 + 12 + k] + pose[(size_t)sr * 16 + 12 + k]) - (k == 2 ? 45.0f * u : 0.0f);
     else return;
-    pubAt = GetTickCount64(); }
+    {   // 0.22.241 each hand's own frame: out of the palm and across it from the bind fingers (fingers.h, the hand's own axes), along the fingers from where
+        // the finger joints are now
+        rein_follow::Frame F[2];
+        for (int h = 0; h < 2; h++) { const fing::Hand &H = fingD[h]; const int hj = h ? hr : hl; const float *M = pose + (size_t)hj * 16; if (!H.ok || fingState.load() != 1) continue;
+            float r[3][3]; bool rowsOk = true; for (int a = 0; a < 3; a++) { for (int k = 0; k < 3; k++) r[a][k] = M[a * 4 + k]; rowsOk = rowsOk && rein_follow::unit3(r[a]); } if (!rowsOk) continue;
+            float n[3], sd[3], c[3] = {0, 0, 0}; int nc = 0; for (int k = 0; k < 3; k++) { n[k] = H.palmL[0] * r[0][k] + H.palmL[1] * r[1][k] + H.palmL[2] * r[2][k]; sd[k] = H.sideL[0] * r[0][k] + H.sideL[1] * r[1][k] + H.sideL[2] * r[2][k]; }
+            for (int q = 1; q < H.nq; q++) { const int j = H.q[q]; if (!H.isF[q] || j < 0 || j >= cnt) continue; for (int k = 0; k < 3; k++) c[k] += pose[(size_t)j * 16 + 12 + k]; nc++; }
+            if (nc < 3) continue; const float f[3] = {c[0] / nc - M[12], c[1] / nc - M[13], c[2] / nc - M[14]}; rein_follow::makeFrame(M + 12, n, sd, f, F[h]); }
+        AcquireSRWLockExclusive(&lk); handF[0] = F[0]; handF[1] = F[1]; ReleaseSRWLockExclusive(&lk); }
+    const u64 nowP = GetTickCount64(); if (g_jinMode.load() == 15) rideAt = nowP;   // from the mount button on (mode 1 -> 15), seated or not yet
+    pubAt = nowP; }
+static inline void vecToWorld(const float *N, const float *v, float *o) { for (int c = 0; c < 3; c++) o[c] = v[0] * N[c] + v[1] * N[4 + c] + v[2] * N[8 + c]; }
+static inline bool vecToModel(const float *N, const float *w, float *o) { for (int r = 0; r < 3; r++) { const float *a = N + 4 * r; const float l2 = a[0] * a[0] + a[1] * a[1] + a[2] * a[2]; if (!(l2 > 1e-8f) || !std::isfinite(l2)) return false; o[r] = (w[0] * a[0] + w[1] * a[1] + w[2] * a[2]) / l2; } return true; }
 static inline void toWorld(const float *N, const float *v, float *o) { for (int c = 0; c < 3; c++) o[c] = v[0] * N[c] + v[1] * N[4 + c] + v[2] * N[8 + c] + N[12 + c]; }
 static inline bool toModel(const float *N, const float *w, float *o) { const float d[3] = {w[0] - N[12], w[1] - N[13], w[2] - N[14]};   // the node's rows are at right angles (a turn and one scale)
     for (int r = 0; r < 3; r++) { const float *a = N + 4 * r; const float l2 = a[0] * a[0] + a[1] * a[1] + a[2] * a[2]; if (!(l2 > 1e-8f) || !std::isfinite(l2)) return false; o[r] = (d[0] * a[0] + d[1] * a[1] + d[2] * a[2]) / l2; } return true; }
 static void other(u8 *nd, u8 *job) {   // any character's pose job, after the game's own
-    if (!on || g_playFlat || !ridingNow.load() || g_jinMode.load() != 15 || !g_rideFists || !g_reinLeftOnly) return;
+    if (!on || g_playFlat || !g_rideFists || !g_reinLeftOnly) return;
     u8 *jn = node; if (!jn || nd == jn) return; const u64 now = GetTickCount64(); if (now - pubAt.load() > 500) return;
+    // 0.22.241 from the mount button until 2.5 s after Jin has left the horse (owner: "when I first get on a horse and get off, the reins are in the right
+    // hand until they switch"): the game puts the rein in his hand while he climbs on and keeps it there while he gets down
+    { const u64 ra = rideAt.load(); if (!ra || now - ra > 2500) return; }
+    if (!knownInit.exchange(true)) known[13] = (1ull << 3) | (1ull << 9);
     const float *Nh = (const float *)(nd + 0x150), *Nj = (const float *)(jn + 0x150); const float u = g_cfg.unitsPerM * 0.01f; if (!(u > 0.0f)) return;
     { const float dx = Nh[12] - Nj[12], dy = Nh[13] - Nj[13], dz = Nh[14] - Nj[14], r = 400.0f * u; if (!(dx * dx + dy * dy + dz * dz <= r * r)) return; }   // within 4 m of Jin (and not NaN)
     float *pz = *(float **)(job + 0xA8); int cnt = 0; if (pz) for (int q = 0; q < 2; q++) if (*(float **)(nd + 0x508 + q * 0x18) == pz) cnt = *(int *)(nd + 0x510 + q * 0x18);
     if (!pz || cnt < 2 || cnt > JOINT_CAP) return;
     nJobs++;
+    if (cnt > ReinMaxJoints) { nBigModel++; return; }   // 0.22.241 the rein is a small model of its own; the horse's neck joints bob along with a hand and were believed
     float hm[2][3], rest[3]; for (int k = 0; k < 3; k++) { hm[0][k] = handM[0][k].load(); hm[1][k] = handM[1][k].load(); rest[k] = hipM[k].load(); } rest[0] += g_reinRestFwd * u; rest[2] += g_reinRestUp * u;   // forward is the model's x, up its z
     if (cnt > 1024) return; float *pj = (float *)__builtin_alloca((size_t)cnt * 3 * sizeof(float));   // at most 12 KB of the job thread's stack
     for (int j = 0; j < cnt; j++) { float w[3]; toWorld(Nh, pz + (size_t)j * 16 + 12, w); if (!toModel(Nj, w, pj + (size_t)j * 3)) return; }
-    uint16_t oj[rein_follow::MaxEnt]; uint8_t os[rein_follow::MaxEnt]; int newly = 0, n = 0, cl = 0, cr = 0;
+    uint16_t oj[rein_follow::MaxEnt]; uint8_t os[rein_follow::MaxEnt], place[rein_follow::MaxEnt]; float placeP[rein_follow::MaxEnt][3], placeR[rein_follow::MaxEnt][9]; int newly = 0, n = 0, cl = 0, cr = 0;
     {   AcquireSRWLockExclusive(&lk); rein_follow::Track *t = nullptr; for (auto &x : trk) if (x.node == nd) { t = &x; break; }
         if (!t) { t = &trk[0]; for (auto &x : trk) if (x.used < t->used) t = &x; *t = rein_follow::Track(); t->node = nd; }
-        const u32 c0 = t->crowded; n = t->see(pj, cnt, hm, now, u, oj, os, rein_follow::MaxEnt, &newly); if (t->crowded != c0) everCrowded++;
+        const u32 c0 = t->crowded, k0 = t->knownHits; n = t->see(pj, cnt, hm, now, u, oj, os, rein_follow::MaxEnt, &newly, 13.0f, 20.0f, 15.0f, 10.0f, known[cnt].load()); if (t->crowded != c0) everCrowded++;
+        nAtOnce += t->knownHits - k0;
+        // 0.22.241 the right hand's ends: how the game holds each in the right hand's own frame, and the same hold in the left hand's
+        rein_follow::Frame FR = handF[1], FL = handF[0];
+        for (int i = 0; i < n; i++) { place[i] = 0; const int j = oj[i]; if (j < 64) known[cnt] |= 1ull << j; if (!os[i] || !FR.ok || !FL.ok) continue; rein_follow::Ent *en = t->find(j); if (!en) continue;
+            const float *M = pz + (size_t)j * 16; float jr[9]; bool rowsOk = true; for (int r = 0; r < 3 && rowsOk; r++) { float w[3]; vecToWorld(Nh, M + r * 4, w); rowsOk = vecToModel(Nj, w, jr + r * 3); }
+            if (!rowsOk) continue; en->hold.learn(FR, pj + (size_t)j * 3, jr); if (en->hold.place(FL, placeP[i], placeR[i])) place[i] = 1; }
         ReleaseSRWLockExclusive(&lk); }
     for (int i = 0; i < n; i++) { if (os[i]) cr++; else cl++; } if (n || newly) { nowL = cl; nowR = cr; } everOk += (u32)newly;
     if (!n) return;
-    const int plan = reinPlan(); const bool toRest = !(plan == 1 || plan == 3); int moved = 0;
-    for (int i = 0; i < n; i++) { const int j = oj[i]; float tg[3], w[3], m[3]; if (!rein_follow::target(os[i], toRest, pj + (size_t)j * 3, hm, rest, tg)) continue;
-        toWorld(Nj, tg, w); if (!toModel(Nh, w, m) || !std::isfinite(m[0] + m[1] + m[2])) continue; float *M = pz + (size_t)j * 16; M[12] = m[0]; M[13] = m[1]; M[14] = m[2]; worldOne(nd, pz, j); moved++; }
+    const int plan = reinPlan(true); const bool toRest = !(plan == 1 || plan == 3); int moved = 0;
+    for (int i = 0; i < n; i++) { const int j = oj[i]; float tg[3], w[3], m[3]; float *M = pz + (size_t)j * 16;
+        if (!toRest && os[i] && place[i]) {   // into the left hand as the game holds it in the right: place and axes
+            float mr[9]; bool good = true; toWorld(Nj, placeP[i], w); good = toModel(Nh, w, m) && std::isfinite(m[0] + m[1] + m[2]);
+            for (int r = 0; r < 3 && good; r++) { float wv[3]; vecToWorld(Nj, placeR[i] + r * 3, wv); good = vecToModel(Nh, wv, mr + r * 3) && std::isfinite(mr[r * 3] + mr[r * 3 + 1] + mr[r * 3 + 2]); }
+            if (!good) continue; for (int r = 0; r < 3; r++) for (int k = 0; k < 3; k++) M[r * 4 + k] = mr[r * 3 + k]; M[12] = m[0]; M[13] = m[1]; M[14] = m[2]; worldOne(nd, pz, j); moved++; nFramed++; continue; }
+        if (!rein_follow::target(os[i], toRest, pj + (size_t)j * 3, hm, rest, tg)) continue;
+        toWorld(Nj, tg, w); if (!toModel(Nh, w, m) || !std::isfinite(m[0] + m[1] + m[2])) continue; M[12] = m[0]; M[13] = m[1]; M[14] = m[2]; worldOne(nd, pz, j); moved++; }
     if (moved) { if (toRest) nToRest += (u64)moved; else nToLeft += (u64)moved; }
     if (newly && told.fetch_add(1) < 16) { char ln[400]; int o = 0; ln[0] = 0; for (int i = 0; i < n && o < 360; i++) { const float *p = pj + (size_t)oj[i] * 3; const float *h = hm[os[i]]; o += snprintf(ln + o, sizeof ln - (size_t)o, " %d(%s, %.0f cm from the wrist)", oj[i], os[i] ? "right" : "left", sqrtf((p[0] - h[0]) * (p[0] - h[0]) + (p[1] - h[1]) * (p[1] - h[1]) + (p[2] - h[2]) * (p[2] - h[2])) / u); }
         logf("REIN: model %p beside Jin (%d joints) - joints that come along with your hands, the rein ends:%s | now: %s (plan %d)", (void *)nd, cnt, ln, toRest ? "both put over the saddle" : "the right hand's put onto the left hand", plan); }
 }
 static void stats(u64 now, int jm) { static u64 last = 0, j0 = 0, l0 = 0, r0 = 0; if (jm != 15 || !on) { last = now; return; } if (now - last < 10000) return; last = now;
     const u64 j = nJobs, l = nToLeft, r = nToRest;
-    logf("   REIN/10s: pose jobs of other models within 4 m of Jin %llu | rein ends followed now: left hand %d, right hand %d (believed so far %u; a whole body at a hand, left alone: %u) | put onto the left hand %llu, over the saddle %llu (fp_ride_rein_horse %d)",
-         (unsigned long long)(j - j0), nowL.load(), nowR.load(), everOk.load(), everCrowded.load(), (unsigned long long)(l - l0), (unsigned long long)(r - r0), on); j0 = j; l0 = l; r0 = r; }
+    static u64 f0 = 0, a0 = 0, b0 = 0; const u64 f = nFramed, a = nAtOnce, b = nBigModel;
+    logf("   REIN/10s: pose jobs of other models within 4 m of Jin %llu (of models too big to be a rein, left alone: %llu) | rein ends followed now: left hand %d, right hand %d (believed by coming along %u, known ends believed at once %llu; a whole body at a hand, left alone: %u) | put onto the left hand %llu (through the left hand's own frame %llu), over the saddle %llu (fp_ride_rein_horse %d)",
+         (unsigned long long)(j - j0), (unsigned long long)(b - b0), nowL.load(), nowR.load(), everOk.load(), (unsigned long long)(a - a0), everCrowded.load(), (unsigned long long)(l - l0), (unsigned long long)(f - f0), (unsigned long long)(r - r0), on); j0 = j; l0 = l; r0 = r; f0 = f; a0 = a; b0 = b; }
 }
 static void hAnimJob(u8 *job) {
     static float pvSnap[700 * 16]; float *pv = nullptr; int pvc = 0;
@@ -22413,13 +22447,13 @@ static int zSync = 0; static std::atomic<u64> syncOk{0}, syncTimeout{0}, syncNoP
 // parity point at mod-owned streams (two sets, taken by parity as the game takes its own) from before the right render's step 0 until its Parity has
 // returned; the game's own code fills, grows and binds them. The game's streams keep the left render's data until the next tick with that parity.
 // The mod-owned chunks are never freed (the object is torn down only at exit). stereo_sf_instance_streams (default 1 in the test build, 0 otherwise
-// until a headset run has shown it). stereo_sf_gpu_sync = 2 (the new default) waits for the left eye's GPU work only while the right render has no
+// until a headset run has shown it; 0.22.241: 1 everywhere, it has). stereo_sf_gpu_sync = 2 (the new default) waits for the left eye's GPU work only while the right render has no
 // buffers of its own.
 namespace instBank {
 static std::atomic<int> on{0};
 alignas(16) static u8 mine[2][12][0x38]; static u8 *saved[12], *game[24]; static u64 gameUse[12];
 static bool sigChecked = false, sigOk = false, made = false, swapped = false, bad = false; static int par = 0, samples = 0;
-static std::atomic<u64> nSwap{0}, nLeftTouched{0}, nUnused{0};
+static std::atomic<u64> nSwap{0}, nLeftTouched{0}, nUnused{0}; static std::atomic<u32> usedMax{0};
 static u8 **table() { return (u8 **)(g_base + 0x3376280 + 0x1D4B0); }
 static bool streamOk(const u8 *s) { if (!s || !readable(s, 0x38)) return false; const u32 el = *(const u32 *)(s + 0x30), cap = *(const u32 *)(s + 0x34);
     return el >= 4 && el <= 0x4000 && cap == 0x40000 / el && *(const u32 *)(s + 0x18) == 5 && *(const u32 *)(s + 4) <= 4096 && *(const u32 *)(s + 0x10) <= 4096; }
@@ -22451,7 +22485,7 @@ static void end() {
     for (int i = 0; i < 12; i++) { if (t[par * 12 + i] != mine[par][i]) moved = true; t[par * 12 + i] = saved[i];
         if (*(const u64 *)saved[i] != gameUse[i]) touched = true; used += *(const u32 *)mine[par][i] + *(const u32 *)(mine[par][i] + 4) * *(const u32 *)(mine[par][i] + 0x34); chunks += *(const u32 *)(mine[par][i] + 0x10); }
     memcpy(game, t, sizeof game);
-    if (touched) nLeftTouched++; if (!used) nUnused++;
+    if (touched) nLeftTouched++; if (!used) nUnused++; if (used > usedMax.load()) usedMax = used;
     if (moved) { bad = true; logf("INSTANCE STREAMS: the game replaced a table entry during the right render - off (stereo_sf_gpu_sync 2 waits instead)"); }
     // the left render's streams must be exactly as it left them; a write past the table would show here
     if (touched && nLeftTouched.load() >= 8 && !bad) { bad = true; logf("INSTANCE STREAMS: the left render's streams were written during 8 right renders - not separated, off (stereo_sf_gpu_sync 2 waits instead)"); }
@@ -22462,6 +22496,9 @@ struct Scope { bool active = false; void start() { active = begin(); } ~Scope() 
 #include "celestial_query.inc"
 #ifdef GOTVR_ISOLATED_VR_TEST
 #include "flare_diagnostics.inc"
+#endif
+// 0.22.241 in every build (owner, 16 Nov, the first session with the right render's own buffers: "shadows seem to be fixed - make this stereo setting
+// default ... I don't want a setting that fixed an issue to remain only in the test build")
 namespace lightEyes {
 // Isolated candidate: use the native buffer constructor/allocator and preserve
 // its complete descriptor/cache record. No fabricated D3D12 wrapper layout.
@@ -22529,10 +22566,9 @@ static void install(){
     const Sig owner{"shadow buffer owner teardown",0x63FF50,"48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B D9"};
     const Sig retire{"shadow buffer owner retirement loop",0x640020,"48 83 EE 20 48 8B CE E8 04 1F 1A 00"};
     const auto status=checkSig(owner)&&checkSig(retire)?MH_CreateHook(g_base+owner.rva,(void *)hOwnerDestroy,(void **)&ownerDestroy):MH_ERROR_NOT_EXECUTABLE;
-    logf("LIGHT EYES: native owner lifecycle hook %s (isolated only)",MH_StatusToString(status));
+    logf("LIGHT EYES: native owner lifecycle hook %s",MH_StatusToString(status));
 }
 }
-#endif
 // 0.22.4 (owner: "we need to improve same frame with the LOD swaps and lighting"; zdiff z1-capture: of the words that differ between the eyes' starts ONLY in
 // same-frame, most are per-frame state the left eye's render set and the game clears in GameTick's tail AFTER the Parity - which alternate-eye runs after
 // every eye's render but same-frame ran only after the right eye: the frame flag F+0x1E9F0 (0x59F6F0(F,0) clears it), the lists of 0x1434C12A0 (0x7C7A50),
@@ -22743,9 +22779,7 @@ static void secondHalf() {
         static int inRow = 0; static bool guardOff = false; if (nr == 0) inRow = 0;
         if (nr > 0 && !guardOff && ++inRow > 30) { guardOff = true; logf("Z0: skinning items not ready at 30 right renders in a row - that is their normal state here, the skinning guard is off for this run"); }
         if (nr > 0 && !guardOff) { aborts++; nSkinAborts++; static int t2 = 0; if (t2++ < 20) logf("Z0 abort: %d skinning item(s) of %d not ready at the right render (first #%d %p) - this tick's second render skipped", nr, cnt, fi, (const void *)(*(const u8 *const *const *)arr)[fi]); return; } }
-#ifdef GOTVR_ISOLATED_VR_TEST
     lightEyes::Scope lightScope;
-#endif
     instBank::Scope instScope;   // 0.22.240 started below, right before step 0 (the stream reset); ends when Parity has returned
     LARGE_INTEGER q0, q1, qf; QueryPerformanceCounter(&q0);
     float *c = (float *)G(0x1489DF0), sv[24]; memcpy(sv, c, sizeof sv); g_psTickDt = sv[18];
@@ -22861,13 +22895,7 @@ static void hParity(void *p) {
 #ifdef GOTVR_ISOLATED_VR_TEST
     {const u64 until=g_shadowSerialUntil.load();serialProbe=until&&GetTickCount64()<until;}
 #endif
-    const bool ownBuffers = instBank::usable()
-#ifdef GOTVR_ISOLATED_VR_TEST
-        && lightEyes::usable()
-#else
-        && false   // the shadow records' own buffers exist in the test build only so far
-#endif
-        ;
+    const bool ownBuffers = instBank::usable() && lightEyes::usable();
     const bool waitNow = zSync == 1 || (zSync == 2 && !ownBuffers); if (zSync == 2 && !waitNow) syncSpared++;
     if (vrSF && (waitNow||serialProbe)) {   // Bounded control distinguishes cross-eye in-flight overwrite from culling/history errors.
         const u32 lid = frameCtr();   // still the left eye's id here (g_zPhase 0)
@@ -22912,10 +22940,10 @@ static void tick1s() {   // the per-second line
     static u64 h0 = 0, a0 = 0, s0 = 0, u0 = 0, d0 = 0, r0 = 0, w0[NSTAMP] = {}, zr0 = 0, sy0[4] = {}, tb0[3] = {}; const u64 h = halves.load(), a = aborts.load(), sk = skipped.load(), us = sumUs.load();
     int top[3] = {-1, -1, -1}; for (int i = 0; i < 64; i++) for (int k = 0; k < 3; k++) if (top[k] < 0 || maxMs[i] > maxMs[top[k]]) { for (int j = 2; j > k; j--) top[j] = top[j - 1]; top[k] = i; break; }
     static u64 pb0 = 0, tk0 = 0; const u64 pb = g_passBodies.load(), tk = c_tick.load(); const double ppt = tk > tk0 ? (double)(pb - pb0) / (double)(tk - tk0) : 0.0; pb0 = pb; tk0 = tk;
-    logf("   Z0/s: [%s] second halves %llu, aborted %llu, skipped (not gameplay, or off by Ctrl+Alt+F12) %llu | the second half took %.2f ms on average | main-view passes per tick %.1f (doubles when the second render really draws) | slowest steps ever: %d (%u ms) %d (%u ms) %d (%u ms) | scheduler allocated %d completed %d | foliage fix %s: releases moved %llu, re-made by the second render %llu | history fix %s: stamps put back TAA %llu/%llu/%llu light %llu fx %llu %llu | right eyes on the left eye's position %llu | sync %s: done %llu, timed out %llu, not published %llu, waited %.2f ms avg | tail %s %llu, bank %s %llu, prep %s %llu | own buffers (totals): the wait not needed %llu, right renders on their own instance streams %llu, the left render's streams changed %llu", !g_zLive.load() ? "off" : variant == 1 ? "variant I" : "variant N",
+    logf("   Z0/s: [%s] second halves %llu, aborted %llu, skipped (not gameplay, or off by Ctrl+Alt+F12) %llu | the second half took %.2f ms on average | main-view passes per tick %.1f (doubles when the second render really draws) | slowest steps ever: %d (%u ms) %d (%u ms) %d (%u ms) | scheduler allocated %d completed %d | foliage fix %s: releases moved %llu, re-made by the second render %llu | history fix %s: stamps put back TAA %llu/%llu/%llu light %llu fx %llu %llu | right eyes on the left eye's position %llu | sync %s: done %llu, timed out %llu, not published %llu, waited %.2f ms avg | tail %s %llu, bank %s %llu, prep %s %llu | own buffers (totals): the wait not needed %llu, right renders on their own instance streams %llu (most instances one took this second %u), the left render's streams changed %llu", !g_zLive.load() ? "off" : variant == 1 ? "variant I" : "variant N",
          (unsigned long long)(h - h0), (unsigned long long)(a - a0), (unsigned long long)(sk - s0), h > h0 ? (us - u0) / 1000.0 / (double)(h - h0) : 0.0, ppt, top[0], top[0] >= 0 ? maxMs[top[0]] : 0, top[1], top[1] >= 0 ? maxMs[top[1]] : 0, top[2], top[2] >= 0 ? maxMs[top[2]] : 0, alloc_(), done_(), foliageFix ? "on" : "off", (unsigned long long)(nDeferred.load() - d0), (unsigned long long)(nRemade.load() - r0), historyFix ? "on" : "off",
          (unsigned long long)(nRewound[0].load() - w0[0]), (unsigned long long)(nRewound[1].load() - w0[1]), (unsigned long long)(nRewound[2].load() - w0[2]), (unsigned long long)(nRewound[3].load() - w0[3]), (unsigned long long)(nRewound[4].load() - w0[4]), (unsigned long long)(nRewound[5].load() - w0[5]), (unsigned long long)(g_zRfix.load() - zr0), zSync == 1 ? "on" : zSync == 2 ? "auto" : "off", (unsigned long long)(syncOk.load() - sy0[0]), (unsigned long long)(syncTimeout.load() - sy0[1]), (unsigned long long)(syncNoPub.load() - sy0[2]),
-         (syncOk.load() + syncTimeout.load() + syncNoPub.load() - sy0[0] - sy0[1] - sy0[2]) ? (double)(syncUs.load() - sy0[3]) / 1000.0 / (double)(syncOk.load() + syncTimeout.load() + syncNoPub.load() - sy0[0] - sy0[1] - sy0[2]) : 0.0, sfTail && tailOk ? "on" : "off", (unsigned long long)(nTail.load() - tb0[0]), sfBank ? "on" : "off", (unsigned long long)(nBank.load() - tb0[1]), sfPrep && prepOk ? "on" : "off", (unsigned long long)(nPrep.load() - tb0[2]), (unsigned long long)syncSpared.load(), (unsigned long long)instBank::nSwap.load(), (unsigned long long)instBank::nLeftTouched.load());
+         (syncOk.load() + syncTimeout.load() + syncNoPub.load() - sy0[0] - sy0[1] - sy0[2]) ? (double)(syncUs.load() - sy0[3]) / 1000.0 / (double)(syncOk.load() + syncTimeout.load() + syncNoPub.load() - sy0[0] - sy0[1] - sy0[2]) : 0.0, sfTail && tailOk ? "on" : "off", (unsigned long long)(nTail.load() - tb0[0]), sfBank ? "on" : "off", (unsigned long long)(nBank.load() - tb0[1]), sfPrep && prepOk ? "on" : "off", (unsigned long long)(nPrep.load() - tb0[2]), (unsigned long long)syncSpared.load(), (unsigned long long)instBank::nSwap.load(), instBank::usedMax.exchange(0), (unsigned long long)instBank::nLeftTouched.load());
     { static u64 lastP = 0, p0 = 0; const u64 tnP = GetTickCount64(); if (tnP - lastP >= 10000) { lastP = tnP; const u64 pn = g_psOnceN.load();   // 0.22.235
         logf("   PARTICLES ONCE/10s: stereo_sf_particles_once %d (%s) - right renders that drew the particles the left render simulated (no preparation and no step of their own) %llu", g_psOnce.load(), psOnceOn() ? "in effect" : g_psOnce.load() ? "NOT in effect: the game's particle functions differ from the build they were read from" : "off", (unsigned long long)(pn - p0)); p0 = pn; } }
     { static u64 lastSt = 0; const u64 tn2 = GetTickCount64(); if (tn2 - lastSt >= 10000) { lastSt = tn2; LARGE_INTEGER fq; QueryPerformanceFrequency(&fq); char ln[1200]; int o = 0; double tot = 0;   // 0.22.92 Z0STEP/10s: where the second half's time goes (P3's target)
@@ -22936,8 +22964,8 @@ static void tick1s() {   // the per-second line
 static void install(const wchar_t *ini) {
     { wchar_t q[8]; if (!GetPrivateProfileStringW(L"gotvr", L"stereo_z0", L"", q, 8, ini)) WritePrivateProfileStringW(L"gotvr", L"stereo_z0", L"0", ini); }
     int v = GetPrivateProfileIntW(L"gotvr", L"stereo_z0", 0, ini); if (v < 0 || v > 2) v = 0;
-    { wchar_t q[8]; if (!GetPrivateProfileStringW(L"gotvr", L"vr_same_frame", L"", q, 8, ini)) WritePrivateProfileStringW(L"gotvr", L"vr_same_frame", L"0", ini); }   // 0.22.0
-    const bool vrsf = g_cfg.xr == 4 && GetPrivateProfileIntW(L"gotvr", L"vr_same_frame", 0, ini) != 0;
+    { wchar_t q[8]; if (!GetPrivateProfileStringW(L"gotvr", L"vr_same_frame", L"", q, 8, ini)) WritePrivateProfileStringW(L"gotvr", L"vr_same_frame", L"1", ini); }   // 0.22.0; 0.22.241 a settings file without the key gets native same-frame stereo, the owner's mode
+    const bool vrsf = g_cfg.xr == 4 && GetPrivateProfileIntW(L"gotvr", L"vr_same_frame", 1, ini) != 0;
     if (g_cfg.xr == 4) v = vrsf ? 2 : 0;   // VR: same-frame is variant N with the foliage / history fixes
     { wchar_t q[8]; if (!GetPrivateProfileStringW(L"gotvr", L"stereo_z0_min_mode", L"", q, 8, ini)) WritePrivateProfileStringW(L"gotvr", L"stereo_z0_min_mode", L"2", ini); minMode = GetPrivateProfileIntW(L"gotvr", L"stereo_z0_min_mode", 2, ini); if (minMode < 2) minMode = 2; }
     { wchar_t q[40]; if (!GetPrivateProfileStringW(L"gotvr", L"stereo_z0_skip", L"", q, 40, ini)) WritePrivateProfileStringW(L"gotvr", L"stereo_z0_skip", L"0x0", ini); GetPrivateProfileStringW(L"gotvr", L"stereo_z0_skip", L"0x0", q, 40, ini); { wchar_t r[40]; GetPrivateProfileStringW(L"gotvr", L"stereo_sf_right_skip", L"0x0", r, 40, ini); r1::g_sfRightSkip = (u64)_wcstoui64(r, nullptr, 16); if (r1::g_sfRightSkip) logf("Z0: stereo_sf_right_skip 0x%llx - the right render leaves those passes out (P2 experiment)", (unsigned long long)r1::g_sfRightSkip); } skipMask = (u64)_wcstoui64(q, nullptr, 0); }
@@ -22972,19 +23000,10 @@ static void install(const wchar_t *ini) {
         // 0.22.240 (owner: "fix the GPU sync then without that ... setting"): 2 = the new default - wait only while the right render has no buffers of
         // its own (instBank + the shadow records' buffers). 1 always waits, 0 never.
         zSync = (int)GetPrivateProfileIntW(L"gotvr", L"stereo_sf_gpu_sync", 2, ini); if (zSync < 0 || zSync > 2) zSync = 2;
-        {
-#ifdef GOTVR_ISOLATED_VR_TEST
-            const int dflt = 1;
-#else
-            const int dflt = 0;   // not shown in a headset yet: the release build keeps the wait
-#endif
-            instBank::on = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_instance_streams", dflt, ini) ? 1 : 0;
-#ifdef GOTVR_ISOLATED_VR_TEST
+        {   // 0.22.241 both on in every build: the owner's first session with them had no shadow flicker and not one wait
+            instBank::on = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_instance_streams", 1, ini) ? 1 : 0;
             g_sfLightEyeBuffers = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_shadow_records", 1, ini) ? 1 : 0;
             logf("SAME-FRAME: the right render's own buffers - instance streams %d (stereo_sf_instance_streams), shadow records %d (stereo_sf_shadow_records)", instBank::on.load(), g_sfLightEyeBuffers.load());
-#else
-            logf("SAME-FRAME: the right render's own instance streams %d (stereo_sf_instance_streams)", instBank::on.load());
-#endif
         }
         logf("SAME-FRAME: stereo_sf_gpu_sync %d - the right render %s for the left eye's GPU work (waiting: no shadow flicker, slower pairs)", zSync, zSync == 1 ? "always waits" : zSync == 2 ? "waits only while it has no buffers of its own" : "never waits");
         sfTail = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_tail", 1, ini) ? 1 : 0; sfBank = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_bank", 1, ini) ? 1 : 0; tailOk = tailCheck();
@@ -23186,8 +23205,8 @@ static DWORD WINAPI worker(void *) {
     if (g_cfg.xr == 4 && !g_playFlat && g_psSubIni) { psysrec::install(); psyssub::install(); }   /* 0.22.234 research, the test profile only */
 #endif   // 0.22.232 (the switch is off by default)
     if (g_cfg.xr == 4 && !g_playFlat) psysbasis::install();   // particle_upright_basis (default 0: the hook passes straight through)
+    if (g_cfg.xr == 4 && !g_playFlat) z0::lightEyes::install();   // 0.22.241 in every build
 #ifdef GOTVR_ISOLATED_VR_TEST
-    if (g_cfg.xr == 4 && !g_playFlat) z0::lightEyes::install();
     if (g_cfg.xr == 4 && !g_playFlat) r1::lightTileScan::installParams();
     if (g_cfg.xr == 4 && !g_playFlat) r1::particleSubmitScan::install();
     if (g_cfg.xr == 4 && !g_playFlat) z0::flareDiagnostics::install();

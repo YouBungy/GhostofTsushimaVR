@@ -438,8 +438,8 @@ static bool menuBackgroundEnabled(int setting,bool nativeSameFrame,bool afw) {
 }
 static void pickRuntime() {
     wchar_t ini[MAX_PATH]; swprintf(ini, MAX_PATH, L"%ls\\gotvr.ini", g_dir);
-    g_menuProjectionNonNative = (int)GetPrivateProfileIntW(L"gotvr", L"menu_projection_non_native", 0, ini);
-    g_menuNativeSameFrame = GetPrivateProfileIntW(L"gotvr", L"vr_same_frame", 0, ini) != 0;
+    g_menuProjectionNonNative = (int)GetPrivateProfileIntW(L"gotvr", L"menu_projection_non_native", 2, ini);   // default 2: the owner's setting
+    g_menuNativeSameFrame = GetPrivateProfileIntW(L"gotvr", L"vr_same_frame", 1, ini) != 0;
     logf("menu background projection: %s (menu_projection_non_native=%d)",
         g_menuProjectionNonNative==2 ? "disabled in all modes" : g_menuProjectionNonNative ? "enabled in all modes" : "native same-frame only",g_menuProjectionNonNative);
     { wchar_t t[32]; if (!GetPrivateProfileStringW(L"gotvr", L"afw_blend_v", L"", t, 32, ini)) { WritePrivateProfileStringW(L"gotvr", L"afw_history_blend", L"0", ini); WritePrivateProfileStringW(L"gotvr", L"afw_blend_v", L"2", ini);

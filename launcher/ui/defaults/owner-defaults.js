@@ -1,11 +1,14 @@
 // Generated from the exact owner baseline. Do not hand-edit.
 window.GOTVR_OWNER_DEFAULTS = {
   "source": "<GAME_DIR>/GoTVR/gotvr.ini",
-  "capturedAt": "2026-11-08T03:28:59.178Z",
-  "sha256": "aa32a0c950e0d7f7d408aae7e9a11a6f61605d5f96c7076341bf7e9cd21013fb",
+  "capturedAt": "2026-11-16T05:33:47.000Z",
+  "sha256": "44dafdd854fa498f3c58aa1e23530d54f583375b4831d6cd42ccb1c5888974ee",
   "policy": "Owner-approved baseline. Never rewrite, optimize, or replace without explicit owner instruction. Existing live INI wins on load.",
   "values": {
-    "xr_symmetric_fov": "1",
+    "particle_upright_basis": "2",
+    "fp_run_drop_scale": "0.5",
+    "menu_projection_non_native": "2",
+    "xr_symmetric_fov": "0",
     "xr_game_fps_cap_display": "1",
     "play_mode": "vr",
     "xr": "4",
@@ -48,6 +51,12 @@ window.GOTVR_OWNER_DEFAULTS = {
     "afw_near_pass": "0",
     "vr_afw": "0",
     "afw_resolve": "3",
+    "afw_r3_early_px": "0.5",
+    "afw_anchor_rebase": "1",
+    "afw_copy_own_pose": "1",
+    "afw_mv_skip_moving": "1",
+    "afw_r3_grips": "1",
+    "afw_fixed_eye": "0",
     "afw_hero_mask": "1",
     "afw_r3_grid": "3",
     "afw_agree": "0.03",
@@ -75,6 +84,9 @@ window.GOTVR_OWNER_DEFAULTS = {
     "stereo_sf_prep_grass": "1",
     "stereo_sf_lod_cut_fix": "1",
     "stereo_sf_fade_fix": "1",
+    "stereo_sf_gpu_sync": "2",
+    "stereo_sf_instance_streams": "1",
+    "stereo_sf_shadow_records": "1",
     "fog_per_eye": "1",
     "cull_cpu_occlusion": "1",
     "fp_near_bias_fix": "1",
@@ -201,7 +213,7 @@ window.GOTVR_OWNER_DEFAULTS = {
     "sword_no_game_draw": "0",
     "sword_sheathe_in_window_cm": "40",
     "sword_sheathe_in_speed_cms": "12",
-    "sword_hilt_grab_run_mult": "2.0",
+    "sword_hilt_grab_run_mult": "3.0",
     "sword_stow_block": "1",
     "sword_combat_grab_mult": "1.5",
     "sword_sheathe_left_mult": "2.0",
@@ -438,8 +450,8 @@ window.GOTVR_OWNER_DEFAULTS = {
     "sound_swing_heavy_events": "0x57a4ac64,0x79a23304,0x00a07c66",
     "sound_draw_event": "0x50b523ca",
     "sound_swing_gain": "0.44",
-    "sound_draw_candidates": "0xb549695b",
-    "sound_sheathe_candidates": "0x8e1ac032",
+    "sound_draw_candidates": "0x7e08863f",
+    "sound_sheathe_candidates": "0xb549695b",
     "sound_swing_event": "0x3fc489ed",
     "sound_draw_by_ear": "1",
     "sound_sheathe_by_ear": "1",
@@ -571,7 +583,22 @@ window.GOTVR_OWNER_DEFAULTS = {
     "afw_native_hands_v": "3",
     "vr_level_roll_v": "3",
     "sword_combat_sheathe_v": "2",
-    "world_ui_bow_v": "2"
+    "world_ui_bow_v": "2",
+    "ui_cutscene_full_needs_hud_bars": "1",
+    "cutscene_bars_scale": "1.5",
+    "fp_parry_height_hold": "1",
+    "fp_parry_height_hold_ms": "1200",
+    "katana_y_attack": "0",
+    "fp_spine_follow": "1",
+    "fp_spine_max_deg": "60",
+    "fp_body_align_on_load": "1",
+    "view_height_follows_posture": "1",
+    "view_height_follows_posture_cm_s": "2",
+    "view_height_follows_posture_band_cm": "12",
+    "fp_exit_tween_ms": "250",
+    "bow_gesture_keep_moving": "1",
+    "horse_view_follow": "1",
+    "horse_view_follow_deg": "40"
   },
   "changes": [
     {
@@ -579,6 +606,12 @@ window.GOTVR_OWNER_DEFAULTS = {
       "by": "owner request",
       "change": "stance_special 1 -> 0: stance specials on the Y button are off by default",
       "previousSha256": "fd5c219a515b37151b3003f7a0a122a3aef5803090b76c48d21a71fdd22d99ce"
+    },
+    {
+      "date": "2026-11-16",
+      "by": "owner request",
+      "change": "profile renewed from the owner's current settings (\"make sure my ini is the default for the release build, minus the VR runtime/resolution/cheekyDLSS/frame gen stuff\"): kept from the previous profile - render_size 2816, fp_head_joint 123; left out - isolated_vr_test; new - stereo_sf_instance_streams 1, stereo_sf_shadow_records 1, stereo_sf_gpu_sync 2, horse_view_follow 1, horse_view_follow_deg 40",
+      "previousSha256": "aa32a0c950e0d7f7d408aae7e9a11a6f61605d5f96c7076341bf7e9cd21013fb"
     }
   ]
 };
