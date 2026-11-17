@@ -19,7 +19,10 @@ inline bool defendedTouch(Time now, Time first, Time last, int outcome,
         if (now - first < perfectMs) return true;
         return recent(now, last, 600) && !(swingBegan > first && swingRecognized > first + 20 && recent(now, swingRecognized, 500));
     }
-    return (outcome == 9 || outcome == 10) &&
+    // A parried attack keeps touching the blade while the enemy stumbles (over a second): a parry counts from its first
+    // contact, a block from its last (the blocked attack is still coming).
+    if (outcome == 10) return now - first < ordinaryMs || (recent(now, first, 600) && swingBegan <= first);
+    return outcome == 9 &&
         (now - first < ordinaryMs || now - last < ordinaryMs ||
          (recent(now, last, 600) && swingBegan <= first));
 }
