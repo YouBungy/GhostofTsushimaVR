@@ -183,7 +183,7 @@ struct Cfg {
     float dead = 0.2f, snapDeg = 30.0f, smoothGain = 1.0f, headM = 0.22f, rumble = 1.0f, fistGrip = 0.3f; int turnSmooth = 0, enabled = 1, debugOverlay = 1, fistOff = 1;
     Out menuLPrimary{XB_X}, menuLSecondary{XB_Y};   // 0.22.244 (owner, 16 Nov: "x and Y in the map screen have swapped functions"): in menus Quest X is the game's X and Quest Y its Y, as the prompts show them (0.18.81 had X = Y for the fast travel, and Y sent X)
     int menuGestSteam = 1, steamRuntime = 0;   // 0.22.250 menu_gesture_steamvr (1): on SteamVR with Touch-type controllers the gesture is on whatever menu_gesture says - SteamVR keeps the left menu button for its own dashboard, so the game never gets it (owner, 16 Nov)
-    int menuGest = 0, menuGestMs = 2000;   // 0.22.244 menu_gesture ([gotvr], 0): both grips + both triggers held with empty hands in front of your face opens the pause menu
+    int menuGest = 0, menuGestMs = 2000;   // 0.22.244 menu_gesture ([gotvr], 0): opens the pause menu - 0.22.277 the left trigger + the left upper button (Quest Y) held with nothing in your hands
     int viewHoldMoving = 1;   // 0.22.9 view_hold_moving
     int moveHead = 1; int crouchStopMs = 150; int ltStandoff = 1, ironWill = 1;   // 0.19.15 / 0.19.17 iron_will_button the left trigger first taps D-pad up (the standoff), Focus after 0.2 s   // 0.18.22 (owner: "movement totally headset oriented at all times"): the left stick's forward = where the headset looks NOW
 };
@@ -303,7 +303,7 @@ static void loadCfg(const wchar_t *ini) {
         else if ((!rt[0] || !_wcsicmp(rt, L"auto")) && RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", L"ActiveRuntime", RRF_RT_REG_SZ, nullptr, act, &bytes) == ERROR_SUCCESS) { for (wchar_t *c = act; *c; c++) *c = (wchar_t)towlower(*c); cfg.steamRuntime = wcsstr(act, L"steam") ? 1 : 0; }
         logf("controls: the OpenXR runtime of this run %s SteamVR (vr_runtime %ls) - %s", cfg.steamRuntime ? "is" : "is not", rt, cfg.steamRuntime && cfg.menuGestSteam ? "the pause menu's gesture is on (the left menu button of Quest-type controllers opens SteamVR's dashboard instead of reaching the game, Pimax controllers have no pause button; menu_gesture_steamvr 1)" : cfg.steamRuntime ? "menu_gesture_steamvr 0: the gesture only with menu_gesture 1" : "the left menu button opens the pause menu"); }
     cfg.menuGest = GetPrivateProfileIntW(L"gotvr", L"menu_gesture", 0, ini) != 0; { const int ms = (int)GetPrivateProfileIntW(L"gotvr", L"menu_gesture_hold_ms", 2000, ini); cfg.menuGestMs = ms < 300 ? 300 : ms > 10000 ? 10000 : ms; }   // [gotvr], where the launcher writes it; off unless menu_gesture=1
-    logf("controls: menus - the left lower button (Quest X) sends mask 0x%08x, the upper (Quest Y) 0x%08x (menu_left_primary / menu_left_secondary) | the pause menu by both grips + both triggers held %d ms with empty hands in front of your face: %s (menu_gesture)", cfg.menuLPrimary.m, cfg.menuLSecondary.m, cfg.menuGestMs, cfg.menuGest ? "ON" : "off");
+    logf("controls: menus - the left lower button (Quest X) sends mask 0x%08x, the upper (Quest Y) 0x%08x (menu_left_primary / menu_left_secondary) | the pause menu by the left trigger + the left upper button (Quest Y) held %d ms with nothing in your hands: %s (menu_gesture)", cfg.menuLPrimary.m, cfg.menuLSecondary.m, cfg.menuGestMs, cfg.menuGest ? "ON" : "off");
     str("gesture_indicator", "0", b, 128);   /* 0.18.20 owner: "remove the test hud that appears when raising hands" */ cfg.debugOverlay = atoi(b) != 0;
 }
 // ---------- state ----------
@@ -729,19 +729,22 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
         if (btn(0, GV_BTN_PRIMARY)) apply(cfg.menuLPrimary.m & ~(u32)(OX_WHEEL | OX_HUD | OX_RECENTER | OX_ANIM | OX_ANIMS), g);   // 0.18.81 Quest X = Triangle (fast travel)
         return true;
     }
-    {   // 0.22.244 menu_gesture (menu_gesture.h; off by default): both fists closed, empty hands in front of your face, held menu_gesture_hold_ms -> the game's menu button
+    {   // 0.22.244 menu_gesture (menu_gesture.h; off by default) -> the game's menu button
+        // 0.22.277 (owner, 17 Nov: "Change it so, if the setting is active, holding left trigger and Y (or the selected headset controller's equivalent) pull up
+        // the menu"): the left trigger and the left upper button (Quest Y, Index left B, Steam Frame D-pad up, Pimax Y - GV_BTN_SECONDARY on the left hand)
+        // held together for menu_gesture_hold_ms with nothing in your hands. Was: both grips + both triggers with both hands in front of your face
         static menu_gesture::Hold mg; static u64 nMgLog = 0;
-        const bool all4 = hd[0].squeeze > 0.6f && hd[1].squeeze > 0.6f && hd[0].trigger > 0.6f && hd[1].trigger > 0.6f;
+        const bool all4 = hd[0].trigger > 0.6f && (hd[0].buttons & GV_BTN_SECONDARY) != 0;   /* the combination held (the name kept from the old gesture) */
         const bool unarmed = thrKatanaFree.load() != 0 && thrLeftFree.load() != 0 && !bowHeld.load() && thrSys.h[0].held == thr::NONE && thrSys.h[1].held == thr::NONE;
         // 0.22.250 also on by itself where the menu button cannot arrive: SteamVR keeps the left menu button of streamed controllers for its dashboard
         const char *pf = S->inProfile[0];
         // SteamVR: every controller. Quest-type controllers reach it through a streaming app whose left menu button opens the dashboard; Pimax controllers are
         // presented as Index controllers but have no trackpad to press (Index's pause button here), and cannot be told from a real Index by the profile
         (void)pf; const bool gestOn = cfg.menuGest || (cfg.menuGestSteam && cfg.steamRuntime);
-        const bool ok = gestOn && all4 && unarmed && hv && (hd[0].poseValid & 1) && (hd[1].poseValid & 1) && menu_gesture::inFront(head.p, head.q, hd[0].grip.p) && menu_gesture::inFront(head.p, head.q, hd[1].grip.p);
+        const bool ok = gestOn && all4 && unarmed;
         bool edge = false, started = false; const bool press = mg.step(gestOn && all4, ok, now, (u32)cfg.menuGestMs, &edge, &started);
         if (started) { pulse(0, 0.15f, 20); pulse(1, 0.15f, 20); }
-        if (edge) { pulse(0, 0.6f, 60); pulse(1, 0.6f, 60); if (nMgLog++ < 40) logf("controls: both grips + both triggers held %d ms with empty hands in front of your face -> the menu button (menu_gesture; %u so far)", cfg.menuGestMs, mg.fires); }
+        if (edge) { pulse(0, 0.6f, 60); pulse(1, 0.6f, 60); if (nMgLog++ < 40) logf("controls: the left trigger + the left upper button (Quest Y) held %d ms with nothing in your hands -> the menu button (menu_gesture; %u so far)", cfg.menuGestMs, mg.fires); }
         if (press) g.wButtons |= XB_START;
     }
     // 0.18.74 a fist: the trigger is ignored from the moment the grip closes with it pulled until the trigger is let go

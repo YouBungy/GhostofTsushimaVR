@@ -47,8 +47,8 @@ window.GOTVR_SCHEMES = {
     note: 'The lower button works as Quest X / A and the upper as Y / B on each hand. Index has no menu button (its system button belongs to SteamVR), so the pause menu is a firm press of the left trackpad. The grips answer to a squeeze (their force sensor), not to a hand merely resting on them; Settings › Controls sets how hard.', needsNewHost: true},
   frame: {name: 'Steam Frame controllers', labels: {LX: 'D-pad down', LY: 'D-pad up (or left / right)', LM: 'View', RA: 'A', RB: 'B (or X / Y)', LT: 'Left trigger', RT: 'Right trigger', LG: 'Left grip', RG: 'Right grip', LS: 'Left stick', RS: 'Right stick', LSC: 'Left stick click', RSC: 'Right stick click', RECENTER: 'Recenter in SteamVR, or F11'},
     note: 'Laid out the way SteamVR itself maps Touch games onto the Frame controller: the D-pad\'s bottom button is X and its other three are Y; View is the menu; A is A and the other three right buttons are B. The bumpers are free.', needsNewHost: true},
-  pimax: {name: 'Pimax controllers', labels: {LX: 'X (lower left button)', LY: 'Y (upper left button)', LM: 'Menu: the two-hand gesture', RA: 'A (lower right button)', RB: 'B (upper right button)', LT: 'Left trigger', RT: 'Right trigger', LG: 'Left grip', RG: 'Right grip', LS: 'Left stick', RS: 'Right stick', LSC: 'Left stick click', RSC: 'Right stick click', RECENTER: 'Recenter in Pimax Play / SteamVR, or F11'},
-    note: 'SteamVR presents Pimax\'s controllers to games as Index controllers, so the lower and upper buttons work as on Index. They have no trackpad, so the pause menu is the two-hand gesture: empty hands in front of your face, both grips and both triggers held for two seconds (on by itself with SteamVR; otherwise turn on Pause menu by gesture under Settings › Controls). You can also give "Menu button" a button in SteamVR → Manage controller bindings → Ghost of Tsushima VR. If the grips do not answer, set Index / Steam Frame grip force to 0 there.'},
+  pimax: {name: 'Pimax controllers', labels: {LX: 'X (lower left button)', LY: 'Y (upper left button)', LM: 'Menu: hold the left trigger + Y', RA: 'A (lower right button)', RB: 'B (upper right button)', LT: 'Left trigger', RT: 'Right trigger', LG: 'Left grip', RG: 'Right grip', LS: 'Left stick', RS: 'Right stick', LSC: 'Left stick click', RSC: 'Right stick click', RECENTER: 'Recenter in Pimax Play / SteamVR, or F11'},
+    note: 'SteamVR presents Pimax\'s controllers to games as Index controllers, so the lower and upper buttons work as on Index. They have no trackpad, so the pause menu is a button hold: with nothing in your hands, hold the left trigger and Y (the upper left button) for two seconds (on by itself with SteamVR; otherwise turn on Pause menu by button hold under Settings › Controls). You can also give "Menu button" a button in SteamVR → Manage controller bindings → Ghost of Tsushima VR. If the grips do not answer, set Index / Steam Frame grip force to 0 there.'},
 };
 // What each canonical control does (summary for the diagram).
 window.GOTVR_BUTTON_JOBS = {
@@ -155,10 +155,10 @@ window.GOTVR_SETTINGS = [
   G('rumble_strength', {id: 'rumble_strength', section: 'controls', group: 'Turning and moving', label: 'Vibration strength', category: 'Controls', type: 'number', min: 0, max: 1, step: 0.1, fallback: '1',
     help: 'The controllers\' vibration. 0 = off.'}),
   // Controls
-  G('menu_gesture', {id: 'menu_gesture', label: 'Pause menu by gesture', category: 'Controls', type: 'toggle', fallback: '0',
-    help: 'Off by default. On: with nothing in your hands, hold both grips and both triggers for two seconds with both hands in front of your face to open the pause menu. The menu button keeps working either way.'}),
-  G('menu_gesture_steamvr', {id: 'menu_gesture_steamvr', label: 'Pause menu by gesture on SteamVR', category: 'Controls', type: 'toggle', fallback: '1',
-    help: 'On by default. SteamVR keeps the left menu button of Quest-type (Touch) controllers for its own dashboard, so the game never gets it. Pimax controllers have no pause button of their own either. With SteamVR as the runtime, the gesture above opens the pause menu even when it is switched off. Other runtimes are not affected.'}),
+  G('menu_gesture', {id: 'menu_gesture', section: 'controls', group: 'Pause menu', label: 'Pause menu by button hold', category: 'Controls', type: 'toggle', fallback: '0',
+    help: 'Off by default. On: with nothing in your hands, hold the left trigger and the left upper button (Quest Y; Index left B; Steam Frame D-pad up; Pimax Y) together for two seconds to open the pause menu. The menu button keeps working either way.'}),
+  G('menu_gesture_steamvr', {id: 'menu_gesture_steamvr', section: 'controls', group: 'Pause menu', label: 'Pause menu by button hold on SteamVR', category: 'Controls', type: 'toggle', fallback: '1',
+    help: 'On by default. SteamVR keeps the left menu button of Quest-type (Touch) controllers for its own dashboard, so the game never gets it. Pimax controllers have no pause button of their own either. With SteamVR as the runtime, the button hold above opens the pause menu even when it is switched off. Other runtimes are not affected.'}),
   G('index_grip_force_full', {id: 'index_grip_force_full', label: 'Index / Steam Frame grip force', category: 'Controls', type: 'number', min: 0, max: 1, step: 0.05, fallback: '0.45',
     help: 'Valve Index and Steam Frame controllers only. How hard a squeeze counts as a full grip (0.45 by default: a normal squeeze). Lower = lighter. 0 = use the touch-sensitive grip value instead, which already reads as gripping when you merely hold the controller.'}),
   // System
@@ -236,7 +236,7 @@ window.GOTVR_CONTROLS = [
     ['Interact · pick up', 'Pull {RT} (the game\'s R2).'],
     ['Focus (listen)', 'Hold {LT} with nothing in your hands.'],
     ['Pause menu', 'Press {LM}.'],
-    ['Pause menu by gesture', 'With nothing in your hands, hold {LG}, {RG}, {LT} and {RT} together for two seconds with both hands in front of your face. Turn it on under Settings › Controls.'],
+    ['Pause menu by button hold', 'With nothing in your hands, hold {LT} and {LY} together for two seconds. Turn it on under Settings › Controls.'],
     ['Recenter your view', '{RECENTER}. F11 on the keyboard also works.'],
   ]},
   {id: 'items', title: 'Healing, items and gestures', items: [

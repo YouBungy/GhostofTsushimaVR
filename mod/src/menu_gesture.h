@@ -6,6 +6,8 @@
 // Both fists closed (grip and trigger of each hand past 0.6) with nothing in either hand and both hands in front of your face, held for the hold
 // time, press the game's menu button once (200 ms). It fires once per hold: every grip and trigger must be let go before it can fire again, and
 // the clock starts afresh whenever a hand leaves the zone or takes something. The left menu button works as before.
+// 0.22.277 (owner, 17 Nov): the combination is now the LEFT TRIGGER + the left upper button (Quest Y; the selected controller's equivalent) held for the
+// hold time with nothing in either hand - no grips, no hands-in-front zone (vrinput.h). inFront() stays for its self-test; Hold is unchanged
 namespace menu_gesture {
 // OpenXR LOCAL space: x right, y up, -z forward, metres; q = x y z w. In front of the face: 8 .. 65 cm ahead of the head along where it looks
 // (levelled), at most 35 cm to either side, from 35 cm below the eyes to 25 cm above them.
@@ -20,7 +22,7 @@ inline bool inFront(const float *headP, const float *headQ, const float *handP) 
 }
 struct Hold {
     uint64_t from = 0, pressUntil = 0; bool fired = false; uint32_t fires = 0;
-    // all4: both grips and both triggers held. ok: unarmed, both hands in front of the face, tracking valid. Returns true while the menu button is to be held;
+    // all4: the combination held (0.22.277: left trigger + left upper button; was both grips and both triggers). ok: unarmed, both hands in front of the face, tracking valid. Returns true while the menu button is to be held;
     // *started on the poll the hold begins, *edge on the poll it fires.
     bool step(bool all4, bool ok, uint64_t now, uint32_t holdMs, bool *edge = nullptr, bool *started = nullptr) {
         if (edge) *edge = false; if (started) *started = false;
