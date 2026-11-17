@@ -8636,7 +8636,7 @@ static u8 *ctAtt = nullptr; static u64 ctAt = 0, nLatched = 0, nCtDrops = 0, nSt
 // save that is 0.05 s. Everything timed off "a parry" ran from the FIRST ask. With the switch on the first ask still does all it did (nothing of the old system
 // is changed), but the parry / block rumble waits for the game's own reaction, and when that reaction comes 250 ms or more after the first ask the timers that
 // were started there are started again at it (the turn to the enemy, the 0.3 s rule, the opening, the perfect-parry counter, the eye-level hold).
-static int g_parryImpact = 1; static std::atomic<u64> g_mode16At{0};
+static int g_parryImpact = 1, g_impactPerfectMs = 40 /* 0.22.272 parry_impact_perfect_ms */; static std::atomic<u64> g_mode16At{0}; static std::atomic<u8 *> g_pendTurnAtt{nullptr};
 struct DefStream { u8 *att = nullptr; u64 atk = 0, first = 0, last = 0, hapAt = 0, resolvedAt = 0; int got0 = 0, got = 0, n = 0; float cm0 = -1.0f; bool played = true, told = true, restamped = false; };
 static DefStream g_defStream; static u64 nImpactRestamp = 0, nImpactHap = 0, nImpactHapLate = 0;
 static void defStreamHap(DefStream &d, u64 t) { if (d.played) return; d.played = true; d.hapAt = t; hapx::play(d.got != 9 ? hapx::PARRY : hapx::BLOCK, parryRumble); nImpactHap++; }
@@ -10181,7 +10181,11 @@ static int vrWant(u8 *att, int *code, u64 curAtk = 0) {   // 0 nothing, 1 block,
                     float a = atan2f(dy, dx) * 57.2957795f - vrin::headYawNow.load(); while (a > 180) a -= 360; while (a < -180) a += 360;
                     if (fabsf(a) + 10.0f < fabsf(d) && (!other || fabsf(a) < od)) { other = e; od = fabsf(a); } }
                 if (other) { static u64 nOther = 0; if (nOther++ < 40) logf("PARRY: enemy %p is %.0f deg off your view while you swing at %p (%.0f deg) - not defended", (void *)att, fabsf(d), (void *)other, od); return 0; } } } }
-    auto pick0 = [&](u64 age) { *code = vrParryCode ? vrParryCode : age <= (u64)oz::perfectMs ? 11 : 10; return 2; };
+    // 0.22.272 (owner, build 271: "perfect parry too easy now"; his log: within one attack a plain parry became a perfect one whenever the blades met again -
+    // "began moving 125 ms before ... PERFECT (age 0)" - and the first contacts were perfect at 47 ms of a 57 ms window). parry_time_from_impact only: a perfect
+    // parry is decided at the attack's first judged contact (a later one in the same attack cannot raise a parry to perfect) and its window is parry_impact_perfect_ms (40)
+    auto pick0 = [&](u64 age) { *code = vrParryCode ? vrParryCode : age <= (u64)(g_parryImpact ? g_impactPerfectMs : oz::perfectMs) ? 11 : 10;
+        if (g_parryImpact && !vrParryCode && *code == 11 && att && g_defStream.att == att && !g_defStream.told && g_defStream.got0 != 11) *code = 10; return 2; };
     // 0.19.64 (owner, v67: "Parry timing is too difficult, especially for spearmen - are you accidentally counting their windup as when the attack
     // starts?"; v67: nearly every window came from the attack's FIRST CONTACT frame - a spear overlaps Jin from its wind-up on - and the strike
     // start was seen only 3 times): the window is now the contact itself - a parry when your blade's movement began at most
@@ -10403,8 +10407,8 @@ static void hContact(u8 *comp, u64 atk, u8 *h, u64 x, u8 *res) {
       if (got == 10 || got == 11) { if (parriedAtt.load() != c.att || ctAt - parriedAt.load() > 300) g_parriedFirst = ctAt; parriedAtt = c.att; parriedAt = ctAt; }   /* 0.22.139 g_parriedFirst: the first contact of the defended attack */ if (got == 10) { if (parryTurns(c.att, ctAt, ppAtt.load(), ppAt.load())) {
           static gdg::ParOpen turnEvent;
           const u64 before = turnEvent.at; gdg::parNote(turnEvent, c.att, c.atk, ctAt, gtr::attackOccurrence(c.att));
-          if (turnEvent.at != before) { parAtt = c.att; parAt = turnEvent.at; }
-      } } else if (got == 11) parAtt = nullptr; }   // 0.19.28 / 0.19.31; 0.19.50 (owner, v59: "I would sometimes turn after doing a perfect parry, which is bad"): the face-turn only after a plain parry - a perfect parry cancels it
+          if (turnEvent.at != before) { if (g_parryImpact) g_pendTurnAtt = c.att;   /* 0.22.272 the turn begins at the game's own reaction (parryImpactTick) */ else { parAtt = c.att; parAt = turnEvent.at; } }
+      } } else if (got == 11) { parAtt = nullptr; g_pendTurnAtt = nullptr; } }   // 0.19.28 / 0.19.31; 0.19.50 (owner, v59: "I would sometimes turn after doing a perfect parry, which is bad"): the face-turn only after a plain parry - a perfect parry cancels it
     // 0.18.98 (session 38: 26 of 35 cuts "dropped - you had just blocked / parried its attack"): the game evaluates an attack's contact every
     // frame of its swing, and every one set "just defended" - so the whole attack, wind-up included, swallowed your cuts on that enemy. Now
     // the rumble / count is once per attack and "defended" is set when the blow itself arrives (parryTry: the record's outcome 9 / 10 / 11)
@@ -11385,7 +11389,7 @@ static bool strike(int i, float mult, bool kill, int kind, const char *src, cons
     if (!egSend && src && (!strcmp(src, "katana") || !strcmp(src, "katana (perfect-parry counter)"))) {
         const CtRec *defense = ctRec(en);
         if (defense && combat_policy::defendedTouch(GetTickCount64(), defense->first, defense->at,
-                defense->outcome, g_lastSwingBeganAt.load(), g_lastSwingAt.load(),
+                g_parryImpact && defense->outcome == 10 ? 9 : defense->outcome, g_lastSwingBeganAt.load(), g_lastSwingAt.load(),
                 (u64)pcPostDefMs, (u64)ppInvulnMs)) {
             nDeflectDrops++; logf("STRIKE: delivery refused for %p - defense outcome %d; no fresh eligible counter stroke", (void *)en, defense->outcome);
             return false;
@@ -12295,6 +12299,7 @@ static void onSwing(const float *hb, float headYaw, bool rising, u64 now) {
     const bool fbForced = best >= 0 && reg[best] == fbEn.load() && now < fbUntil.load();   // 0.22.152 armed to block: the telegraph whatever its guard tag / your recent defence
     if (fbForced) { in.targetGate = true; in.defendedAt = 0; }
     if (!fbForced && telNeedsGuard && best >= 0 && in.allowed && !in.targetAttacking && gtr::enemyGuardNow(reg[best]) != 1) { static u64 lg = 0; if (now - lg > 2000) { lg = now; logf("GUARD: no telegraph - enemy %p is not guarding (the game's guard tag is down): your own blow", (void *)reg[best]); } return; }
+    if (g_parryImpact && best >= 0 && bestD > 250.0f) { static u64 lf = 0; if (now - lf > 1500) { lf = now; logf("GUARD: no telegraph - the enemy is %.0f cm away, out of your blade's reach (parry_time_from_impact; build 271 pressed the game's attack at one 295 cm away after its dodge - Jin lunged in by himself)", bestD); } return; }   /* 0.22.272 */
     if (!gdg::telegraph(tel, in, cfg)) { if (best >= 0 && (in.targetAttacking || !in.targetGate)) { static u64 lt = 0; if (now - lt > 1500) { lt = now; logf("GUARD: no telegraph - the enemy you face %s", in.targetAttacking ? "is attacking (your wind-up protection / parry decides)" : "was just blocked / parried and our dodge has not played yet (your open blows)"); } } return; }
     { u8 *r = nullptr; int k = -99; chainRead(r, k); telRes0 = r; telCode0 = k; }   // what the result holds before the press
     vrin::forcePress(vrin::XB_X, (u32)cfg.pressMs); const u64 n = ++nTel;
@@ -12372,7 +12377,9 @@ static void parryHitLanded(int i, u8 *en, u32 generation, u64 eventAt, u64 swing
     if (gen[i] != generation) { gRun[i] = 0; guardUntil[i] = evadeUntil[i] = defSeen[i] = openSince[i] = brokenUntil[i] = 0; }
     gen[i] = generation; cnt[i] = parOf(en).hits; need[i] = g_parOpenHits; last[i] = now;
     logf("PARRY OPEN: %p confirmed landed hit %d/%d (event %llu)", (void *)en, parOf(en).hits, g_parOpenHits, (unsigned long long)eventAt);
-    if (on && g_stunBlock && parOf(en).hits >= g_parOpenHits && !willDie(i)) {
+    // 0.22.272 (owner, build 271: "enemies still don't block after two consecutive post-parry hits"; his log: an enemy at 89.7 health was taken as dying to the
+    // next blow - 15 %% margin over the biggest blow, 85.3 - and lived through two more). parry_time_from_impact only: no margin
+    if (on && g_stunBlock && parOf(en).hits >= g_parOpenHits && !(g_parryImpact ? gdg::wouldDie(rdF(reg[i] + 0x1974), dmgEst(i), 1.0f) : willDie(i))) {
         fbEn = en; fbUntil = now + 2500; nFbArm++;
         logf("PARRY OPEN: allowance consumed; %p armed for native block on the next eligible swing", (void *)en);
     }
@@ -12544,7 +12551,7 @@ static void request(int i, float mult, bool kill, int kind, const char *src, con
         // it was after 0.3 sec of a parry"; his log: "dropped - your parry of its attack: 1203 ms since it began, 16 ms since its last contact" and "609 / 187" - a
         // PARRIED attack keeps touching your blade while the enemy stumbles, for over a second, and every one of those touches restarted the 300 ms). After a parry
         // the 300 ms run from the parry itself; the "still meeting your blade" rule (0.22.151) stays for a BLOCK, which it was made for
-        if (since < (u64)pcPostDefMs || (g_defKind.load() == 9 && sinceLast < (u64)pcPostDefMs)) { nDeflectDrops++; logf("STRIKE: the touch on %p dropped - your %s of its attack: %llu ms since it began, %llu ms since its last contact (parry_post_defence_ms %d)", (void *)reg[i], g_defKind.load() == 9 ? "block" : "parry", (unsigned long long)since, (unsigned long long)sinceLast, pcPostDefMs); return; } }
+        if (since < (u64)pcPostDefMs || ((g_parryImpact || g_defKind.load() == 9) && sinceLast < (u64)pcPostDefMs))   /* 0.22.272 parry_time_from_impact: an attack still on your blade swallows the touch whatever you answered it with (owner: "I just kept hitting them when I was just trying to block") */ { nDeflectDrops++; logf("STRIKE: the touch on %p dropped - your %s of its attack: %llu ms since it began, %llu ms since its last contact (parry_post_defence_ms %d)", (void *)reg[i], g_defKind.load() == 9 ? "block" : "parry", (unsigned long long)since, (unsigned long long)sinceLast, pcPostDefMs); return; } }
     if (pcMode == 0 && !ppCut && !strcmp(src, "katana") && reg[i] && reg[i] == defAtt && defAt) {   /* 0.22.149 the timing mode's stumbling guard */ const u64 tn = GetTickCount64(), sinceDef = tn - defAt;
         const u64 ls = g_lastSwingAt.load(); const bool newSwing = ls > defAt + 150 && tn - ls < 400;   /* 0.22.130 back to 0.22.116e (owner: "my attacks after parrying enemies kept getting dropped") */   /* 0.19.21: the swing that MET the attack does not count - only one begun after it */
         if (sinceDef < 350 || (sinceDef < (u64)stumbleMs && !newSwing)) { nDeflectDrops++; logf("STRIKE: the touch on %p dropped - you defended its blow %llu ms ago and %s", (void *)reg[i], (unsigned long long)sinceDef, sinceDef < 350 ? "this is the parry's own contact" : "it touched your blade without a new swing after the defence"); return; } }
@@ -12660,7 +12667,9 @@ static void parryImpactTick() {   // game thread, every tick
     DefStream &d = g_defStream; if (!d.att || d.told) return; const u64 now = GetTickCount64(), m16 = g_mode16At.load();
     const bool ended = now - d.last > 150;
     if (!d.resolvedAt && m16 && m16 + 30 >= d.first && m16 <= now && m16 <= d.last + 150) d.resolvedAt = m16;
-    if (g_parryImpact && !d.played && (d.resolvedAt || ended)) { if (!d.resolvedAt) nImpactHapLate++; defStreamHap(d, now); }
+    if (g_parryImpact && !d.played && (d.resolvedAt || ended)) { if (!d.resolvedAt) nImpactHapLate++; defStreamHap(d, now);
+        // 0.22.272 the turn to the enemy begins here, and only when what the game took is a plain parry (owner: turned "somewhat randomly even when I didn't think I was parrying")
+        if (g_pendTurnAtt.load() == d.att) { if (d.got == 10) { parAtt = d.att; parAt = d.resolvedAt ? d.resolvedAt : now; } g_pendTurnAtt = nullptr; } }
     if (g_parryImpact && d.resolvedAt && !d.restamped && d.resolvedAt >= d.first + 250) { d.restamped = true; nImpactRestamp++; const u64 T = d.resolvedAt; u8 *a = d.att;
         for (int i = 0; i < 8; i++) if (ctTab[i].att == a) ctTab[i].first = T;
         if (g_defFirstAtt.load() == a) { g_defFirst = T; if (g_defLast.load() < T) g_defLast = T; }
@@ -12668,7 +12677,6 @@ static void parryImpactTick() {   // game thread, every tick
         if (ppAtt.load() == a) { ppFirst = T; ppAt = T; }
         if (ripAtt.load() == a) ripAt = T;
         { gdg::ParOpen &o = parOf(a); if (o.en == a) { o.at = T; if (o.lastSeen && o.lastSeen < T) o.lastSeen = T; } }
-        if (parAtt.load() == a) parAt = T;
         fp::heightDefended(d.got == 9 || d.got == 11 ? d.got : 10);
         logf("PARRY IMPACT: the game answered %p's attack %llu ms after it first asked (he was %.0f cm away then) - the timers started at the first ask are started again here: the turn to him, the 0.3 s rule, the opening, the eye-level hold (%llu so far; parry_time_from_impact 1)", (void *)a, (unsigned long long)(T - d.first), d.cm0, (unsigned long long)nImpactRestamp); }
     if (ended) { d.told = true; if (g_ctOn) { const char *nm[4] = {"a block", "a parry", "a perfect parry", "?"}; auto k = [](int g) { return g == 9 ? 0 : g == 10 ? 1 : g == 11 ? 2 : 3; };
@@ -12936,7 +12944,7 @@ static void installStrike(bool hooksOk) {
         { wchar_t t[24]; GetPrivateProfileStringW(L"gotvr", L"parry_contact_mode", L"timing", t, 24, ini); pcMode = !_wcsicmp(t, L"enhanced_physical") || !_wcsicmp(t, L"3") ? 3 : !_wcsicmp(t, L"physical") || !_wcsicmp(t, L"2") ? 2 : !_wcsicmp(t, L"hybrid") || !_wcsicmp(t, L"1") ? 1 : 0;
           pcHybridCm = (int)fmaxf(10.0f, fminf(150.0f, f(L"parry_hybrid_cm", 45.0f))); pcPhysMs = (int)fmaxf(100.0f, fminf(1500.0f, f(L"parry_physical_ms", 400.0f)));
           def(L"parry_offense_clash_cm", L"10"); pcOffClashCm = fmaxf(0.0f, fminf(40.0f, f(L"parry_offense_clash_cm", 10.0f)));   /* 0.22.151 */
-          def(L"parry_post_defence_ms", L"300"); def(L"parry_time_from_impact", L"1"); g_parryImpact = (int)f(L"parry_time_from_impact", 1.0f) ? 1 : 0; logf("PARRY: timed from the game's own reaction %s (parry_time_from_impact %d; 0 = from the first contact, as before)", g_parryImpact ? "ON" : "off", g_parryImpact);   /* 0.22.271 */ pcPostDefMs = (int)fmaxf(0.0f, fminf(2000.0f, f(L"parry_post_defence_ms", 300.0f)));   /* 0.22.149 */
+          def(L"parry_post_defence_ms", L"300"); def(L"parry_time_from_impact", L"1"); g_parryImpact = (int)f(L"parry_time_from_impact", 1.0f) ? 1 : 0; g_impactPerfectMs = (int)fmaxf(5.0f, fminf(200.0f, f(L"parry_impact_perfect_ms", 40.0f))); logf("PARRY: timed from the game's own reaction %s (parry_time_from_impact %d; 0 = from the first contact, as before)", g_parryImpact ? "ON" : "off", g_parryImpact);   /* 0.22.271 */ pcPostDefMs = (int)fmaxf(0.0f, fminf(2000.0f, f(L"parry_post_defence_ms", 300.0f)));   /* 0.22.149 */
           def(L"parry_enh_cross_deg", L"25"); def(L"parry_enh_hold_cm", L"20"); pcEnhCrossDeg = fmaxf(0.0f, fminf(80.0f, f(L"parry_enh_cross_deg", 25.0f))); pcEnhHoldCm = fmaxf(5.0f, fminf(60.0f, f(L"parry_enh_hold_cm", 20.0f)));   /* 0.22.146 */
           if (pcMode == 3) logf("PARRY: parry_contact_mode enhanced_physical - your blade swept against the enemy's weapon every frame; it must cross it by %.0f deg (parallel slides past); swung into it after its wind-up began = a parry (the perfect-parry timing as ever), held across it = a block, also when your blade is across it within %.0f cm at its hit; the stroke that met the weapon cannot cut; a touch on its body cuts", pcEnhCrossDeg, pcEnhHoldCm);
           else logf("PARRY: parry_contact_mode %s - %s", pcMode == 2 ? "physical" : pcMode == 1 ? "hybrid" : "timing", pcMode == 2 ? "only your blade meeting the enemy's weapon defends; a touch on its body cuts unless your blade is on its weapon" : pcMode == 1 ? "the timing rules choose parry / block while your blade is near the enemy's weapon; a touch on its body cuts unless your blade is on its weapon or is the stroke meeting its attack" : "the timing rules (0.22.144)"); }
@@ -13602,8 +13610,19 @@ struct Cv { u64 ms; u32 kind, id, val; u64 obj; }; static Cv cvR[16384]; static 
 static inline void cvNote(u32 kind, u32 id, u32 val, u64 obj) { if (!g_playFlat || !g_cfg.debugHotkeys) return; const u32 i = cvW.fetch_add(1, std::memory_order_relaxed); Cv &e = cvR[i & 16383]; e.ms = GetTickCount64(); e.kind = kind; e.id = id; e.val = val; e.obj = obj; }
 typedef int (*FnSt)(u32, u32); static FnSt oSt = nullptr;
 static int hSw(u32 g, u32 s, u64 obj) { cxNote(0, g, s, obj); cvNote(0, g, s, obj); nCxSw++; return oSw(g, s, obj); }
-static int hRt(u32 id, float v, u64 obj, int ms, int cv, bool by) { u32 vb; memcpy(&vb, &v, 4); cxNote(1, id, vb, obj); cvNote(1, id, vb, obj); nCxRt++; return oRt(id, v, obj, ms, cv, by); }
-static int hSt(u32 g, u32 s) { cvNote(2, g, s, ~0ull); return oSt(g, s); }
+static void ctAudioValue(u32 id, float v);
+static int hRt(u32 id, float v, u64 obj, int ms, int cv, bool by) { u32 vb; memcpy(&vb, &v, 4); cxNote(1, id, vb, obj); cvNote(1, id, vb, obj); nCxRt++; if (g_ctOn && (obj == ~0ull || obj == 0xFFFFFFFFull)) ctAudioValue(id, v); return oRt(id, v, obj, ms, cv, by); }
+// 0.22.272 CT AUDIO (debug_combat_test; owner, the opening: "eventually no sound effects or any real hit effects played - literally everything got quiet";
+// his log: every one of his blows' 22 sounds was still posted and accepted by the sound engine there): each change of one of the game's global sound states,
+// and each global volume-like value that moves by more than a tenth, is written down - to find what the opening switches when it goes quiet.
+static void ctAudioState(u32 g, u32 st) { static u32 gr[96], sv[96]; static std::atomic<int> n{0}; static SRWLOCK lk = SRWLOCK_INIT; u32 was = 0; bool changed = false;
+    AcquireSRWLockExclusive(&lk); { int k = -1, c = n.load(); for (int i = 0; i < c; i++) if (gr[i] == g) { k = i; break; } if (k < 0 && c < 96) { k = c; gr[k] = g; sv[k] = ~st; n = c + 1; } if (k >= 0 && sv[k] != st) { was = sv[k]; sv[k] = st; changed = true; } } ReleaseSRWLockExclusive(&lk);
+    if (changed) logf("CT AUDIO: the game set its sound state group 0x%08x to 0x%08x (it was 0x%08x)", g, st, was); }
+static void ctAudioValue(u32 id, float v) { static u32 ids[128]; static float vals[128]; static u64 at[128]; static std::atomic<int> n{0}; static SRWLOCK lk = SRWLOCK_INIT; float was = 0; bool tell = false; const u64 now = GetTickCount64();
+    AcquireSRWLockExclusive(&lk); { int k = -1, c = n.load(); for (int i = 0; i < c; i++) if (ids[i] == id) { k = i; break; } if (k < 0 && c < 128) { k = c; ids[k] = id; vals[k] = v; at[k] = 0; n = c + 1; }
+        if (k >= 0 && now - at[k] >= 1000 && fabsf(v - vals[k]) > 0.1f * fmaxf(1.0f, fmaxf(fabsf(v), fabsf(vals[k])))) { was = vals[k]; vals[k] = v; at[k] = now; tell = true; } } ReleaseSRWLockExclusive(&lk);
+    if (tell) logf("CT AUDIO: the game moved its global sound value 0x%08x from %.3g to %.3g", id, (double)was, (double)v); }
+static int hSt(u32 g, u32 s) { cvNote(2, g, s, ~0ull); if (g_ctOn) ctAudioState(g, s); return oSt(g, s); }
 static void init(const wchar_t *ini) {
     HMODULE m = GetModuleHandleW(nullptr); void *pe = (void *)GetProcAddress(m, "?PostEvent@SoundEngine@AK@@YAKK_KKP6AXW4AkCallbackType@@PEAUAkCallbackInfo@@@ZPEAXKPEAUAkExternalSourceInfo@@K@Z");
     {   // 0.22.130 the switch / RTPC context of Jin's sound objects
@@ -14501,7 +14520,7 @@ static void frame(fp::ArmPub &ap) {
                    parry - the parry's own follow-through): the riposte step only for a swing begun parry_riposte_min_ms (250) after the perfect parry, toward
                    the parried enemy within parry_riposte_range_cm (300) - v61 stepped 220 cm toward one 564 cm away and the blade met another enemy */
                 else if (ra && tr - cbt::ripAt.load() < (u64)cbt::ripMinMs) { static u64 nE = 0; if (nE++ % 5 == 0) logf("katana: riposte - no step, the swing came %llu ms after the perfect parry (its own follow-through; parry_riposte_min_ms %d)", (unsigned long long)(tr - cbt::ripAt.load()), cbt::ripMinMs); }
-                else if (ra && tr - cbt::ripAt.load() < (u64)cbt::ripWindowMs && lsV < cbt::swingLungeMinSpeed) { static u64 nSlow = 0; if (nSlow++ % 5 == 0) logf("katana: riposte - no step, the swing was too slow (its tip %.1f m/s in the room; sword_lunge_swing_min_speed %.1f)", lsV, cbt::swingLungeMinSpeed); }
+                else if (ra && tr - cbt::ripAt.load() < (u64)cbt::ripWindowMs && lsV < (cbt::g_parryImpact ? fminf(cbt::swingLungeMinSpeed, 2.0f) : cbt::swingLungeMinSpeed)) {   /* 0.22.272 parry_time_from_impact: in the perfect parry's slow motion a swing of 2 m/s steps in (his log: 2.4 m/s refused, the enemy 2 m away, nothing met) */ static u64 nSlow = 0; if (nSlow++ % 5 == 0) logf("katana: riposte - no step, the swing was too slow (its tip %.1f m/s in the room; sword_lunge_swing_min_speed %.1f)", lsV, cbt::swingLungeMinSpeed); }
                 else if (ra && tr - cbt::ripAt.load() < (u64)cbt::ripWindowMs) { cbt::ripAtt = nullptr; const float s = g_cfg.unitsPerM * 0.01f, hy = vrin::headYawNow.load(); float p[3];
                     if (cbt::alive(ra) && cbt::rdF3(ra, p) && fabsf(p[2] - hb[2]) / s <= 150.0f) {
                         const float dx = p[0] - hb[0], dy = p[1] - hb[1], dist = sqrtf(dx * dx + dy * dy) / s, yaw = atan2f(dy, dx) * 57.2957795f;
@@ -14592,10 +14611,16 @@ static void frame(fp::ArmPub &ap) {
                 }
                 float p[3]; if (fa && cbt::rdF3(fa, p)) { const float s9 = g_cfg.unitsPerM * 0.01f, dx = p[0] - hb[0], dy = p[1] - hb[1], dist = sqrtf(dx * dx + dy * dy) / s9;
                     float a = atan2f(dy, dx) * 57.2957795f - vrin::headYawNow.load(); while (a > 180) a -= 360; while (a < -180) a += 360;
-                    const bool wasTurning = ft.turning; int done = 0; const float st = ft.step(tf, dtf, a, dist, &done);
+                    // 0.22.272 (owner, build 271: "turning too long and past the enemy, it doesn't stop when I'm facing them"; his log: turns that ran 1.0-1.9 s and
+                    // chased an enemy that moved up to 69 deg off). parry_time_from_impact only: the turn ends the moment you face him (3 deg), when it has gone
+                    // past him, or 700 ms after it began.
+                    static u64 ftBegan = 0; if (!ft.turning) ftBegan = 0;
+                    if (cbt::g_parryImpact && ft.turning && ftBegan && (fabsf(a) <= 3.0f || a * ft.dir < 0 || tf - ftBegan > 700)) { static int ns = 0; if (ns++ < 40 || g_ctOn) logf("katana: face-turn ended - %s (%.0f deg off, %llu ms after it began; parry_time_from_impact)", fabsf(a) <= 3.0f ? "you face him" : a * ft.dir < 0 ? "it reached him" : "700 ms", a, (unsigned long long)(tf - ftBegan)); ftBegan = 0; noTurn("you face him"); }
+                    else {
+                    const bool wasTurning = ft.turning; int done = 0; const float st = ft.step(tf, dtf, a, dist, &done); if (!wasTurning && ft.turning) ftBegan = tf;
                     if (!wasTurning && ft.turning) logf("katana: turning to face the enemy you parried (%.0f deg off, %.0f cm, %llu ms after the parry; it follows the enemy until %d ms)", a, dist, (unsigned long long)(tf - pt), cbt::parFaceFollowMs);
                     if (done) logf("katana: face-turn done %llu ms after the parry - the enemy is %.0f deg %s your view's centre", (unsigned long long)(tf - pt), fabsf(a), a * ft.dir < 0 ? "past" : "before");
-                    if (fabsf(st) > 0.01f) vrin::userTurn(st); } }   // assisted turn moves the body with the view; does not set manual turnAt
+                    if (fabsf(st) > 0.01f) vrin::userTurn(st); } } }   // assisted turn moves the body with the view; does not set manual turnAt
             if (ev & atk::E_SWING) { mth::swings++; g_lastSwingBeganAt = cbt::intent.swingBeganAt; g_lastSwingAt = GetTickCount64(); }   // 0.19.15 Dance of Wrath; 0.19.20 the stumble rule
             if (ev & atk::E_SWING) { cbt::secSwings++; if (cbt::intent.heavyReady()) { vrin::pulse(0, 1.0f, (u32)cbt::heavySwingMs); vrin::pulse(1, 1.0f, (u32)cbt::heavySwingMs); logf("katana: HEAVY swing released (big rumble %d ms)", cbt::heavySwingMs); } else { vrin::pulse(1, cbt::swingRumble, 30); if (g_whooshAt.load() && GetTickCount64() - g_whooshAt.load() <= 400) ksnd::nRumbleWhoosh++; else ksnd::nRumbleNoWhoosh++; } }   /* 0.22.50 the rumble as before 0.22.49 (owner: the rumble was right - the SOUND must come with it) */   /* 0.18.61 (owner: "I couldn't tell if the heavy went through"): a big rumble on the heavy swing itself */
         }
@@ -14688,7 +14713,7 @@ static void frame(fp::ArmPub &ap) {
             vrin::thrLeftFree = !sys.onSheath && !twoHand ? 1 : 0;   // 0.22.58 (owner: "both hands can grab kunai / any throwable"): the left hand takes one when it holds neither the sheath nor the hilt
             if (vrin::thrHeld[1].load()) in.noGrab = true; if (vrin::thrHeld[0].load()) in.leftBusy = true; }
         { const int jmT = g_jinMode.load(); in.noDraw = jmT == 4 || jmT == 18;   /* 0.19.57 (owner: "make sure the player can't pull out their sword when on ropes/logs") */
-              static bool told = false; if (in.noDraw && sys.onHilt && sys.state == sword::S_SHEATHED) { if (!told) { told = true; logf("katana: no draw on a beam / log / rope (Jin's mode %d) - the blade stays in", jmT); } } else if (!in.noDraw) told = false; } { static u64 m17At = 0; if (g_jinMode.load() == 17) m17At = GetTickCount64(); in.noSheath = (m17At && GetTickCount64() - m17At < 700) || g_ghOn.load() != 0; /* 0.22.64 (owner: no putting it away until Ghost Stance ends) */ }   /* 0.19.28 (v48: three knock-downs by RED attacks - Jin's mode 17 - each "put the katana away" as his pose swung the sheath onto the blade) */ in.leftBusy = in.leftBusy || twoHand;   /* 0.22.58 kept: the bow / a held throwable set it above (it was overwritten here, so a left hand holding the bow or a gadget could still take the sheath) */   /* 0.18.92 (owner: "the left hand fell off again when doing big swings"; log: let go at grip 1.00 each time the swing passed the left hip - it took the sheath, which ended the two-handed hold) */
+              static bool told = false; if (in.noDraw && sys.onHilt && sys.state == sword::S_SHEATHED) { if (!told) { told = true; logf("katana: no draw on a beam / log / rope (Jin's mode %d) - the blade stays in", jmT); } } else if (!in.noDraw) told = false; } { static u64 m17At = 0; if (g_jinMode.load() == 17) m17At = GetTickCount64(); in.noSheath = (m17At && GetTickCount64() - m17At < 700) || g_ghOn.load() != 0 || (cbt::g_parryImpact && !sys.onSheath && fightNear() && (GetTickCount64() - g_lastSwingAt.load() < 700 || GetTickCount64() - cbt::ctAt < 700));   /* 0.22.272 (owner, build 271: an enemy "ignored all my attacks for multiple seconds"; his log: five swings in a row went "into the sheath ... pulled back out"): in a fight, within 0.7 s of a swing or a defence, the blade is not caught by the sheath unless your left hand holds it */ /* 0.22.64 (owner: no putting it away until Ghost Stance ends) */ }   /* 0.19.28 (v48: three knock-downs by RED attacks - Jin's mode 17 - each "put the katana away" as his pose swung the sheath onto the blade) */ in.leftBusy = in.leftBusy || twoHand;   /* 0.22.58 kept: the bow / a held throwable set it above (it was overwritten here, so a left hand holding the bow or a gadget could still take the sheath) */   /* 0.18.92 (owner: "the left hand fell off again when doing big swings"; log: let go at grip 1.00 each time the swing passed the left hip - it took the sheath, which ended the two-handed hold) */
         // 0.18.38: the hilt and the sheath grip where they really are (the guard guardNow() out along the rail), the fists at the settings'
         // places (0.18.35's grab radius widened to the captured left grip is not needed any more: the sheath grab is centred on it)
         cfg.guardCm = guardNow(); cfg.rightCm = rightHandCm; cfg.leftAx = sheathG(); cfg.mouthAx = cfg.guardCm - mouthBelowGuard;   // 0.18.40 the tip is taken at the real mouth
