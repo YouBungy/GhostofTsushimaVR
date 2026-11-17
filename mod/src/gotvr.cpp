@@ -10402,7 +10402,7 @@ static void hOutc(u8 *comp, u64 atk, u8 *att, u8 *vic, u8 *vicPl, u8 *probe, u8 
     if (!nc) { nNoCode++; return; }   // unblockable (and for a parry: unparryable) - the blow lands, the game's own rule
     const int nn = n + nc; if (!d || *(int *)(list + 0x14) < nn) { pLGrow(list, (u64)nn); d = *(int **)list; n = *(int *)(list + 8); if (!d || n < 0 || *(int *)(list + 0x14) < n + nc) return; }
     memmove(d + nc, d, (size_t)n * 4); for (int k = 0; k < nc; k++) { d[k] = codes[k]; c.inj[k] = codes[k]; } *(int *)(list + 8) = n + nc; c.ninj = nc; nInj++; }
-namespace r6 { static bool enemySidestep(u8 *en, const float *dirW); }   // 0.22.153 (below)
+namespace r6 { static bool enemySidestep(u8 *en, const float *dirW); static void jinContact(u8 *en, u64 atk, int code); }   // 0.22.153 (below); 0.22.275 jinContact
 static void hContact(u8 *comp, u64 atk, u8 *h, u64 x, u8 *res) {
 #ifdef GOTVR_SCRIPTED_OBSERVER
     if (scripted_observer::enabled.load(std::memory_order_relaxed)) {
@@ -10454,6 +10454,7 @@ static void hContact(u8 *comp, u64 atk, u8 *h, u64 x, u8 *res) {
         if (c.att == defAtt && defAt && tn >= defAt && tn - defAt < 3000) defTail = tn;   // 0.18.99 the defended attack still sweeping through
         if (c.att != la || c.atk != lk || tn - lt > 1500) { la = c.att; lk = c.atk; lt = tn; const bool par = got != 9; defStreamBegin(c.att, c.atk, tn, got); if (!g_parryImpact) { hapx::play(par ? hapx::PARRY : hapx::BLOCK, parryRumble); g_defStream.played = true; g_defStream.hapAt = tn; } nParry[par ? parry::DEFLECT : parry::BLOCK]++; if (!par) grd::onBlock(c.att, c.atk, "the game's block"); }
         defStreamTouch(c.att, c.atk, tn, got); }
+    if (g_playFlat && on) r6::jinContact(c.att, c.atk, got);   /* 0.22.275 flat effect diagnostic: Jin's OWN block / parry / perfect parry of an enemy's attack gets its own effect listing (until now only his attacks did) */
     static std::atomic<u32> nLog{0}; if (!(g_playFlat && on) && !(parryShow && c.ninj && nLog.load() < 400)) return; if (nLog++ > 4000) return;
     char pb[64], ib[32]; int o = 0; pb[0] = ib[0] = 0; for (int k = 0; k < c.npre && o < 56; k++) o += snprintf(pb + o, sizeof pb - (size_t)o, "%s%d", k ? "," : "", c.pre[k]);
     o = 0; for (int k = 0; k < c.ninj && o < 24; k++) o += snprintf(ib + o, sizeof ib - (size_t)o, "%s%d", k ? "," : "", c.inj[k]);
@@ -10723,7 +10724,12 @@ static void hStop(u8 *act) {
     if (act && act == g_flameAct.load()) { g_flameAct = nullptr; const u64 e = GetTickCount64() + 150; if (g_flameMaskUntil.load() > e) g_flameMaskUntil = e; logf("FLAME: the ignite action stopped - the hold eases out"); }   // 0.22.65
     if (act && act == g_fluteAct.load()) fluteEv(flt::E_STOP, act); if (act && act == g_act) logf("R6 REPLAY: the game stopped the replayed action %p (from rva 0x%llx)", (void *)act, (unsigned long long)((u64)__builtin_return_address(0) - (u64)g_base)); oStopH(act); }
 struct Cap { u8 *arch; u64 hash; int cls, code; }; static Cap caps[16]; static int nCaps = 0; static u64 lastBlockHash = 0; static int lastBlockCls = -1;
-struct FxDump { u64 at, t; int code; u8 *en; }; static FxDump fxd[4]; static int nFxd = 0, nFxDumped = 0;   /* 0.19.97 R6 FX */
+struct FxDump { u64 at, t; int code; u8 *en; int who; u64 atk; }; static FxDump fxd[8]; static int nFxd = 0, nFxDumped = 0;   /* 0.22.275 who: 0 = Jin's attack on the enemy (capture), 1 = the enemy's attack on Jin (his own block / parry / perfect parry) */
+struct JinCt { u8 *en; u64 atk; int code; u64 t; }; static JinCt jcq[8]; static std::atomic<u32> jcW{0}; static u32 jcR = 0;
+static void jinContact(u8 *en, u64 atk, int code) {   // 0.22.275 the contact evaluation (every frame of the enemy's swing): the FIRST contact of each run (one enemy, attack and outcome) is queued for the game thread's listing
+    if (!(code == 9 || code == 10 || code == 11 || code == 0 || code == 2)) return; struct R { u8 *en; u64 atk; int code; u64 t; }; static R rr[8]; const u64 tn = GetTickCount64(); int k = 0, old = 0;
+    for (; k < 8; k++) { if (rr[k].en == en && rr[k].atk == atk && rr[k].code == code) break; if (rr[k].t < rr[old].t) old = k; }
+    const bool same = k < 8 && tn - rr[k].t < 600; if (k == 8) k = old; rr[k] = {en, atk, code, tn}; if (same) return; const u32 w = jcW.load(); jcq[w & 7] = {en, atk, code, tn}; jcW.store(w + 1); }   /* 0.19.97 R6 FX */
 static std::atomic<u64> winUntil{0}; static std::atomic<u8 *> winEn{nullptr}; static std::atomic<int> nWinLog{0}; static std::atomic<int> wwN{0};
 static u8 *dbOf(u8 *e) { u8 *a = readable(e + 0x28, 8) ? *(u8 **)(e + 0x28) : nullptr; if (!a || ((u64)a & 7) || !readable(a + 0x30, 8)) return nullptr; u8 **pp = *(u8 ***)(a + 0x30); return pp && !((u64)pp & 7) && readable(pp, 8) ? *pp : nullptr; }
 static u64 hashOf(u8 *db, u8 *res) { if (!db || !res || !readable(db + 0x30, 0x10)) return 0; u8 *t = *(u8 **)(db + 0x30); const int n = *(int *)(db + 0x38);
@@ -10739,7 +10745,7 @@ static void capture(u8 *cb, int st, u8 *params) {   // game thread (DefSet), fla
     if (nl++ < 80) logf("R6 CAPTURE: enemy %p (type %p) reaction resource %p class 0x%x priority %u hash 0x%016llx tags %d | Jin's outcome %d%s", (void *)en, (void *)arch, (void *)res, cls, (unsigned)*(uint16_t *)(res + 0xC4), (unsigned long long)h, *(int *)(params + 0x70), code, code == 9 ? " (BLOCKED - kept for the replay)" : "");
     if (h && code == 9) { lastBlockHash = h; lastBlockCls = cls; int k = 0; for (; k < nCaps; k++) if (caps[k].arch == arch) break; if (k == nCaps && nCaps < 16) nCaps++; if (k < 16) caps[k] = {arch, h, cls, code}; }
     winEn = en; winUntil = GetTickCount64() + 2000; nWinLog = 0; wwN = 0; winReplay = false; if (code == 9) { capOpen = true; sndCap.ok = false; nFx = 0; }
-    if (nFxd < 4 && (code == 9 || code == 0 || code == 2 || code == 10 || code == 11)) fxd[nFxd++] = {GetTickCount64() + 650, GetTickCount64(), code, en};   /* 0.19.97 */
+    if (nFxd < 8 && (code == 9 || code == 0 || code == 2 || code == 10 || code == 11)) fxd[nFxd++] = {GetTickCount64() + 650, GetTickCount64(), code, en, 0, 0};   /* 0.19.97 */
     if (code == 9 || code == 0 || code == 2) { pwClose(); pwKind = code == 9 ? 9 : 0; pwFrom = GetTickCount64(); pwUntil = pwFrom + 700; pwN = 0; } }
 static bool winFor(u8 *own) { if (GetTickCount64() > winUntil.load() || !own) return false; return own == winEn.load() || own == fp::heroPtr(); }
 // 0.19.97 R6 FX (flat; research: the "spark" particles so far are on Jin's FEET - joints 598 / 619 are his toes - and the guard spark may be a one-shot
@@ -10748,13 +10754,13 @@ static bool winFor(u8 *own) { if (GetTickCount64() > winUntil.load() || !own) re
 // their caller, owner and world position (0x93F9D0) against Jin and the enemy - the effect in blocks and not in hits, at blade height, is the spark
 static const u32 RVA_WPOS = 0x93F9D0, RVA_INST = 0x5A3950, RVA_INSTR = 0x5A3600; typedef float *(*FnWPos)(u8 *, float *);   /* 0.22.29 returns the position (a pointer that need not be out - the 0.19.97 positions read 1.19 km off) */ typedef u8 *(*FnInst)(u8 *, int); typedef u8 *(*FnInstR)(u8 *, int, u64);
 static FnWPos pWPos = nullptr; static FnInst oInst = nullptr; static FnInstR oInstR = nullptr;
-struct FxE { u64 t; int kind; u8 *obj; u8 *own; int ocls; u64 ra; float p[3]; bool pOk; int arg; u64 data; }; enum { FXR = 2048 }; static FxE fxr[FXR]; static std::atomic<u32> fxN{0};   /* 0.22.29 2048 (128 overflowed: every psys start of the world) */
-static void fxAdd(int kind, u8 *obj, u64 ra, int arg, const float *pos = nullptr) { if (!g_playFlat) return; FxE &e = fxr[fxN.fetch_add(1) & (FXR - 1)]; e.t = GetTickCount64(); e.kind = kind; e.obj = obj; e.ra = ra - (u64)g_base; e.arg = arg; e.own = nullptr; e.ocls = -1; e.pOk = false; e.data = 0;
+struct FxE { u64 t; int kind; u8 *obj; u8 *own; int ocls; u64 ra; float p[3]; bool pOk; int arg; u64 data; u8 *inst; int icls; float ip[3], tp[3]; bool ipOk, tpOk; }; enum { FXR = 2048 }; static FxE fxr[FXR]; static std::atomic<u32> fxN{0};   /* 0.22.29 2048 (128 overflowed: every psys start of the world) */
+static FxE *fxAdd(int kind, u8 *obj, u64 ra, int arg, const float *pos = nullptr) { if (!g_playFlat) return nullptr; FxE &e = fxr[fxN.fetch_add(1) & (FXR - 1)]; e.t = GetTickCount64(); e.kind = kind; e.obj = obj; e.ra = ra - (u64)g_base; e.arg = arg; e.own = nullptr; e.ocls = -1; e.pOk = false; e.data = 0; e.inst = nullptr; e.icls = -1; e.ipOk = e.tpOk = false;
     if (pos && std::isfinite(pos[0] + pos[1] + pos[2])) { memcpy(e.p, pos, 12); e.pOk = true; }
     const bool psysObj = kind == 0 || kind == 3 || kind == 4 || kind == 8 || kind == 9;
     if (obj && !((u64)obj & 7) && readable(obj, 0x100)) { u8 *o = *(u8 **)(obj + 0x38); if (o && !((u64)o & 7) && readable(o, 8)) { e.own = o; e.ocls = fp::classId(o); }
         if (psysObj) { u8 *dd = *(u8 **)(obj + 0x28); if (dd && !((u64)dd & 7) && readable(dd + 8, 8)) e.data = *(u64 *)(dd + 8); }
-        if (pWPos && psysObj && !e.pOk) { alignas(16) float w[4] = {0, 0, 0, 0}; const float *r = pWPos(obj, w); if (r && readable(r, 12) && std::isfinite(r[0] + r[1] + r[2])) { e.p[0] = r[0]; e.p[1] = r[1]; e.p[2] = r[2]; e.pOk = true; } } } }
+        if (pWPos && psysObj && !e.pOk) { alignas(16) float w[4] = {0, 0, 0, 0}; const float *r = pWPos(obj, w); if (r && readable(r, 12) && std::isfinite(r[0] + r[1] + r[2])) { e.p[0] = r[0]; e.p[1] = r[1]; e.p[2] = r[2]; e.pOk = true; } } } return &e; }
 // 0.22.29 SPARK2 (flat; owner: "do more research how to find the spark and build another flat test"; got/spark/REPORT.md): the start paths the 0.19.97 hooks
 // missed - the pooled psys choke point 0x7431A0 (every TRIGGER_PSYS / one-shot / emitter / child start), the non-pooled start 0x74D8D0, the engine's impact-FX
 // queue 0x6B7510 (position given), script TRIGGER_PSYS 0x58D910 / 0x747D30, one-shot 0x74D7D0, emitter 0x74D740 - and the contact frame of every block /
@@ -10774,19 +10780,93 @@ static void hImpFx(u8 *res, float *pos, float *dir, float *va, float *vb, float 
 static void hAnchor(u8 *st, int k) { if (k == 5) { anchorAt = GetTickCount64(); nAnchors++; } oAnchor(st, k); }
 struct SparkC { u32 key; u64 data; int kind; uint16_t b, h; }; static SparkC spc[256]; static int nSpc = 0, nSpB = 0, nSpH = 0;
 static const char *fxKindName(int k) { static const char *n[] = {"particle start", "prefab made", "resource made", "psys alloc", "psys start", "impact-FX queued", "script psys", "psys made", "one-shot", "emitter"}; return k >= 0 && k <= 9 ? n[k] : "?"; }
-static u8 *hInst(u8 *pf, int a) { u8 *r = oInst(pf, a); fxAdd(1, pf, (u64)__builtin_return_address(0), a); return r; }
+// 0.22.275 THE GAME'S OWN CLASH EFFECT (owner: "THERE WERE NO BLOCK VFX NOT PARRY VFX", "WHY THE FUCK DOESNT THE INI ALREADY HAVE A BLOCK VFX SAVED"). His third flat
+// fight (0.22.274e listings): when an ENEMY blocks or parries JIN'S attack the game's script makes one prefab from a template node (class 0xDD, vtable 0x1125EC8)
+// that is a child of Jin's sword (class 24, a child of Jin) - definition id 0xB1B03204BDEF4ED0 in 13 of 13 blocks / parries by 3 enemy types and in 0 of 22 hits
+// (those make 0xD0CF48F0487AE9E5 from the same sword). The script's call is the thunk 0xCED440(template, handle slot): template->vt[0x1C0] makes the instance at
+// the template's own world matrix (0x5A3F40 -> 0x5A3FB0) and the slot takes the reference (strong: +8 count; or a registered weak handle, 0x842330). The mod makes
+// the same call on the same template (found by walking Jin's children: entity +0x2C8 first child, +0x40 next) into its own slot and gives the reference back 4 s
+// later the way the script's slot does (0xCED475..0xCED4A3). Jin's OWN block / parry effect is not known yet (0.22.275 listings) - the learned spark stays for it
+static const u32 RVA_TPL_VT = 0x1125EC8, RVA_TPL_MAKE = 0xCED440, RVA_OBJ_FREE = 0x7E00F0, RVA_TPL_INST = 0x5A3F40; static u64 g_bfxGuardId = 0xB1B03204BDEF4ED0ull; static int g_bfxOn = 1, g_bfxFn = -1;
+static u8 *g_bfxHandle = nullptr, *g_bfxTpl = nullptr, *g_bfxHero = nullptr; static u64 g_bfxHeldAt = 0, g_bfxTestAt = 0; static int g_bfxTests = 0; static std::atomic<u64> nBfxMade{0}, nBfxMiss{0};
+static bool bfxObj(u8 *o, size_t sz) { if (!o || ((u64)o & 7) || !readable(o, sz)) return false; u8 *vt = *(u8 **)o; return vt >= g_base && vt < g_base + 0x4000000; }
+static bool bfxEntity(u8 *o) { if (!bfxObj(o, 0x340)) return false; const int c = fp::classId(o); return c >= 0xb && c <= 0x92; }   // the entity classes (0x93F9D0: their matrix is at +0x300)
+static bool bfxIsTpl(u8 *t, u64 id) { if (!t || ((u64)t & 7) || !readable(t, 0x140) || *(u8 **)t != g_base + RVA_TPL_VT) return false; u8 *df = *(u8 **)(t + 0x28); return df && !((u64)df & 7) && readable(df, 0xC0) && (!id || *(u64 *)(df + 0x18) == id); }
+static u8 *bfxFindIn(u8 *root, u64 id, int depth, int *seen) {   // game thread: the template with this definition id among an entity's children (and its child entities' children)
+    if (!bfxEntity(root)) return nullptr; u8 *c0 = *(u8 **)(root + 0x2C8), *c = c0;
+    for (int i = 0; c && i < 400; i++) { if (((u64)c & 7) || !readable(c, 0x140)) break;
+        if (*(u8 **)c == g_base + RVA_TPL_VT) { if (seen) (*seen)++; if (bfxIsTpl(c, id) && *(u8 **)(c + 0x38) == root) return c; }
+        else if (depth > 0 && *(u8 **)(c + 0x38) == root) { u8 *r = bfxFindIn(c, id, depth - 1, seen); if (r) return r; }
+        c = *(u8 **)(c + 0x40); if (c == c0) break; }
+    return nullptr; }
+static bool bfxOwned(u8 *t, u8 *h) { u8 *o = t && readable(t + 0x38, 8) ? *(u8 **)(t + 0x38) : nullptr; return o && h && (o == h || (bfxEntity(o) && *(u8 **)(o + 0x38) == h)); }
+static bool bfxReady() {   // the functions the call needs are the ones the 0.22.274e disassembly read (checked once)
+    if (g_bfxFn < 0) { static const Sig a{"clash effect: make into a slot", RVA_TPL_MAKE, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F2 33 D2 E8"}, b{"clash effect: object free", RVA_OBJ_FREE, "48 85 C9 74 0C 48 8B 01 BA 01 00 00 00 48 FF 60 10 C3"},
+            c{"clash effect: handle unregister", RVA_HUNREG, "4C 8B CA 48 3B 11 75 08 48 C7 01 00 00 00 00 C3 4C 8D 51 08 4D 8B 02 4D"};
+        const bool vt = readable(g_base + RVA_TPL_VT, 0x1C8) && *(u8 **)(g_base + RVA_TPL_VT + 0x1C0) == g_base + RVA_TPL_INST; g_bfxFn = checkSig(a) && checkSig(b) && checkSig(c) && vt ? 1 : 0;
+        logf("BLOCK FX: the game's own clash effect (block_fx_game_effect %d, block_fx_enemy_guard_id %016llx) - its functions %s", g_bfxOn, (unsigned long long)g_bfxGuardId, g_bfxFn ? "found" : "NOT found in this game build (the learned spark is used)"); }
+    return g_bfxFn == 1; }
+static void bfxRelease() {   // game thread: the slot's reference given back as the script's slot does
+    u8 *o = g_bfxHandle; g_bfxHeldAt = 0; if (!bfxObj(o, 0x30) || !readable(*(u8 **)o + 0x28, 8)) { g_bfxHandle = nullptr; return; }
+    typedef bool (*FnWeak)(u8 *); if (((FnWeak)(*(u8 ***)o)[5])(o)) { ((FnH)(g_base + RVA_HUNREG))(o + 0x10, &g_bfxHandle); g_bfxHandle = nullptr; }
+    else { g_bfxHandle = nullptr; if (--*(int *)(o + 8) == 0) ((void (*)(u8 *))(g_base + RVA_OBJ_FREE))(o); } }
+static bool bfxSpawn(const char *why, bool flatTest = false) {   // game thread: true = the game made its clash effect on Jin's sword
+#ifdef GOTVR_SELFTEST
+    (void)why; (void)flatTest; return false;
+#else
+    if (!g_bfxOn || !g_bfxGuardId || !g_base) return false; if (flatTest ? !g_playFlat : (g_playFlat || !g_parryImpact)) return false;   // VR: the impact parry / combat system only (not the legacy one)
+    u8 *h = fp::heroPtr(); if (!h || !bfxReady()) return false; if (h != g_bfxHero) { g_bfxHero = h; g_bfxHandle = nullptr; g_bfxTpl = nullptr; g_bfxHeldAt = 0; }   // a new hero (save load): the old world's objects are gone
+    u8 *t = g_bfxTpl; if (!(bfxIsTpl(t, g_bfxGuardId) && bfxOwned(t, h))) { int seen = 0; t = g_bfxTpl = bfxFindIn(h, g_bfxGuardId, 1, &seen);
+        if (!t) { if (nBfxMiss++ < 12) logf("BLOCK FX: the clash effect %016llx is not among the %d effect templates of Jin and his gear (%s) - the learned spark is used", (unsigned long long)g_bfxGuardId, seen, why); return false; } }
+    ((FnH)(g_base + RVA_TPL_MAKE))(t, &g_bfxHandle); g_bfxHeldAt = GetTickCount64(); const u64 n = ++nBfxMade;
+    if (n <= 40) logf("BLOCK FX: the game's own clash effect %016llx asked from the template %p on Jin's sword (%s) -> %s", (unsigned long long)g_bfxGuardId, (void *)t, why, g_bfxHandle ? "made" : "the game made none (its one instance is still alive)");
+    return g_bfxHandle != nullptr;
+#endif
+}
+static void bfxTick() {   // game thread, every tick
+    const u64 tn = GetTickCount64(); u8 *h = fp::heroPtr(); if (h != g_bfxHero && g_bfxHero) { g_bfxHero = h; g_bfxHandle = nullptr; g_bfxTpl = nullptr; g_bfxHeldAt = 0; }
+    if (g_bfxHandle && g_bfxHeldAt && tn - g_bfxHeldAt > 4000) bfxRelease();
+    if (g_bfxTestAt && tn >= g_bfxTestAt) { g_bfxTestAt = 0; char w[96]; snprintf(w, sizeof w, "FLAT REPLAY TEST %d of 4 - a second spark about 1.5 s after the enemy's block", g_bfxTests); const bool ok = bfxSpawn(w, true);
+        u8 *t = g_bfxTpl, *o = g_bfxHandle; float hp[3], tp[3] = {0, 0, 0}; const bool hOk = rdF3(h, hp) != 0.0f; bool tOk = false; alignas(16) float wv[4] = {0, 0, 0, 0};
+        if (pWPos && bfxIsTpl(t, 0) && bfxEntity(*(u8 **)(t + 0x38))) { const float *q = pWPos(t, wv); if (q && readable(q, 12) && std::isfinite(q[0] + q[1] + q[2])) { memcpy(tp, q, 12); tOk = true; } }
+        const float u = g_cfg.unitsPerM * 0.01f; const float dj = hOk && tOk ? sqrtf((tp[0] - hp[0]) * (tp[0] - hp[0]) + (tp[1] - hp[1]) * (tp[1] - hp[1]) + (tp[2] - hp[2]) * (tp[2] - hp[2])) / u : -1.0f;
+        logf("BLOCK FX TEST: %s | template %p at %.0f cm from Jin's root (%.0f cm above it) | instance %p class %d, count %d", ok ? "MADE" : "NOT made", (void *)t, dj, hOk && tOk ? (tp[2] - hp[2]) / u : -1.0f, (void *)o, bfxObj(o, 0x30) ? fp::classId(o) : -1, bfxObj(o, 0x30) ? *(int *)(o + 8) : -1); } }
+static u8 *hInst(u8 *pf, int a) { u8 *r = oInst(pf, a); FxE *e = fxAdd(1, pf, (u64)__builtin_return_address(0), a);
+    if (e) { e->inst = r; e->icls = bfxObj(r, 0x30) ? fp::classId(r) : -1; alignas(16) float w[4] = {0, 0, 0, 0};   /* 0.22.275 where the template sits and where the made thing is (flat diagnostic) */
+        auto node = [&](u8 *o) { if (!bfxObj(o, 0x140)) return false; const int c = fp::classId(o); if (c >= 0xb && c <= 0x92) return readable(o, 0x340); if (c != 0xDD && c != 0x102) return false; u8 *p = *(u8 **)(o + 0x38); return !p || bfxEntity(p); };
+        if (pWPos && node(pf)) { const float *q = pWPos(pf, w); if (q && readable(q, 12) && std::isfinite(q[0] + q[1] + q[2])) { memcpy(e->tp, q, 12); e->tpOk = true; } }
+        if (pWPos && node(r)) { const float *q = pWPos(r, w); if (q && readable(q, 12) && std::isfinite(q[0] + q[1] + q[2])) { memcpy(e->ip, q, 12); e->ipOk = true; } }
+        if (bfxIsTpl(pf, g_bfxGuardId)) { static int nc = 0; if (nc++ < 12) { int seen = 0; u8 *f = bfxFindIn(fp::heroPtr(), g_bfxGuardId, 1, &seen);   // the walk the VR call relies on, checked against the game's own call
+                logf("BLOCK FX CHECK: the game made its clash effect from the template %p (owner %p); walking Jin's children finds %p among %d templates -> %s", (void *)pf, (void *)*(u8 **)(pf + 0x38), (void *)f, seen, f == pf ? "THE SAME (the VR call will find it)" : f ? "ANOTHER one with the same id" : "NOT FOUND"); } } }
+    return r; }
 static u8 *hInstR(u8 *res, int cls, u64 x) { u8 *r = oInstR(res, cls, x); fxAdd(2, res, (u64)__builtin_return_address(0), cls); return r; }
-static void fxDumpTick() { const u64 tn = GetTickCount64(); for (int k = 0; k < nFxd; k++) { if (tn < fxd[k].at) continue; const FxDump d = fxd[k]; fxd[k] = fxd[--nFxd]; k--; if (nFxDumped++ >= 80) continue;
+static void fxDumpTick() { const u64 tn = GetTickCount64(); for (int k = 0; k < nFxd; k++) { if (tn < fxd[k].at) continue; const FxDump d = fxd[k]; fxd[k] = fxd[--nFxd]; k--;
+        { static int nCat[8] = {0, 0, 0, 0, 0, 0, 0, 0}; static const int capCat[8] = {25, 25, 12, 0, 40, 40, 40, 14};   /* 0.22.275 a budget per kind of event (80 in all let the hits use it up): Jin's attack blocked / parried / a hit; Jin's own block / parry / perfect parry / no defence */
+          const int cat = d.who == 0 ? (d.code == 9 ? 0 : d.code >= 10 ? 1 : 2) : (d.code == 9 ? 4 : d.code == 10 ? 5 : d.code == 11 ? 6 : 7); if (nCat[cat]++ >= capCat[cat]) continue; nFxDumped++; }
         float hp[3], ep[3]; const bool hOk = rdF3(fp::heroPtr(), hp), eOk = rdF3(d.en, ep); const float u = g_cfg.unitsPerM * 0.01f; const u32 n = fxN.load(); int nl = 0;
-        const u64 an = anchorAt.load(); const u64 ref = an && an + 400 > d.t && an < d.t + 400 ? an : d.t; const bool blk = d.code == 9 || d.code == 10 || d.code == 11; (blk ? nSpB : nSpH)++;
-        logf("R6 FX (outcome %d%s): effects from 50 ms before to 350 ms after %s (near Jin / the enemy, or with no position)", d.code, d.code == 9 ? " BLOCKED" : d.code == 10 || d.code == 11 ? " parried" : " hit", ref == an ? "the contact frame (0xB134D0)" : "the outcome");
+        const u64 an = anchorAt.load(); const u64 ref = an && an + 400 > d.t && an < d.t + 400 ? an : d.t; const bool blk = d.code == 9 || d.code == 10 || d.code == 11; if (d.who == 0) (blk ? nSpB : nSpH)++;
+        const long long lo = d.who ? 100 : 50, hi = d.who ? 450 : 350; u8 *ety = d.en && readable(d.en + 0x28, 8) ? *(u8 **)(d.en + 0x28) : nullptr; u8 *hero = fp::heroPtr();
+        logf("R6 FX (outcome %d%s): %s | enemy %p type %p attack %016llx | effects from %lld ms before to %lld ms after %s - nothing is hidden (the far ones are summed at the end)", d.code, d.code == 9 ? " BLOCKED" : d.code == 10 ? " parried" : d.code == 11 ? " PERFECT parry" : " hit",
+             d.who == 0 ? (d.code == 9 ? "JIN'S ATTACK - the enemy BLOCKED it" : d.code == 10 || d.code == 11 ? "JIN'S ATTACK - the enemy PARRIED it" : "JIN'S ATTACK - it hit the enemy") : d.code == 9 ? "THE ENEMY'S ATTACK - JIN BLOCKED it" : d.code == 10 ? "THE ENEMY'S ATTACK - JIN PARRIED it" : d.code == 11 ? "THE ENEMY'S ATTACK - JIN PERFECT-PARRIED it" : "THE ENEMY'S ATTACK - no defence (it may or may not land)",
+             (void *)d.en, (void *)ety, (unsigned long long)d.atk, lo, hi, ref == an ? "the contact frame (0xB134D0)" : "the outcome");
+        auto rel = [&](u8 *o) { for (int q = 0; o && q < 3; q++) { if (o == hero) return 1; if (o == d.en) return 2; if (((u64)o & 7) || !readable(o + 0x38, 8)) return 0; o = *(u8 **)(o + 0x38); } return 0; };
+        struct FarK { u32 key; u64 data; int kind; u64 ra; int n; float dmin; }; FarK fk[24]; int nfk = 0, nFar = 0;
         u32 seenK[64]; int nk = 0;
-        for (u32 i = n > FXR ? n - FXR : 0; i < n; i++) { const FxE &e = fxr[i & (FXR - 1)]; if (e.t + 50 < ref || e.t > ref + 350) continue; char ps[120] = ""; float dj = -1, de = -1;
+        for (u32 i = n > FXR ? n - FXR : 0; i < n; i++) { const FxE &e = fxr[i & (FXR - 1)]; if ((long long)e.t + lo < (long long)ref || (long long)e.t > (long long)ref + hi) continue; char ps[160] = ""; float dj = -1, de = -1; const int rl = rel(e.kind == 5 ? nullptr : e.own);
             if (e.pOk && hOk && eOk) { auto dd = [&](const float *a) { return sqrtf((e.p[0] - a[0]) * (e.p[0] - a[0]) + (e.p[1] - a[1]) * (e.p[1] - a[1]) + (e.p[2] - a[2]) * (e.p[2] - a[2])) / u; }; dj = dd(hp); de = dd(ep); snprintf(ps, sizeof ps, " | %.0f cm from Jin, %.0f cm from the enemy, %.0f cm above Jin's root", dj, de, (e.p[2] - hp[2]) / u); }
-            if (e.pOk && dj > 300.0f && de > 300.0f) continue;   // far from both: ambient
+            if (e.pOk && dj > 300.0f && de > 300.0f && !rl) {   // far from both and neither's: ambient - 0.22.275 no longer dropped unseen (not one particle entry was in any 0.22.274e listing), summed below
+                const u32 fkey = (u32)(e.ra ^ ((u64)e.kind << 28)); int q = 0; for (; q < nfk; q++) if (fk[q].key == fkey && fk[q].data == e.data) break; if (q == nfk && nfk < 24) fk[nfk++] = {fkey, e.data, e.kind, e.ra, 0, 1e9f}; if (q < nfk) { fk[q].n++; if (dj < fk[q].dmin) fk[q].dmin = dj; } nFar++; continue; }
+            if (rl) { const size_t pl = strlen(ps); snprintf(ps + pl, sizeof ps - pl, "%s", rl == 1 ? " [JIN'S]" : " [THE ENEMY'S]"); }
             const u32 key = (u32)(e.ra ^ ((u64)e.kind << 28)); bool dup = false; for (int q = 0; q < nk; q++) if (seenK[q] == key) dup = true;
-            if (!dup && nk < 64) { seenK[nk++] = key; int q = 0; for (; q < nSpc; q++) if (spc[q].key == key && spc[q].data == e.data) break; if (q == nSpc && nSpc < 256) spc[nSpc++] = {key, e.data, e.kind, 0, 0}; if (q < nSpc) (blk ? spc[q].b : spc[q].h)++; }
-            if (nl++ < 60) logf("   %+5lld ms %s %p (arg %d, data %016llx) from rva 0x%llx, owner %p class %d%s", (long long)e.t - (long long)ref, fxKindName(e.kind), (void *)e.obj, e.arg, (unsigned long long)e.data, (unsigned long long)e.ra, (void *)e.own, e.ocls, ps);
+            if (!dup && nk < 64 && d.who == 0) { seenK[nk++] = key; int q = 0; for (; q < nSpc; q++) if (spc[q].key == key && spc[q].data == e.data) break; if (q == nSpc && nSpc < 256) spc[nSpc++] = {key, e.data, e.kind, 0, 0}; if (q < nSpc) (blk ? spc[q].b : spc[q].h)++; }
+            if (nl++ >= 110) continue;
+            if (e.kind == 1) { char ib[200] = ""; int io = snprintf(ib, sizeof ib, " | made %p class %d", (void *)e.inst, e.icls);   /* 0.22.275 where the template sits and where the made thing is */
+                if (e.tpOk && hOk) io += snprintf(ib + io, sizeof ib - (size_t)io, ", template %.0f cm from Jin's root (%.0f above)", sqrtf((e.tp[0] - hp[0]) * (e.tp[0] - hp[0]) + (e.tp[1] - hp[1]) * (e.tp[1] - hp[1]) + (e.tp[2] - hp[2]) * (e.tp[2] - hp[2])) / u, (e.tp[2] - hp[2]) / u);
+                if (e.ipOk && hOk) io += snprintf(ib + io, sizeof ib - (size_t)io, ", made thing %.0f cm from Jin's root (%.0f above)", sqrtf((e.ip[0] - hp[0]) * (e.ip[0] - hp[0]) + (e.ip[1] - hp[1]) * (e.ip[1] - hp[1]) + (e.ip[2] - hp[2]) * (e.ip[2] - hp[2])) / u, (e.ip[2] - hp[2]) / u);
+                logf("   %+5lld ms %s %p (arg %d, data %016llx) from rva 0x%llx, owner %p class %d%s%s", (long long)e.t - (long long)ref, fxKindName(e.kind), (void *)e.obj, e.arg, (unsigned long long)e.data, (unsigned long long)e.ra, (void *)e.own, e.ocls, ps, ib); }
+            else { logf("   %+5lld ms %s %p (arg %d, data %016llx) from rva 0x%llx, owner %p class %d%s", (long long)e.t - (long long)ref, fxKindName(e.kind), (void *)e.obj, e.arg, (unsigned long long)e.data, (unsigned long long)e.ra, (void *)e.own, e.ocls, ps);
+                if (e.kind == 5 && e.obj && !((u64)e.obj & 7) && readable(e.obj, 0x40)) { const u64 *q = (const u64 *)e.obj; logf("        impact resource raw: %016llx %016llx %016llx %016llx | %016llx %016llx %016llx %016llx", (unsigned long long)q[0], (unsigned long long)q[1], (unsigned long long)q[2], (unsigned long long)q[3], (unsigned long long)q[4], (unsigned long long)q[5], (unsigned long long)q[6], (unsigned long long)q[7]); } }
+            if (false) logf("   %+5lld ms %s %p (arg %d, data %016llx) from rva 0x%llx, owner %p class %d%s", (long long)e.t - (long long)ref, fxKindName(e.kind), (void *)e.obj, e.arg, (unsigned long long)e.data, (unsigned long long)e.ra, (void *)e.own, e.ocls, ps);
               if ((e.kind == 1 || e.kind == 2) && e.obj && !((u64)e.obj & 7) && readable(e.obj, 0x60)) {   /* 0.22.274b the made thing's template, raw: to name the block / parry effect (flat spark diagnostic) */
                 const u64 *q = (const u64 *)e.obj; char tx[260]; int to = 0; tx[0] = 0;
                 for (int j = 0; j < 12 && to < 200; j++) { const u8 *s = (const u8 *)q[j]; if (s && !((u64)s & 0xFFFF000000000000ull) && (u64)s > 0x10000 && readable(s, 24)) { int ok = 0; while (ok < 24 && s[ok] >= 0x20 && s[ok] < 0x7F) ok++; if (ok >= 5) to += snprintf(tx + to, sizeof tx - (size_t)to, " [+0x%x -> \"%.*s\"]", j * 8, ok, (const char *)s); } }
@@ -10796,7 +10876,10 @@ static void fxDumpTick() { const u64 tn = GetTickCount64(); for (int k = 0; k < 
                 const u8 *df = (const u8 *)q[5]; if (df && !((u64)df & 7) && (u64)df > 0x10000 && !((u64)df & 0xFFFF000000000000ull) && readable(df, 0x60)) { const u64 *d = (const u64 *)df; char dx[260]; int d2 = 0; dx[0] = 0;
                   for (int j = 0; j < 12 && d2 < 200; j++) { const u8 *s = (const u8 *)d[j]; if (s && !((u64)s & 0xFFFF000000000000ull) && (u64)s > 0x10000 && readable(s, 24)) { int ok = 0; while (ok < 24 && s[ok] >= 0x20 && s[ok] < 0x7F) ok++; if (ok >= 5) d2 += snprintf(dx + d2, sizeof dx - (size_t)d2, " [+0x%x -> \"%.*s\"]", j * 8, ok, (const char *)s); } }
                   logf("        definition %p raw: %016llx %016llx %016llx %016llx | %016llx %016llx %016llx %016llx | %016llx %016llx %016llx %016llx%s", (void *)df, (unsigned long long)d[0], (unsigned long long)d[1], (unsigned long long)d[2], (unsigned long long)d[3], (unsigned long long)d[4], (unsigned long long)d[5], (unsigned long long)d[6], (unsigned long long)d[7], (unsigned long long)d[8], (unsigned long long)d[9], (unsigned long long)d[10], (unsigned long long)d[11], dx); } } }
-        if (nSpB >= 2) { char b[900]; int o = snprintf(b, sizeof b, "SPARK2 STATS (%d blocks / parries, %d hits): in most blocks, few hits:", nSpB, nSpH); int shown = 0;
+        for (int q0 = 0; q0 < nfk; q0 += 6) { char b[900]; int o = snprintf(b, sizeof b, "    far from both (over 3 m; %d entries in all):", nFar);   /* 0.22.275 */
+            for (int q = q0; q < nfk && q < q0 + 6 && o < 800; q++) o += snprintf(b + o, sizeof b - (size_t)o, " [%s rva 0x%llx data %016llx x%d, nearest %.0f cm from Jin]", fxKindName(fk[q].kind), (unsigned long long)fk[q].ra, (unsigned long long)fk[q].data, fk[q].n, fk[q].dmin); logf("%s", b); }
+        if (d.who == 0 && blk && g_bfxTests < 4 && !g_bfxTestAt) { g_bfxTests++; g_bfxTestAt = tn + 850; }   /* 0.22.275 flat replay test: the mod makes the game's clash effect itself 1.5 s after the enemy's block (4 times) - the call VR uses */
+        if (d.who == 0 && nSpB >= 2) { char b[900]; int o = snprintf(b, sizeof b, "SPARK2 STATS (%d blocks / parries, %d hits): in most blocks, few hits:", nSpB, nSpH); int shown = 0;
             for (int q = 0; q < nSpc && o < 860; q++) { const SparkC &c = spc[q]; if (c.b * 3 < nSpB * 2 || c.h * 100 > (nSpH ? nSpH : 1) * 34) continue; shown++; o += snprintf(b + o, sizeof b - (size_t)o, " [%s rva 0x%x data %016llx: blocks %d, hits %d]", fxKindName(c.kind), c.key & 0x0FFFFFFF, (unsigned long long)c.data, c.b, c.h); }
             logf("%s%s", b, shown ? "" : " none yet"); } } }
 static std::atomic<u8 *> g_gadPsys{nullptr}; static std::atomic<u64> g_gadPsysAt{0}, g_gadPsysRa{0};   // 0.22.92 research: the last effect a gadget of Jin started (the game's own throw: snapped by the game thread)
@@ -11006,20 +11089,22 @@ static bool blockAnim(u8 *en) {   // game thread only: the enemy plays its own b
     if (!c || !c->ok) { alignas(16) static u8 sq2[0x478]; int S = -1; if (!synthSeq(orr, sq2, &S)) return false; c = seqFor(oh, true); memcpy(c->seq, sq2, 0x478); c->ok = true; c->synth = true; }
     return playBlock(en, oh); }
 static int gameBlockFx(u8 *en, bool anim) {   // game thread: 1 = the enemy's block reaction started (its clang follows at 80 ms), 2 = the clang alone, 0 = neither
-    if (anim && blockAnim(en)) { nGbAnim++; return 1; } if (anim) nGbAnimRefused++; return clangNow() ? 2 : 0; }
+    if (anim && blockAnim(en)) { nGbAnim++; return 1; } if (anim) nGbAnimRefused++; bfxSpawn("the enemy's guard (the clang alone)");   /* 0.22.275 */ return clangNow() ? 2 : 0; }
 static void tick() {   // game thread
     { static bool cl = false; static u64 t0 = 0; const u64 tn = GetTickCount64(); if (!t0) t0 = tn; if (!cl && (fnOk || !g_playFlat) && tn - t0 > 5000) { cl = true; clangLoad(); } }   /* 0.22.28 in VR too (the game guard's clang) */   /* 0.19.96 5 s in - after the sword sounds are loaded */
     if (g_trace > 0) { g_trace--; if (g_act) actLog("next frame", g_act); else { logf("R6 REPLAY: the replayed action is gone (freed) after %llu ms", (unsigned long long)(GetTickCount64() - g_actAt)); g_trace = 0; } }
     if (g_gameActTrace > 0) { g_gameActTrace--; actLog("the game's own block", g_gameAct); }
     if (pwKind >= 0 && GetTickCount64() > pwUntil + 50) pwClose();
+    while (jcR != jcW.load()) { const JinCt j = jcq[jcR++ & 7]; static int nNoDef = 0; if (j.code < 9 && nNoDef++ >= 14) continue; if (g_researchFx && nFxd < 8) fxd[nFxd++] = {j.t + 700, j.t, j.code, j.en, 1, j.atk}; }   /* 0.22.275 */
+    bfxTick();
     if (nFxd) fxDumpTick();
     if (nDue) { const u64 tn = GetTickCount64(); u8 *en = dueEn; const bool enOk = en && !((u64)en & 7) && readable(en, 0x2300) && fp::classId(en) == 14 && !(*(u8 *)(en + 0xE2) & 0x18);
         for (int k = 0; k < nDue; k++) { if (tn < dues[k].at) continue; const Due d = dues[k]; dues[k] = dues[--nDue]; k--; if (!enOk) { logf("R6 REPLAY: the enemy is gone - its sound / effect not played"); continue; }
             if (d.what == 2) {   // 0.19.95 the block's clang and spark (learned from real blocks)
-                const u32 pr = clangNow(); bool sp = false;   /* 0.22.28 */
-                if (sparkPs && !((u64)sparkPs & 7) && readable(sparkPs, 0x100) && fp::classId(sparkPs) == 0x102 && readable(sparkPs + 0x38, 8) && *(u8 **)(sparkPs + 0x38) == fp::heroPtr()) { (oPsys ? oPsys : (FnPsys)(g_base + RVA_PSYS))(sparkPs, -1); sp = true; }
+                const u32 pr = clangNow(); bool sp = false;   /* 0.22.28 */ const bool gsp = bfxSpawn("the enemy's block reaction");   /* 0.22.275 the game's own clash effect; the learned spark (the old way) only when that could not be made */
+                if (!gsp && sparkPs && !((u64)sparkPs & 7) && readable(sparkPs, 0x100) && fp::classId(sparkPs) == 0x102 && readable(sparkPs + 0x38, 8) && *(u8 **)(sparkPs + 0x38) == fp::heroPtr()) { (oPsys ? oPsys : (FnPsys)(g_base + RVA_PSYS))(sparkPs, -1); sp = true; }
                 float sw[3], hw[3], ew[3]; const bool pOk = sp && rdF3(sparkPs, sw) && rdF3(fp::heroPtr(), hw) && rdF3(en, ew);
-                logf("R6 REPLAY: the block's clang %s, its spark %s%s", !clangEv ? "not learned yet (3 blocks + 3 hits)" : pr ? "played" : "refused by the sound engine", !sparkPs ? "not learned yet" : sp ? "started" : "gone (not started)",
+                logf("R6 REPLAY: the block's clang %s, its spark %s%s", !clangEv ? "not learned yet (3 blocks + 3 hits)" : pr ? "played" : "refused by the sound engine", gsp ? "the game's own clash effect (made)" : !sparkPs ? "not learned yet" : sp ? "started" : "gone (not started)",
                      pOk ? "" : ""); if (pOk) { const float u = g_cfg.unitsPerM * 0.01f; auto d = [&](const float *a, const float *b) { return sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])) / u; };
                     logf("R6 REPLAY: the spark (Jin's joint %d) is at %.0f cm from Jin, %.0f cm from the enemy", sparkJ, d(sw, hw), d(sw, ew)); } continue; }
             if (d.what == 0) { const u8 *pl = sndCap.pl; void *name = g_base + RVA_EMPTYSTR; u8 *out = nullptr;
@@ -13026,6 +13111,8 @@ static void installStrike(bool hooksOk) {
         sidestep::state = (int)f(L"enemy_sidestep_state", -1.0f); sidestep::compOff = (int)f(L"enemy_sidestep_component", -1.0f);   /* 0.19.85 */
         def(L"enemy_guard_game", L"1"); def(L"enemy_guard_game_anim", L"1"); def(L"enemy_guard_emulate_pct", L"25"); def(L"enemy_stunlock_block", L"1"); g_stunBlock = GetPrivateProfileIntW(L"gotvr", L"enemy_stunlock_block", 1, ini) != 0;   /* 0.22.152 */ def(L"enemy_open_after_parry_ms", L"4000"); g_parOpenMs = (int)fmaxf(0.0f, fminf(20000.0f, f(L"enemy_open_after_parry_ms", 4000.0f))); def(L"enemy_open_after_parry_hits", L"2"); g_parOpenHits = (int)fmaxf(0.0f, fminf(20.0f, f(L"enemy_open_after_parry_hits", 2.0f)));
         def(L"enemy_stunlock_plan_wait_ms", L"200"); g_stunWaitMs = (int)fmaxf(0.0f, fminf(600.0f, f(L"enemy_stunlock_plan_wait_ms", 200.0f))); def(L"enemy_dying_hp_fallback", L"90"); g_dmgFallback = fmaxf(0.0f, f(L"enemy_dying_hp_fallback", 90.0f));
+        def(L"block_fx_game_effect", L"1"); def(L"block_fx_enemy_guard_id", L"0xB1B03204BDEF4ED0");   /* 0.22.275 the game's own clash effect when an enemy blocks / parries Jin's attack - saved in the ini with its built-in value */
+        { gtr::r6::g_bfxOn = GetPrivateProfileIntW(L"gotvr", L"block_fx_game_effect", 1, ini) != 0; wchar_t bv[40]; GetPrivateProfileStringW(L"gotvr", L"block_fx_enemy_guard_id", L"0xB1B03204BDEF4ED0", bv, 40, ini); const u64 id = wcstoull(bv, nullptr, 16); gtr::r6::g_bfxGuardId = id ? id : 0xB1B03204BDEF4ED0ull; }
         def(L"enemy_attack_invulnerable", L"1"); g_atkInvuln = GetPrivateProfileIntW(L"gotvr", L"enemy_attack_invulnerable", 1, ini) != 0;   /* 0.22.174 */ def(L"enemy_guard_break_after", L"0"); eg::guardBreakAfter = (int)fmaxf(0.0f, fminf(20.0f, f(L"enemy_guard_break_after", 0.0f)));   /* 0.22.149 */ eg::emuPct = (int)fmaxf(0.0f, fminf(100.0f, f(L"enemy_guard_emulate_pct", 25.0f)));   /* 0.22.42 */ def(L"sword_lunge_mode", L"1"); lungeMode = (int)f(L"sword_lunge_mode", 1.0f) ? 1 : 0;   /* 0.22.42 */ eg::gameGuard = (int)f(L"enemy_guard_game", 1.0f) ? 1 : 0; eg::gameAnim = (int)f(L"enemy_guard_game_anim", 1.0f) ? 1 : 0;   /* 0.22.28 */ def(L"enemy_guard_bypass_pct", L"0"); eg::bypassMigrate(ini);   /* 0.22.29 (owner: "change the guard break chance to zero by default"): the old default 40 migrated once */ eg::bypassPct = (int)fmaxf(0.0f, fminf(100.0f, f(L"enemy_guard_bypass_pct", 0.0f)));   /* 0.19.83 (owner: "a chance to bypass the game's own guard on enemies (40%) - NOT OUR guard") */ def(L"enemy_block_game_record", L"1"); def(L"cbt_rec_lock", L"1"); recLock = (int)f(L"cbt_rec_lock", 1.0f) ? 1 : 0; egRecOn = (int)f(L"enemy_block_game_record", 1.0f) ? 1 : 0;   /* 0.19.82 */ def(L"fx_attack_flash", L"1"); def(L"fx_attack_flash_front_deg", L"20"); if (f(L"fx_attack_flash_v", 0.0f) < 2.0f) { if (f(L"fx_attack_flash_front_deg", 20.0f) == 30.0f) WritePrivateProfileStringW(L"gotvr", L"fx_attack_flash_front_deg", L"20", ini); WritePrivateProfileStringW(L"gotvr", L"fx_attack_flash_v", L"2", ini); }   /* 0.22.52 (owner: "increase the radius for the silver effect to warn you (IE; if enemy is just 20 degrees outside main vision, you are alerted)"): 30 -> 20 deg; the old default (30) is moved once, any other value you set is kept */ gtr::aflash::on = (int)f(L"fx_attack_flash", 1.0f) ? 1 : 0; gtr::aflash::frontDeg = fmaxf(0.0f, fminf(180.0f, f(L"fx_attack_flash_front_deg", 20.0f))); gtr::aflash::gapMs = (u32)fmaxf(0.0f, fminf(10000.0f, f(L"fx_attack_flash_combo_gap_ms", 700.0f))); gtr::aflash::rangeM = fmaxf(1.0f, fminf(60.0f, f(L"fx_attack_flash_range_m", 8.0f))); gtr::aflash::amp = fmaxf(0.0f, fminf(1.0f, f(L"fx_attack_flash_strength", 1.0f))); def(L"enemy_open_after_perfect_ms", L"3000"); eg::ppNoGuardMs = (int)fmaxf(0.0f, fminf(15000.0f, f(L"enemy_open_after_perfect_ms", 3000.0f)));   /* 0.22.43 */ def(L"enemy_guard_roll_after", L"4"); eg::rollAfterGuards = (int)fmaxf(0.0f, fminf(20.0f, f(L"enemy_guard_roll_after", 4.0f))); g_guardAnimBuilt = GetPrivateProfileIntW(L"gotvr", L"enemy_guard_anim_built", 0, ini) ? 1 : 0;   /* 0.22.44 */ g_guardReplay = GetPrivateProfileIntW(L"gotvr", L"enemy_guard_replay", 0, ini) ? 1 : 0;   /* 0.22.45 */
         {   // 0.22.119 the game's own guard decision (gdw, guard.h) - off until the owner turns it on
             def(L"enemy_guard_mode", L"0"); def(L"enemy_guard_range_cm", L"350"); def(L"enemy_guard_deg", L"60"); def(L"enemy_guard_window_ms", L"900"); def(L"enemy_guard_wait_ms", L"0"); def(L"enemy_guard_press_ms", L"60"); def(L"enemy_guard_post_parry_ms", L"4000"); def(L"chain_assassinate_ms", L"3500"); vrin::chainMs = (int)fmaxf(0.0f, fminf(10000.0f, f(L"chain_assassinate_ms", 3500.0f))); vrin::assnOn = f(L"assassinate_y", 1.0f) != 0.0f ? 1 : 0; def(L"assassinate_x", L"1"); vrin::assnX = f(L"assassinate_x", 1.0f) != 0.0f ? 1 : 0; logf("controls: while the game offers an assassination - %s (assassinate_x %d)", vrin::assnX.load() ? "the left X is the assassination (no heal, no wheel) and the left Y its chain (Triangle)" : "the left Y is the assassination, a second tap its chain (as before 0.22.246)", vrin::assnX.load());   /* 0.22.246 */ vrin::assnDoubleMs = (int)fmaxf(0.0f, fminf(1500.0f, f(L"assassinate_double_ms", 450.0f)));   /* 0.22.235 */ def(L"enemy_guard_no_telegraph_hp", L"0");
