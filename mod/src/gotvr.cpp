@@ -116,7 +116,7 @@ static float g_horseFollowDeg = 40.0f /* 0.22.241 owner: 40 */, g_horseFollowDps
 // the horse object's, checked on every mount and saved when it is off); a smoother follow (horse_view_follow_omega 3); upright in the saddle (ride_upright 1:
 // ride_upright.h); the game's own marker anchor (world_ui_game_anchor 1); the rein socket moves off (fp_ride_rein_sockets 0 - they did not move the reins) with
 // a REIN census in the log instead; the unlock watch for a new save (debug_unlock_watch; on in the isolated test build)
-static std::atomic<u64> g_horseNamed{0}, g_horseNamedAt{0}; static int g_horseEarly = 1, g_rideUpright = 1, g_rideWorldUp = 1 /* 0.22.268 ride_world_up */, g_reinSockets = 0; static float g_horseSeatYaw = 0.0f, g_horseFollowAccel = 600.0f, g_horseFollowSettle = 1.5f; static int g_horseAtOnce = 1, g_reinHorse = 1;   /* 0.22.239 fp_ride_rein_horse: the rein ends handled on the horse's own pose (rein_follow.h); horse_mount_at_once: black on the tick the mount begins; horse_view_follow_accel (deg/s^2) */
+static std::atomic<u64> g_horseNamed{0}, g_horseNamedAt{0}; static int g_horseEarly = 1, g_rideUpright = 1, g_rideWorldUp = 1 /* 0.22.268 ride_world_up */, g_ctOn = 0 /* 0.22.271 debug_combat_test */, g_hitObjByBlow = 1 /* 0.22.271 sound_hit_enemy_by_blow */, g_reinSockets = 0; static float g_horseSeatYaw = 0.0f, g_horseFollowAccel = 600.0f, g_horseFollowSettle = 1.5f; static int g_horseAtOnce = 1, g_reinHorse = 1;   /* 0.22.239 fp_ride_rein_horse: the rein ends handled on the horse's own pose (rein_follow.h); horse_mount_at_once: black on the tick the mount begins; horse_view_follow_accel (deg/s^2) */
 #ifdef GOTVR_ISOLATED_VR_TEST
 static int g_unlockWatch = 1;
 #else
@@ -978,7 +978,13 @@ static void loadConfig() {
         g_horseMaxMs = (int)fl(L"horse_mount_max_ms", 2500.0f, 700.0f, 6000.0f); g_horseFollow = fl(L"horse_view_follow", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseFollowDeg = fl(L"horse_view_follow_deg", 40.0f, 5.0f, 170.0f); g_horseFollowDps = fl(L"horse_view_follow_dps", 120.0f, 10.0f, 720.0f);
         g_crawlFade = fl(L"crawl_fade", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_crawlMaxMs = (int)fl(L"crawl_fade_max_ms", 2200.0f, 300.0f, 6000.0f); g_reinLeftOnly = fl(L"fp_ride_rein_left_only", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;
         g_reinRestFwd = fl(L"fp_ride_rein_rest_fwd_cm", 35.0f, -100.0f, 100.0f); g_reinRestUp = fl(L"fp_ride_rein_rest_up_cm", 5.0f, -100.0f, 100.0f); g_lodFovFix = fl(L"vr_lod_fov_fix", 1.0f, 0.0f, 1.0f);   /* 0.22.237 */
-        g_horseEarly = fl(L"horse_mount_early", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseSeatYaw = fl(L"horse_seat_yaw_deg", 0.0f, -180.0f, 180.0f); g_horseFollowAccel = fl(L"horse_view_follow_accel", 600.0f, 60.0f, 5000.0f); g_horseFollowSettle = fl(L"horse_view_follow_settle_s", 1.5f, 0.0f, 10.0f); g_chainFace = fl(L"assassinate_chain_face", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;   /* 0.22.247 */   /* 0.22.243 */ g_horseAtOnce = fl(L"horse_mount_at_once", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_reinHorse = fl(L"fp_ride_rein_horse", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_rideUpright = fl(L"ride_upright", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_rideWorldUp = fl(L"ride_world_up", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; { wchar_t rs[128] = L""; GetPrivateProfileStringW(L"gotvr", L"ride_seat", L"", rs, 128, ini); float q[6]; g_rideSeatOk = swscanf(rs, L"%f %f %f %f %f %f", &q[0], &q[1], &q[2], &q[3], &q[4], &q[5]) == 6 && q[2] > 0.8f && q[2] <= 1.0001f && fabsf(q[3]) < 150.0f && fabsf(q[4]) < 150.0f && fabsf(q[5]) < 250.0f ? 1 : 0; if (g_rideSeatOk) for (int k = 0; k < 6; k++) g_rideSeat[k] = q[k]; }   /* 0.22.262 */
+        g_horseEarly = fl(L"horse_mount_early", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_horseSeatYaw = fl(L"horse_seat_yaw_deg", 0.0f, -180.0f, 180.0f); g_horseFollowAccel = fl(L"horse_view_follow_accel", 600.0f, 60.0f, 5000.0f); g_horseFollowSettle = fl(L"horse_view_follow_settle_s", 1.5f, 0.0f, 10.0f); g_chainFace = fl(L"assassinate_chain_face", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;   /* 0.22.247 */   /* 0.22.243 */ g_horseAtOnce = fl(L"horse_mount_at_once", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_reinHorse = fl(L"fp_ride_rein_horse", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_rideUpright = fl(L"ride_upright", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_rideWorldUp = fl(L"ride_world_up", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;
+#ifdef GOTVR_ISOLATED_VR_TEST
+        g_ctOn = fl(L"debug_combat_test", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;   /* 0.22.271 the combat / head readouts (CT lines, HEAD/s): on in the test build */
+#else
+        g_ctOn = fl(L"debug_combat_test", 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;
+#endif
+        logf("COMBAT TEST: the combat / head readouts are %s (debug_combat_test %d)", g_ctOn ? "ON - CT lines and HEAD/s are written" : "off", g_ctOn); { wchar_t rs[128] = L""; GetPrivateProfileStringW(L"gotvr", L"ride_seat", L"", rs, 128, ini); float q[6]; g_rideSeatOk = swscanf(rs, L"%f %f %f %f %f %f", &q[0], &q[1], &q[2], &q[3], &q[4], &q[5]) == 6 && q[2] > 0.8f && q[2] <= 1.0001f && fabsf(q[3]) < 150.0f && fabsf(q[4]) < 150.0f && fabsf(q[5]) < 250.0f ? 1 : 0; if (g_rideSeatOk) for (int k = 0; k < 6; k++) g_rideSeat[k] = q[k]; }   /* 0.22.262 */
         g_reinSockets = fl(L"fp_ride_rein_sockets", 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_unlockWatch = fl(L"debug_unlock_watch", g_unlockWatch ? 1.0f : 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0;   /* 0.22.238 */   /* 0.22.236 */ g_psSubIni = fl(L"debug_particle_systems", 0.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_psSubLog = g_psSubIni; g_travOn = fl(L"fp_traversal", 1.0f, 0.0f, 1.0f) != 0.0f ? 1 : 0; g_travFaceDeg = fl(L"fp_traversal_face_deg", 20.0f, 0.0f, 180.0f);   /* 0.22.234 */
         g_fp.bodyTurnSpeed = fl(L"fp_body_turn_speed", 1440.0f, 0.0f, 5000.0f); /* 0.18.23: 540 -> 1440 deg/s */ g_fp.bodyMaxSpeed = fl(L"fp_body_follow_max_speed", 30.0f, 0.5f, 100.0f);   /* 0.22.137 8 -> 30 m/s (owner: "make sure the dodge and dodgeroll animations face the headset direction too"): a dodge / roll (8-16 m/s) no longer hands the body to the game's direction */
         g_fp.hideRadiusCm = fl(L"fp_hide_radius_cm", 22.0f, 5.0f, 60.0f); g_fp.vertTau = fl(L"fp_vertical_smoothing_s", 0.35f, 0.0f, 3.0f);
@@ -7725,6 +7731,17 @@ static bool update(float *gm) {
         { static u64 eaAt = 0; const u64 en = GetTickCount64(); if (ridingNow.load() && en - eaAt >= 1000 && s > 0.0f) { eaAt = en;   // 0.22.267 where the view really is in the saddle, in Jin's own frame
             const float Lx[3] = {U[1] * F[2] - U[2] * F[1], U[2] * F[0] - U[0] * F[2], U[0] * F[1] - U[1] * F[0]}, d[3] = {anchor[0] - root[12], anchor[1] - root[13], anchor[2] - root[14]}, e[3] = {hp[0] - root[12], hp[1] - root[13], hp[2] - root[14]};
             logf("   RIDE EYE/s: the view is %.0f cm forward / %.0f left / %.0f up of Jin's root | his head joint as the game posed it %.0f / %.0f / %.0f | Jin's up axis %.0f deg from the world's up", (d[0] * F[0] + d[1] * F[1] + d[2] * F[2]) / s, (d[0] * Lx[0] + d[1] * Lx[1] + d[2] * Lx[2]) / s, (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / s, (e[0] * F[0] + e[1] * F[1] + e[2] * F[2]) / s, (e[0] * Lx[0] + e[1] * Lx[1] + e[2] * Lx[2]) / s, (e[0] * U[0] + e[1] * U[1] + e[2] * U[2]) / s, acosf(fmaxf(-1.0f, fminf(1.0f, U[2]))) * 57.2957795f); } }
+        { static u64 hdAt = 0; const u64 hn2 = GetTickCount64(); if (g_ctOn && !ridingNow.load() && hn2 - hdAt >= 1000 && s > 0.0f) { hdAt = hn2;   // 0.22.271 HEAD/s (owner: "Jin's head is wrong in the headset - it feels off"): where the view is against the body as drawn
+            const float by = anchorYaw(), cb = cosf(by), sb = sinf(by); const float Lx[3] = {U[1] * F[2] - U[2] * F[1], U[2] * F[0] - U[0] * F[2], U[0] * F[1] - U[1] * F[0]};
+            float Fb[3], Lb[3]; for (int c = 0; c < 3; c++) { Fb[c] = F[c] * cb + Lx[c] * sb; Lb[c] = Lx[c] * cb - F[c] * sb; }
+            auto rel = [&](const float *w, const float *ax) { return ((w[0] - root[12]) * ax[0] + (w[1] - root[13]) * ax[1] + (w[2] - root[14]) * ax[2]) / s; };
+            const float vF = rel(anchor, Fb), vL = rel(anchor, Lb), vU = rel(anchor, U), hF = rel(hp, F), hL = rel(hp, Lx), hU = rel(hp, U);
+            float nF = 0, nL = 0, nU = 0, sF = 0, sL = 0, sU = 0, slL = 0, srL = 0; bool nk = false, sh = false;
+            if (neckIdx >= 0 && neckIdx < nJ) { const float *N = J(neckIdx); if (std::isfinite(N[12])) { nF = rel(N + 12, F); nL = rel(N + 12, Lx); nU = rel(N + 12, U); nk = true; } }
+            if (armsReady.load() && armsD[0].sh >= 0 && armsD[0].sh < nJ && armsD[1].sh >= 0 && armsD[1].sh < nJ) { const float *A = J(armsD[0].sh), *B = J(armsD[1].sh); if (std::isfinite(A[12]) && std::isfinite(B[12])) {
+                const float aL = rel(A + 12, Lx), bL = rel(B + 12, Lx); slL = aL > bL ? aL : bL; srL = aL > bL ? bL : aL; sF = 0.5f * (rel(A + 12, F) + rel(B + 12, F)); sL = 0.5f * (aL + bL); sU = 0.5f * (rel(A + 12, U) + rel(B + 12, U)); sh = true; } }
+            logf("   HEAD/s: the view is %.0f cm forward / %.0f left / %.0f up of Jin's root along the body as drawn (drawn %.0f deg from Jin's own facing) | his head joint as the game posed it %.0f / %.0f / %.0f | neck %s %.0f / %.0f / %.0f | shoulders %s: middle %.0f / %.0f / %.0f, left shoulder %.0f left, right shoulder %.0f left -> the view is %.0f cm LEFT of the shoulders' middle and %.0f cm in FRONT of it, %.0f cm above it | Jin's mode %d, speed %.1f m/s, looking down %d",
+                 vF, vL, vU, by * 57.2957795f, hF, hL, hU, nk ? "at" : "(not known)", nF, nL, nU, sh ? "known" : "(not known)", sF, sL, sU, slL, srL, vL - sL, vF - sF, vU - sU, g_jinMode.load(), speedMs.load(), lookDownNow.load()); } }
         recompute = g_cfg.xr == 4 && tickSimulated(g_pairPhase, g_afw.load(), g_zPhase.load()); if (recompute) pairLeftFrame = f;   // 0.22.60 every AFW tick
         {   // 0.22.61 BODYJIT/s (diagnostic only)
             static float pr[2][3], pn[2][3]; static u64 pf = 0; static int have = 0; const float *Nk = (neckIdx >= 0 && neckIdx < nJ) ? J(neckIdx) : nullptr;
@@ -8230,12 +8247,12 @@ static bool hostile(int i) { if (hitAny || regHostile[i]) return true; return at
 // 0.22.270 (owner, the opening, 16 Nov: "no rumble when I attacked the enemies - it felt like everything was sort of deactivated"; his log cannot say
 // whether a swing that met nothing had anyone the blade may hit in reach): at every real swing, who is within 5 m and whether the blade can hit them
 static std::atomic<int> swingAsk{0};
-static void swingReport() { const int a = swingAsk.exchange(0); if (!a) return; static u64 nl = 0; if (nl++ >= 600) return; u8 *h = fp::heroPtr(); float w[3]; if (!h || rdF3(h, w) == 0.0f || !(g_cfg.unitsPerM > 0.0f)) return;
+static void swingReport() { const int a = swingAsk.exchange(0); if (!a) return; static u64 nl = 0; if (nl++ >= 600 && !g_ctOn) return; u8 *h = fp::heroPtr(); float w[3]; if (!h || rdF3(h, w) == 0.0f || !(g_cfg.unitsPerM > 0.0f)) return;
     int nh = 0, nn = 0, an = -9; float dh = 1e9f, dnn = 1e9f, hn = 0.0f;
     for (int i = 0; i < NR; i++) { u8 *e = reg[i]; if (!e || e == h || !alive(e) || clsOf(e) != 14) continue; float p[3]; if (rdF3(e, p) == 0.0f) continue;
         const float d = sqrtf((p[0] - w[0]) * (p[0] - w[0]) + (p[1] - w[1]) * (p[1] - w[1]) + (p[2] - w[2]) * (p[2] - w[2])) / g_cfg.unitsPerM; if (d > 5.0f) continue;
         if (hostile(i)) { nh++; if (d < dh) dh = d; } else { nn++; if (d < dnn) { dnn = d; an = attitude(e, h); hn = rdF(e + 0x1974); } } }
-    logf("SWING: a real swing (%.1f m/s) - people within 5 m: %d the blade can hit (nearest %.1f m), %d it can NOT hit - not hostile (nearest %.1f m, its attitude toward Jin %d where 2 = hostile, health %.0f)", a * 0.01f, nh, nh ? dh : -1.0f, nn, nn ? dnn : -1.0f, an, hn); }
+    logf("SWING: a swing (%.1f m/s) - people within 5 m: %d the blade can hit (nearest %.1f m), %d it can NOT hit - not hostile (nearest %.1f m, its attitude toward Jin %d where 2 = hostile, health %.0f)", a * 0.01f, nh, nh ? dh : -1.0f, nn, nn ? dnn : -1.0f, an, hn); }
 static bool listCopy(const u8 *d, u32 off, u64 *dst, u32 &n) { const u64 *p = *(u64 *const *)(d + off); const int c = *(const int *)(d + off + 8);
     if (c < 0 || c > 16 || (c && (!p || !readable(p, (size_t)c * 8)))) return false; n = (u32)c; if (c) memcpy(dst, p, (size_t)c * 8); return true; }
 static void tplSave(int k) {
@@ -8614,6 +8631,21 @@ static bool tailDrop(bool sameEnemy, u64 dAt, u64 dTail, u64 tq, int postMs, u64
     const bool newSwing = lastSwing > dAt + 150 && tq >= lastSwing && tq - lastSwing < 400 && tq - dAt >= 350; return !newSwing; }
 static u64 defTail = 0;   // 0.18.99 the last contact of an attack AFTER its blow was defended (its swing still going through your blade)
 static u8 *ctAtt = nullptr; static u64 ctAt = 0, nLatched = 0, nCtDrops = 0, nStrokeOther = 0;
+// 0.22.271 parry_time_from_impact (1; 0 = exactly as before). Owner's 18:03 log, the opening: the game asks for an attack's outcome from the moment a Mongol starts
+// his lunge (3.2 m away) and every frame after it, and only plays the parry / block 0.92-1.09 s later, when the blade arrives (Jin's mode -> 16); in the main
+// save that is 0.05 s. Everything timed off "a parry" ran from the FIRST ask. With the switch on the first ask still does all it did (nothing of the old system
+// is changed), but the parry / block rumble waits for the game's own reaction, and when that reaction comes 250 ms or more after the first ask the timers that
+// were started there are started again at it (the turn to the enemy, the 0.3 s rule, the opening, the perfect-parry counter, the eye-level hold).
+static int g_parryImpact = 1; static std::atomic<u64> g_mode16At{0};
+struct DefStream { u8 *att = nullptr; u64 atk = 0, first = 0, last = 0, hapAt = 0, resolvedAt = 0; int got0 = 0, got = 0, n = 0; float cm0 = -1.0f; bool played = true, told = true, restamped = false; };
+static DefStream g_defStream; static u64 nImpactRestamp = 0, nImpactHap = 0, nImpactHapLate = 0;
+static void defStreamHap(DefStream &d, u64 t) { if (d.played) return; d.played = true; d.hapAt = t; hapx::play(d.got != 9 ? hapx::PARRY : hapx::BLOCK, parryRumble); nImpactHap++; }
+static void defStreamBegin(u8 *att, u64 atk, u64 t, int got) {
+    if (g_parryImpact && g_defStream.att && !g_defStream.played) defStreamHap(g_defStream, t);   // another attack begins before the game answered the one before
+    DefStream d; d.att = att; d.atk = atk; d.first = d.last = t; d.got0 = d.got = got; d.n = 0; d.played = false; d.told = false;
+    { float p[3], w[3]; u8 *h = fp::heroPtr(); if (h && rdF3(att, p) != 0.0f && rdF3(h, w) != 0.0f && g_cfg.unitsPerM > 0.0f) d.cm0 = sqrtf((p[0] - w[0]) * (p[0] - w[0]) + (p[1] - w[1]) * (p[1] - w[1]) + (p[2] - w[2]) * (p[2] - w[2])) / (g_cfg.unitsPerM * 0.01f); }
+    g_defStream = d; }
+static void defStreamTouch(u8 *att, u64 atk, u64 t, int got) { DefStream &d = g_defStream; if (d.att != att || d.atk != atk || d.told) return; d.last = t; d.got = got; d.n++; }
 // 0.22.47 (owner: "Sometimes they would still get hit/take damage right after I parried them though"; u0246: two enemies attacked at once, their contacts
 // alternating every frame - ctAtt held only the LAST one, so the swing that parried enemy A went on into A's body and cut it 200 ms later, A being "not the
 // defended enemy" by then): every recently defended enemy keeps its own last defended contact (8 kept)
@@ -9301,6 +9333,7 @@ static void hSetMode(u8 *ctl, int mode, u8 *prm) {
         if (old != mode) scripted_observer::push({scripted_observer::Mode, (u64)h, (u64)ctl, (u64)(int64_t)old, mode});
 #endif
         if (old != mode) { jinMode = mode; jinModeAt = GetTickCount64(); g_jinMode = mode; }
+        if (old != mode && mode == 16) g_mode16At = GetTickCount64();   /* 0.22.271 the game's own reaction begins (parry_time_from_impact) */
         if (old != mode && mode == 16) g_modeDrawAt = GetTickCount64();   /* 0.22.29 ACTLOG at the game's draw too (the check that the log sees Jin's actions) */
         if (old != mode) logf("JIN MODE %d -> %d%s (sword %s) from rva 0x%llx", old, mode, inOurs.load() ? " [ours]" : "", g_flatParkCm.load() < 0.0f ? "?" : g_flatParkCm.load() > 6.0f ? "DRAWN" : "SHEATHED", (unsigned long long)((u64)__builtin_return_address(0) - (u64)g_base)); }
     const bool prior = drawModeCall;
@@ -10377,7 +10410,8 @@ static void hContact(u8 *comp, u64 atk, u8 *h, u64 x, u8 *res) {
     // the rumble / count is once per attack and "defended" is set when the blow itself arrives (parryTry: the record's outcome 9 / 10 / 11)
     if (!g_playFlat && c.ninj && (got == 9 || got == 10 || got == 11)) { static u8 *la = nullptr; static u64 lk = 0, lt = 0; const u64 tn = GetTickCount64();
         if (c.att == defAtt && defAt && tn >= defAt && tn - defAt < 3000) defTail = tn;   // 0.18.99 the defended attack still sweeping through
-        if (c.att != la || c.atk != lk || tn - lt > 1500) { la = c.att; lk = c.atk; lt = tn; const bool par = got != 9; hapx::play(par ? hapx::PARRY : hapx::BLOCK, parryRumble); nParry[par ? parry::DEFLECT : parry::BLOCK]++; if (!par) grd::onBlock(c.att, c.atk, "the game's block"); } }
+        if (c.att != la || c.atk != lk || tn - lt > 1500) { la = c.att; lk = c.atk; lt = tn; const bool par = got != 9; defStreamBegin(c.att, c.atk, tn, got); if (!g_parryImpact) { hapx::play(par ? hapx::PARRY : hapx::BLOCK, parryRumble); g_defStream.played = true; g_defStream.hapAt = tn; } nParry[par ? parry::DEFLECT : parry::BLOCK]++; if (!par) grd::onBlock(c.att, c.atk, "the game's block"); }
+        defStreamTouch(c.att, c.atk, tn, got); }
     static std::atomic<u32> nLog{0}; if (!(g_playFlat && on) && !(parryShow && c.ninj && nLog.load() < 400)) return; if (nLog++ > 4000) return;
     char pb[64], ib[32]; int o = 0; pb[0] = ib[0] = 0; for (int k = 0; k < c.npre && o < 56; k++) o += snprintf(pb + o, sizeof pb - (size_t)o, "%s%d", k ? "," : "", c.pre[k]);
     o = 0; for (int k = 0; k < c.ninj && o < 24; k++) o += snprintf(ib + o, sizeof ib - (size_t)o, "%s%d", k ? "," : "", c.inj[k]);
@@ -12621,6 +12655,34 @@ static void swingTick() {
     const u64 at = swingFireAt.load(); if (!at || GetTickCount64() < at) return; swingFireAt = 0;
     loudRefuse = true; const int i = nearest(600.0f); if (i < 0) refuse("swing test: no hostile enemy within 6 m"); else strike(i, 1.0f, false, 0, "swing test (your attack playing)"); loudRefuse = false; }
 namespace cbtt { static std::atomic<u64> us[8], mx[8]; static inline void add(int i, u64 d) { us[i] += d; u64 o = mx[i].load(); while (d > o && !mx[i].compare_exchange_weak(o, d)) {} } }   // 0.22.77 cbt::tick split (AFWTIME5/s)
+// 0.22.271 parry_time_from_impact: the rumble at the game's own reaction, and the first-ask timers started again there (see g_parryImpact). CT DEFENCE: one line per attack.
+static void parryImpactTick() {   // game thread, every tick
+    DefStream &d = g_defStream; if (!d.att || d.told) return; const u64 now = GetTickCount64(), m16 = g_mode16At.load();
+    const bool ended = now - d.last > 150;
+    if (!d.resolvedAt && m16 && m16 + 30 >= d.first && m16 <= now && m16 <= d.last + 150) d.resolvedAt = m16;
+    if (g_parryImpact && !d.played && (d.resolvedAt || ended)) { if (!d.resolvedAt) nImpactHapLate++; defStreamHap(d, now); }
+    if (g_parryImpact && d.resolvedAt && !d.restamped && d.resolvedAt >= d.first + 250) { d.restamped = true; nImpactRestamp++; const u64 T = d.resolvedAt; u8 *a = d.att;
+        for (int i = 0; i < 8; i++) if (ctTab[i].att == a) ctTab[i].first = T;
+        if (g_defFirstAtt.load() == a) { g_defFirst = T; if (g_defLast.load() < T) g_defLast = T; }
+        if (parriedAtt.load() == a) g_parriedFirst = T;
+        if (ppAtt.load() == a) { ppFirst = T; ppAt = T; }
+        if (ripAtt.load() == a) ripAt = T;
+        { gdg::ParOpen &o = parOf(a); if (o.en == a) { o.at = T; if (o.lastSeen && o.lastSeen < T) o.lastSeen = T; } }
+        if (parAtt.load() == a) parAt = T;
+        fp::heightDefended(d.got == 9 || d.got == 11 ? d.got : 10);
+        logf("PARRY IMPACT: the game answered %p's attack %llu ms after it first asked (he was %.0f cm away then) - the timers started at the first ask are started again here: the turn to him, the 0.3 s rule, the opening, the eye-level hold (%llu so far; parry_time_from_impact 1)", (void *)a, (unsigned long long)(T - d.first), d.cm0, (unsigned long long)nImpactRestamp); }
+    if (ended) { d.told = true; if (g_ctOn) { const char *nm[4] = {"a block", "a parry", "a perfect parry", "?"}; auto k = [](int g) { return g == 9 ? 0 : g == 10 ? 1 : g == 11 ? 2 : 3; };
+            char rs[64], hs[64]; if (d.resolvedAt) snprintf(rs, sizeof rs, "%lld ms after the first ask", (long long)d.resolvedAt - (long long)d.first); else snprintf(rs, sizeof rs, "not seen");
+            if (d.hapAt) snprintf(hs, sizeof hs, "%lld ms after the first ask", (long long)d.hapAt - (long long)d.first); else snprintf(hs, sizeof hs, "not played");
+            logf("CT DEFENCE: enemy %p attack %016llx - the game asked %d times over %llu ms, first with him %.0f cm away | the mod answered %s first, %s last | the game's own reaction (Jin's mode 16) %s | the parry / block rumble %s | timers started again at the reaction: %s (parry_time_from_impact %d)", (void *)d.att, (unsigned long long)d.atk, d.n + 1, (unsigned long long)(d.last - d.first), d.cm0, nm[k(d.got0)], nm[k(d.got)], rs, hs, d.restamped ? "YES" : "no", g_parryImpact); } } }
+// 0.22.271 CT STATE/s (debug_combat_test): once a second while anyone is near or a defence was recent - who the blade may and may not hit
+static void ctStateTick() { if (!g_ctOn) return; static u64 at = 0; const u64 now = GetTickCount64(); if (now - at < 1000) return; u8 *h = fp::heroPtr(); float w[3]; if (!h || rdF3(h, w) == 0.0f || !(g_cfg.unitsPerM > 0.0f)) return;
+    int h3 = 0, h8 = 0, n3 = 0, n8 = 0, an = -9; float dh = 1e9f, dnn = 1e9f, hh = 0.0f, hn = 0.0f;
+    for (int i = 0; i < NR; i++) { u8 *e = reg[i]; if (!e || e == h || !alive(e) || clsOf(e) != 14) continue; float p[3]; if (rdF3(e, p) == 0.0f) continue;
+        const float dd = sqrtf((p[0] - w[0]) * (p[0] - w[0]) + (p[1] - w[1]) * (p[1] - w[1]) + (p[2] - w[2]) * (p[2] - w[2])) / g_cfg.unitsPerM; if (dd > 8.0f) continue;
+        if (hostile(i)) { h8++; if (dd < 3.0f) h3++; if (dd < dh) { dh = dd; hh = rdF(e + 0x1974); } } else { n8++; if (dd < 3.0f) n3++; if (dd < dnn) { dnn = dd; an = attitude(e, h); hn = rdF(e + 0x1974); } } }
+    if (!h8 && !n3 && now - ctAt > 5000) return; at = now; const u64 m16 = g_mode16At.load();
+    logf("   CT STATE/s: Jin's mode %d | enemies the blade can hit within 3 m %d / 8 m %d (nearest %.1f m, health %.0f) | people it can NOT hit within 3 m %d / 8 m %d (nearest %.1f m, its attitude toward Jin %d where 2 = hostile, health %.0f) | last defence %lld ms ago, the game's last own sword reaction %lld ms ago | flat play %d", g_jinMode.load(), h3, h8, h8 ? dh : -1.0f, hh, n3, n8, n8 ? dnn : -1.0f, an, hn, ctAt ? (long long)(now - ctAt) : -1LL, m16 ? (long long)(now - m16) : -1LL, g_playFlat ? 1 : 0); }
 static void tick() {   // game thread, after the game's tick
     u64 tq = afwt::us(), tq2;
     gtr::r6::tick();   // 0.19.90
@@ -12665,7 +12727,7 @@ static void tick() {   // game thread, after the game's tick
     tq2 = afwt::us(); cbtt::add(3, tq2 - tq); tq = tq2;
     hapx::poll(GetTickCount64()); stepTick(); vitalsTick(); tq2 = afwt::us(); cbtt::add(4, tq2 - tq); tq = tq2;
     ksnd::learnTick(); ksnd::auditionTick(); if (resScan) rscan::tick(); dsc::tick(); uw::tick();   /* 0.22.238 */ tq2 = afwt::us(); cbtt::add(5, tq2 - tq); tq = tq2;
-    swingTick(); assistTick(); gdwHeldTick(); parryTick(); ksnd::hitDiagTick(); swingReport(); tq2 = afwt::us(); cbtt::add(6, tq2 - tq); tq = tq2;
+    swingTick(); assistTick(); gdwHeldTick(); parryTick(); ksnd::hitDiagTick(); swingReport(); parryImpactTick(); ctStateTick(); tq2 = afwt::us(); cbtt::add(6, tq2 - tq); tq = tq2;
     {   // 0.22.264 who the blade can see: once every 5 s while anyone is kept
         static u64 regAt = 0; const u64 rn = GetTickCount64(); u8 *hr = fp::heroPtr(); float hp3[3];
         if (rn - regAt >= 5000 && hr && rdF3(hr, hp3) != 0.0f) { regAt = rn; int kept = 0, live = 0, hostA = 0, hostH = 0, near8 = 0, near8NotHostile = 0, attN = -9; float dn = 1e9f, dh = 1e9f; const float s5 = g_cfg.unitsPerM;
@@ -12874,7 +12936,7 @@ static void installStrike(bool hooksOk) {
         { wchar_t t[24]; GetPrivateProfileStringW(L"gotvr", L"parry_contact_mode", L"timing", t, 24, ini); pcMode = !_wcsicmp(t, L"enhanced_physical") || !_wcsicmp(t, L"3") ? 3 : !_wcsicmp(t, L"physical") || !_wcsicmp(t, L"2") ? 2 : !_wcsicmp(t, L"hybrid") || !_wcsicmp(t, L"1") ? 1 : 0;
           pcHybridCm = (int)fmaxf(10.0f, fminf(150.0f, f(L"parry_hybrid_cm", 45.0f))); pcPhysMs = (int)fmaxf(100.0f, fminf(1500.0f, f(L"parry_physical_ms", 400.0f)));
           def(L"parry_offense_clash_cm", L"10"); pcOffClashCm = fmaxf(0.0f, fminf(40.0f, f(L"parry_offense_clash_cm", 10.0f)));   /* 0.22.151 */
-          def(L"parry_post_defence_ms", L"300"); pcPostDefMs = (int)fmaxf(0.0f, fminf(2000.0f, f(L"parry_post_defence_ms", 300.0f)));   /* 0.22.149 */
+          def(L"parry_post_defence_ms", L"300"); def(L"parry_time_from_impact", L"1"); g_parryImpact = (int)f(L"parry_time_from_impact", 1.0f) ? 1 : 0; logf("PARRY: timed from the game's own reaction %s (parry_time_from_impact %d; 0 = from the first contact, as before)", g_parryImpact ? "ON" : "off", g_parryImpact);   /* 0.22.271 */ pcPostDefMs = (int)fmaxf(0.0f, fminf(2000.0f, f(L"parry_post_defence_ms", 300.0f)));   /* 0.22.149 */
           def(L"parry_enh_cross_deg", L"25"); def(L"parry_enh_hold_cm", L"20"); pcEnhCrossDeg = fmaxf(0.0f, fminf(80.0f, f(L"parry_enh_cross_deg", 25.0f))); pcEnhHoldCm = fmaxf(5.0f, fminf(60.0f, f(L"parry_enh_hold_cm", 20.0f)));   /* 0.22.146 */
           if (pcMode == 3) logf("PARRY: parry_contact_mode enhanced_physical - your blade swept against the enemy's weapon every frame; it must cross it by %.0f deg (parallel slides past); swung into it after its wind-up began = a parry (the perfect-parry timing as ever), held across it = a block, also when your blade is across it within %.0f cm at its hit; the stroke that met the weapon cannot cut; a touch on its body cuts", pcEnhCrossDeg, pcEnhHoldCm);
           else logf("PARRY: parry_contact_mode %s - %s", pcMode == 2 ? "physical" : pcMode == 1 ? "hybrid" : "timing", pcMode == 2 ? "only your blade meeting the enemy's weapon defends; a touch on its body cuts unless your blade is on its weapon" : pcMode == 1 ? "the timing rules choose parry / block while your blade is near the enemy's weapon; a touch on its body cuts unless your blade is on its weapon or is the stroke meeting its attack" : "the timing rules (0.22.144)"); }
@@ -13523,8 +13585,8 @@ static bool swing(float speedMs, bool heavy, const float *bladeMidW, float trave
     for (int tries = 0; tries < 2 && !pid; tries++) { const int ai = alt; const u64 o = OBJ_SW[alt]; alt ^= 1; if (swPid[ai] && pAct) { pAct(0, swPid[ai], 30, 4); swPid[ai] = 0; }
         place(o, bladeMidW); if (pVol) pVol(o, ~0ull, heavy ? v : v * swingGain);   /* 0.22.27 t6: light = sound_swing_gain x (0.5 .. 1 by speed), heavy = sound_swing_heavy_volume always */ pid = oPost(ev, o, 0, nullptr, nullptr, 0, nullptr, 0); swPid[ai] = pid; swAt[ai] = GetTickCount64(); if (!pid) { nSwingRefused++; if (!heavy) { refusedLight(ev); const u32 e2 = pickSet(0); if (e2) ev = e2; } } }   /* 0.22.30 a refused light whoosh: the second try is ANOTHER one of the set, and one refused twice leaves the set for the session */   // 0.18.90 light swings louder (sound_swing_gain; Wwise: > 1 amplifies)
     nSwing++; if (!heavy && pid) lastLight = ev; if (pid) { g_whooshAt = GetTickCount64(); g_whooshLoud = whooshLoud(heavy, real, withRumble) ? 1 : 0; }   // 0.22.49; 0.22.116 loud: covers a rumble's swing
-    if (real || heavy) cbt::swingAsk = (int)(speedMs * 100.0f) > 0 ? (int)(speedMs * 100.0f) : 1;   // 0.22.270 SWING report (cbt::tick)
-    { static u64 nl = 0; if (nl++ < 120) logf("SOUND: %s whoosh 0x%08x at volume %.2f (%.1f m/s, %.0f cm travel%s)%s", heavy ? "HEAVY" : "light", ev, heavy ? v : v * swingGain, speedMs, travelCm, heavy ? ", heavy: always sound_swing_heavy_volume" : real ? "; a real swing - past the cooldown" : "; quiet until medium-fast, louder with travel", pid ? "" : " - the sound engine refused it"); }
+    if (real || heavy || g_ctOn) cbt::swingAsk = (int)(speedMs * 100.0f) > 0 ? (int)(speedMs * 100.0f) : 1;   // 0.22.270 SWING report (cbt::tick)
+    { static u64 nl = 0; if (nl++ < 120 || g_ctOn) logf("SOUND: %s whoosh 0x%08x at volume %.2f (%.1f m/s, %.0f cm travel%s)%s", heavy ? "HEAVY" : "light", ev, heavy ? v : v * swingGain, speedMs, travelCm, heavy ? ", heavy: always sound_swing_heavy_volume" : real ? "; a real swing - past the cooldown" : "; quiet until medium-fast, louder with travel", pid ? "" : " - the sound engine refused it"); }
     return pid != 0; }
 // 0.22.130 HIT SOUND CONTEXT (owner: "The sound STILL isn't playing in vr"; u0.22.129: the three sounds were posted for every blow and the sound engine took
 // them - playing ids - but nothing was heard): a game sound often needs the switches / RTPC values the game sets on its object first (the hit's material,
@@ -13591,6 +13653,7 @@ static void init(const wchar_t *ini) {
     if (!GetPrivateProfileStringW(L"gotvr", L"sound_swing_full_speed", L"", b, 32, ini)) WritePrivateProfileStringW(L"gotvr", L"sound_swing_full_speed", L"5.0", ini);
     GetPrivateProfileStringW(L"gotvr", L"sound_swing_full_speed", L"6.0", b, 32, ini); fullSpeed = fmaxf(1.0f, fminf(30.0f, (float)_wtof(b)));
     if (GetPrivateProfileStringW(L"gotvr", L"sound_swing_heavy_volume", L"", b, 32, ini)) heavyVol = fmaxf(0.05f, fminf(2.0f, (float)_wtof(b)));   /* 0.22.27 t6 (not written) */
+    g_hitObjByBlow = GetPrivateProfileIntW(L"gotvr", L"sound_hit_enemy_by_blow", 1, ini) ? 1 : 0;   /* 0.22.271 */
     if (GetPrivateProfileStringW(L"gotvr", L"sound_swing_min_travel_cm", L"", b, 32, ini)) minTravelCm = fmaxf(0.0f, fminf(80.0f, (float)_wtof(b)));   /* 0.22.27 t6 (not written) */
     if (GetPrivateProfileStringW(L"gotvr", L"sound_swing_full_travel_cm", L"", b, 32, ini)) fullTravelCm = fmaxf(5.0f, fminf(200.0f, (float)_wtof(b)));   /* 0.22.33 (not written) */
     if (GetPrivateProfileStringW(L"gotvr", L"sound_swing_real_speed", L"", b, 32, ini)) realSpeed = fmaxf(0.5f, fminf(30.0f, (float)_wtof(b)));
@@ -13720,14 +13783,28 @@ static void hrCtx(const HrSnap &S, u64 onlyObj) {   // the snapshot's switches /
     for (int k = 0; k < S.nC; k++) { const HrC &v = S.c[k]; if (onlyObj && v.obj != onlyObj && v.obj != ~0ull && v.kind != 2) continue;
         if (v.kind == 0 && oSw) oSw(v.id, v.val, v.obj); else if (v.kind == 1 && oRt) { float f; memcpy(&f, &v.val, 4); oRt(v.id, f, v.obj, 0, 4, true); } else if (v.kind == 2 && oSt) oSt(v.id, v.val); } }
 static float hitAtW[3] = {0, 0, 0}; static bool hitAtOk = false;
-static u64 enemyObjNow() {   // the struck enemy's sound object: where the game posted its hit reaction sounds for your blow (the last 600 ms)
+// 0.22.271 (owner, the opening: "why aren't hit sounds playing properly against prologue enemies"): the rule below took the object of the LAST hit-reaction sound
+// anyone made in 600 ms. In a battle (the opening: 30 fighters hitting each other) that is usually somebody else's - your blow's flesh sounds played on a
+// stranger across the field; his log: one blow's sounds on two different objects 100 ms apart. Now the object is the one whose hit-reaction sound came FIRST
+// at or after your blow (from 40 ms before it), chosen once per blow; none yet = the mod's own object at the hit place (as before when nothing was found).
+// sound_hit_enemy_by_blow 0 = the old rule.
+static u64 hitBlowAt = 0, hitBlowObj = 0, nHitObjOwn = 0, nHitObjGame = 0, nHitObjDiffer = 0;
+static u64 enemyObjOld() { const u64 tn = GetTickCount64(); const u32 w = rw.load(std::memory_order_relaxed);
+    for (u32 q = 0; q < 1024 && q < w; q++) { const Ev &e = ring[(w - 1 - q) & 8191]; if (e.ms + 600 < tn) break; if (ours(e.obj)) continue; if (e.ev == 0x417763d5u || e.ev == 0xd1a5535du || e.ev == 0x9e4e8ac7u) return e.obj; } return 0; }
+static u64 enemyObjNow() {   // the struck enemy's sound object
+    if (g_hitObjByBlow && hitBlowAt) { if (hitBlowObj) return hitBlowObj; const u32 w = rw.load(std::memory_order_relaxed); u64 best = 0, bestMs = ~0ull;
+        for (u32 q = 0; q < 2048 && q < w; q++) { const Ev &e = ring[(w - 1 - q) & 8191]; if (e.ms + 40 < hitBlowAt) break; if (ours(e.obj) || e.ms > hitBlowAt + 500) continue;
+            if ((e.ev == 0x417763d5u || e.ev == 0xd1a5535du || e.ev == 0x9e4e8ac7u) && e.ms <= bestMs) { best = e.obj; bestMs = e.ms; } }
+        if (best) { hitBlowObj = best; nHitObjGame++; const u64 old = enemyObjOld(); if (old != best) nHitObjDiffer++;
+            if (g_ctOn) logf("CT SOUND: your blow's flesh sounds go on object %llx - the game's own hit reaction %lld ms after the blow%s", (unsigned long long)best, (long long)bestMs - (long long)hitBlowAt, old != best ? " (the old rule would have used ANOTHER character's object)" : ""); }
+        return best; }
     const u64 tn = GetTickCount64(); const u32 w = rw.load(std::memory_order_relaxed);
     for (u32 q = 0; q < 1024 && q < w; q++) { const Ev &e = ring[(w - 1 - q) & 8191]; if (e.ms + 600 < tn) break; if (ours(e.obj)) continue; if (e.ev == 0x417763d5u || e.ev == 0xd1a5535du || e.ev == 0x9e4e8ac7u) return e.obj; } return 0; }
 static u32 hrPost(u32 ev, u64 obj, const char *what, bool blow = false) { ensure();
     if (obj == 2) { obj = enemyObjNow(); if (!obj) { obj = OBJ_SW[1]; if (hitAtOk) place(obj, hitAtW); if (pVol) pVol(obj, ~0ull, 1.0f); } }   // 0.22.133 the enemy's own sounds
     if (!obj) obj = 1; u32 pid = obj == 1 ? 0 : oPost(ev, obj, 0, nullptr, nullptr, 0, nullptr, 0); const char *where = "its own object";
     if (!pid) { u64 o2 = jinWeaponObj(); if (!o2) { o2 = OBJ_SW[1]; u8 *hr = fp::heroPtr(); float hp[3]; if (hr && cbt::rdF3(hr, hp)) { hp[2] += 120.0f * g_cfg.unitsPerM * 0.01f; place(o2, hp); } if (pVol) pVol(o2, ~0ull, 1.0f); } pid = oPost(ev, o2, 0, nullptr, nullptr, 0, nullptr, 0); where = "Jin's weapon object (its own object refused it)"; }
-    static int nl = 0, nb = 0, nr = 0; if (blow ? (nb++ < 44 || (!pid && nr++ < 40)) : (nl++ < 120 || !pid)) logf("HITREC %s: 0x%08x on %s (object %llx) -> playing id %u%s", what, ev, where, (unsigned long long)obj, pid, pid ? "" : " - REFUSED"); return pid; }
+    static int nl = 0, nb = 0, nr = 0; if (g_ctOn || (blow ? (nb++ < 44 || (!pid && nr++ < 40)) : (nl++ < 120 || !pid))) logf("HITREC %s: 0x%08x on %s (object %llx) -> playing id %u%s", what, ev, where, (unsigned long long)obj, pid, pid ? "" : " - REFUSED"); return pid; }
 // 0.22.234 (owner: "the hit sound effects seem to be gone (like enemies flesh getting hit by the sword sound effect)? Did you overwrite them?"): the
 // sounds of a blow of yours (sound_hit_set) were put into the flat recorder's replay queue - and that queue is emptied UNPLAYED in VR since the recorder
 // was retired there (its scans / dumps on the game thread). Headset log of 15 Nov: 10 blows "queued", not one sound posted. Your blows' sounds have
@@ -13766,10 +13843,10 @@ static void hrTick() {   // game thread
 static void hitPlay(const float *atW) {   // game thread, a blow of yours that landed
     hitLoad(); const u32 ev = hitEv.load(); if (!ev || !ok || !on) return; ensure();
     if (nHitSet) {   // 0.22.132 (owner: "Ctrl shift 1 did work - and you can just use that entire sound as the hit sound"): the whole blow - its context on Jin's objects, then its sounds at their own timing
-        hitCxApply(0); const u64 tn = GetTickCount64(); int nq = 0;
+        hitCxApply(0); const u64 tn = GetTickCount64(); int nq = 0; hitBlowAt = tn; hitBlowObj = 0;   /* 0.22.271 */
         if (atW && std::isfinite(atW[0] + atW[1] + atW[2])) { hitAtW[0] = atW[0]; hitAtW[1] = atW[1]; hitAtW[2] = atW[2]; hitAtOk = true; } else hitAtOk = false;
         for (int k = 0; k < nHitSet && nHitQ < 96; k++) { u64 ob = hitSetJ[k] >= 0 ? aud::objOfJoint(hitSetJ[k]) : hitSetJ[k] == -3 ? 2 : 0; hitQ[nHitQ++] = HrQ{tn + (u64)hitSetDt[k], hitSetE[k], ob}; nq++; }   /* 0.22.234 its own queue (the recorder's is emptied unplayed in VR) */
-        static int told = 0; if (told++ < 10) logf("HIT SOUND: the whole blow queued for your blow - %d sounds (Jin's objects: joint 3 %llx, 641 %llx, 648 %llx)", nq, (unsigned long long)aud::objOfJoint(3), (unsigned long long)aud::objOfJoint(641), (unsigned long long)aud::objOfJoint(648));
+        static int told = 0; if (told++ < 10 || g_ctOn) logf("HIT SOUND: the whole blow queued for your blow - %d sounds (Jin's objects: joint 3 %llx, 641 %llx, 648 %llx)", nq, (unsigned long long)aud::objOfJoint(3), (unsigned long long)aud::objOfJoint(641), (unsigned long long)aud::objOfJoint(648));
         return; }
     u64 obj = hitJ.load() >= 0 ? aud::objOfJoint(hitJ.load()) : 0; if (!obj) obj = jinWeaponObj();
     if (!obj) { obj = OBJ_SW[1]; if (atW) place(obj, atW); else { u8 *hr = fp::heroPtr(); float hp[3]; if (hr && cbt::rdF3(hr, hp)) { hp[2] += 120.0f * g_cfg.unitsPerM * 0.01f; place(obj, hp); } } if (pVol) pVol(obj, ~0ull, 1.0f); }
