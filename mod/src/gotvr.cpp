@@ -10800,32 +10800,71 @@ static u8 *bfxFindIn(u8 *root, u64 id, int depth, int *seen) {   // game thread:
         c = *(u8 **)(c + 0x40); if (c == c0) break; }
     return nullptr; }
 static bool bfxOwned(u8 *t, u8 *h) { u8 *o = t && readable(t + 0x38, 8) ? *(u8 **)(t + 0x38) : nullptr; return o && h && (o == h || (bfxEntity(o) && *(u8 **)(o + 0x38) == h)); }
+static void bfxWPosSet(bool ok);
 static bool bfxReady() {   // the functions the call needs are the ones the 0.22.274e disassembly read (checked once)
     if (g_bfxFn < 0) { static const Sig a{"clash effect: make into a slot", RVA_TPL_MAKE, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F2 33 D2 E8"}, b{"clash effect: object free", RVA_OBJ_FREE, "48 85 C9 74 0C 48 8B 01 BA 01 00 00 00 48 FF 60 10 C3"},
             c{"clash effect: handle unregister", RVA_HUNREG, "4C 8B CA 48 3B 11 75 08 48 C7 01 00 00 00 00 C3 4C 8D 51 08 4D 8B 02 4D"};
         const bool vt = readable(g_base + RVA_TPL_VT, 0x1C8) && *(u8 **)(g_base + RVA_TPL_VT + 0x1C0) == g_base + RVA_TPL_INST; g_bfxFn = checkSig(a) && checkSig(b) && checkSig(c) && vt ? 1 : 0;
+        { static const Sig w{"world position", RVA_WPOS, "48 89 5C 24 18 57 48 81 EC 90 00 00 00 0F 29 B4 24 80 00 00 00 48 8B 05"}; bfxWPosSet(checkSig(w)); }
         logf("BLOCK FX: the game's own clash effect (block_fx_game_effect %d, block_fx_enemy_guard_id %016llx) - its functions %s", g_bfxOn, (unsigned long long)g_bfxGuardId, g_bfxFn ? "found" : "NOT found in this game build (the learned spark is used)"); }
     return g_bfxFn == 1; }
-static void bfxRelease() {   // game thread: the slot's reference given back as the script's slot does
-    u8 *o = g_bfxHandle; g_bfxHeldAt = 0; if (!bfxObj(o, 0x30) || !readable(*(u8 **)o + 0x28, 8)) { g_bfxHandle = nullptr; return; }
-    typedef bool (*FnWeak)(u8 *); if (((FnWeak)(*(u8 ***)o)[5])(o)) { ((FnH)(g_base + RVA_HUNREG))(o + 0x10, &g_bfxHandle); g_bfxHandle = nullptr; }
-    else { g_bfxHandle = nullptr; if (--*(int *)(o + 8) == 0) ((void (*)(u8 *))(g_base + RVA_OBJ_FREE))(o); } }
-static bool bfxSpawn(const char *why, bool flatTest = false) {   // game thread: true = the game made its clash effect on Jin's sword
+static void bfxReleaseAt(u8 **slot) {   // game thread: the slot's reference given back as the script's slot does
+    u8 *o = *slot; if (!bfxObj(o, 0x30) || !readable(*(u8 **)o + 0x28, 8)) { *slot = nullptr; return; }
+    typedef bool (*FnWeak)(u8 *); if (((FnWeak)(*(u8 ***)o)[5])(o)) { ((FnH)(g_base + RVA_HUNREG))(o + 0x10, slot); *slot = nullptr; }
+    else { *slot = nullptr; if (--*(int *)(o + 8) == 0) ((void (*)(u8 *))(g_base + RVA_OBJ_FREE))(o); } }
+static void bfxRelease() { g_bfxHeldAt = 0; bfxReleaseAt(&g_bfxHandle); }
+// 0.22.276 (his fourth flat fight, 14 blocks / 19 parries / 8 perfect parries of his own, 4 enemy types): JIN'S OWN defence makes the same clash effect from his
+// sword - in 19 of 19 parries and 8 of 8 perfect parries inside the listing window, in 8 of 14 held blocks inside it and later than it in the rest (one checked:
+// 1250 ms after the first contact evaluation, nothing else between) - and a parry / perfect parry makes a second effect with it at the same instant, definition
+// 0x77F4C7FEC50B515C from a template owned by a class-45 entity that is not Jin's child (18 of 19 parries, 8 of 8 perfect parries, 0 held blocks of their own).
+// The flat replay test made the clash effect 4 of 4 times through this call ("BLOCK FX TEST: MADE", instance class 451, count 1), and walking Jin's children
+// found the game's own template 12 of 12 times. VR: a lightweight hook on the prefab instantiate tells when the GAME made one of them itself (never twice)
+static u64 g_bfxParryId = 0x77F4C7FEC50B515Cull; static u8 *g_bfxTpl2 = nullptr, *g_bfxHandle2 = nullptr; static u64 g_bfxHeldAt2 = 0; static std::atomic<u64> g_bfxGameAt{0}, g_bfxGameAt2{0}, g_bfxOursAt{0}; static std::atomic<u32> g_bfxOurTid{0};
+static std::atomic<u8 *> g_bfxSeen2{nullptr};   /* the parry effect's template as the game itself used it in this session (VR hook) */ static FnWPos pWPosVr = nullptr; typedef u8 *(*FnInstV)(u8 *, int); static FnInstV oInstVr = nullptr; static int g_bfxVrHook = 0;
+static u8 *bfxFindDeep(u8 *root, u64 id, int depth, int *budget, int *seen) {   // game thread: the template anywhere under an entity (bounded)
+    if (!bfxEntity(root) || depth < 0) return nullptr; u8 *c0 = *(u8 **)(root + 0x2C8), *c = c0;
+    for (int i = 0; c && i < 600 && *budget > 0; i++) { (*budget)--; if (((u64)c & 7) || !readable(c, 0x140)) break;
+        if (*(u8 **)c == g_base + RVA_TPL_VT) { if (seen) (*seen)++; if (bfxIsTpl(c, id)) return c; }
+        else if (*(u8 **)(c + 0x38) == root) { u8 *r = bfxFindDeep(c, id, depth - 1, budget, seen); if (r) return r; }
+        c = *(u8 **)(c + 0x40); if (c == c0) break; }
+    return nullptr; }
+static void bfxWPosSet(bool ok) { pWPosVr = ok ? (FnWPos)(g_base + RVA_WPOS) : nullptr; }
+static bool bfxRel(u8 *t, u8 *h, float *dOut, float *zOut) {   // where a template sits from Jin's root, both by the game's own world position (0x93F9D0)
+    if (!pWPosVr || !bfxIsTpl(t, 0) || !bfxEntity(*(u8 **)(t + 0x38)) || !bfxEntity(h)) return false; alignas(16) float a[4] = {0, 0, 0, 0}, b[4] = {0, 0, 0, 0}; float pa[3], pb[3];
+    const float *qa = pWPosVr(t, a); if (!qa || !readable(qa, 12)) return false; memcpy(pa, qa, 12); const float *qb = pWPosVr(h, b); if (!qb || !readable(qb, 12)) return false; memcpy(pb, qb, 12);
+    if (!std::isfinite(pa[0] + pa[1] + pa[2] + pb[0] + pb[1] + pb[2])) return false; const float u = g_cfg.unitsPerM * 0.01f; if (u <= 0.0f) return false;
+    *dOut = sqrtf((pa[0] - pb[0]) * (pa[0] - pb[0]) + (pa[1] - pb[1]) * (pa[1] - pb[1]) + (pa[2] - pb[2]) * (pa[2] - pb[2])) / u; *zOut = (pa[2] - pb[2]) / u; return true; }
+static bool bfxMake(int which, const char *why, bool flatTest) {   // game thread: true = the game made the effect (which 0 = the clash effect on Jin's sword, 1 = the parry's second effect)
 #ifdef GOTVR_SELFTEST
-    (void)why; (void)flatTest; return false;
+    (void)which; (void)why; (void)flatTest; return false;
 #else
-    if (!g_bfxOn || !g_bfxGuardId || !g_base) return false; if (flatTest ? !g_playFlat : (g_playFlat || !g_parryImpact)) return false;   // VR: the impact parry / combat system only (not the legacy one)
-    u8 *h = fp::heroPtr(); if (!h || !bfxReady()) return false; if (h != g_bfxHero) { g_bfxHero = h; g_bfxHandle = nullptr; g_bfxTpl = nullptr; g_bfxHeldAt = 0; }   // a new hero (save load): the old world's objects are gone
-    u8 *t = g_bfxTpl; if (!(bfxIsTpl(t, g_bfxGuardId) && bfxOwned(t, h))) { int seen = 0; t = g_bfxTpl = bfxFindIn(h, g_bfxGuardId, 1, &seen);
-        if (!t) { if (nBfxMiss++ < 12) logf("BLOCK FX: the clash effect %016llx is not among the %d effect templates of Jin and his gear (%s) - the learned spark is used", (unsigned long long)g_bfxGuardId, seen, why); return false; } }
-    ((FnH)(g_base + RVA_TPL_MAKE))(t, &g_bfxHandle); g_bfxHeldAt = GetTickCount64(); const u64 n = ++nBfxMade;
-    if (n <= 40) logf("BLOCK FX: the game's own clash effect %016llx asked from the template %p on Jin's sword (%s) -> %s", (unsigned long long)g_bfxGuardId, (void *)t, why, g_bfxHandle ? "made" : "the game made none (its one instance is still alive)");
-    return g_bfxHandle != nullptr;
+    const u64 id = which ? g_bfxParryId : g_bfxGuardId; u8 *&tpl = which ? g_bfxTpl2 : g_bfxTpl; u8 *&handle = which ? g_bfxHandle2 : g_bfxHandle; u64 &heldAt = which ? g_bfxHeldAt2 : g_bfxHeldAt;
+    if (!g_bfxOn || !id || !g_base) return false; if (flatTest ? !g_playFlat : (g_playFlat || !g_parryImpact)) return false;   // VR: the impact parry / combat system only (not the legacy one)
+    u8 *h = fp::heroPtr(); if (!h || !bfxReady()) return false; if (h != g_bfxHero) { g_bfxHero = h; g_bfxHandle = g_bfxHandle2 = nullptr; g_bfxTpl = g_bfxTpl2 = nullptr; g_bfxHeldAt = g_bfxHeldAt2 = 0; }   // a new hero (save load): the old world's objects are gone
+    const u64 now = GetTickCount64(); const u64 ga = (which ? g_bfxGameAt2 : g_bfxGameAt).load();
+    if (!flatTest && ga && now >= ga && now - ga < 400) { static int nl = 0; if (nl++ < 30) logf("BLOCK FX: the game itself made %016llx %llu ms ago (%s) - the mod does not make a second one", (unsigned long long)id, (unsigned long long)(now - ga), why); return true; }
+    u8 *t = tpl; if (!(bfxIsTpl(t, id) && (which ? bfxEntity(*(u8 **)(t + 0x38)) : bfxOwned(t, h)))) { int seen = 0;
+        if (!which) t = bfxFindIn(h, id, 1, &seen);
+        else { u8 *root = h; for (int q = 0; q < 6; q++) { u8 *p = *(u8 **)(root + 0x38); if (!bfxEntity(p)) break; root = p; } int budget = 6000; t = bfxFindDeep(root, id, 5, &budget, &seen); if (!t) { u8 *s2 = g_bfxSeen2.load(); if (bfxIsTpl(s2, id) && bfxEntity(*(u8 **)(s2 + 0x38))) t = s2; } }
+        tpl = t; if (!t) { if (nBfxMiss++ < 16) logf("BLOCK FX: the effect %016llx is not among the %d effect templates %s (%s) - %s", (unsigned long long)id, seen, which ? "under Jin's top entity" : "of Jin and his gear", why, which ? "not made" : "the learned spark is used"); return false; } }
+    g_bfxOurTid = GetCurrentThreadId(); ((FnH)(g_base + RVA_TPL_MAKE))(t, &handle); g_bfxOurTid = 0; heldAt = now; g_bfxOursAt = now; const u64 n = ++nBfxMade;
+    if (n <= 60) { float d = -1, z = 0; const bool r = bfxRel(t, h, &d, &z); logf("BLOCK FX: the game's own %s %016llx asked from the template %p (%s) -> %s%s", which ? "parry effect" : "clash effect on Jin's sword", (unsigned long long)id, (void *)t, why, handle ? "made" : "the game made none (its one instance is still alive)", r ? "" : " | where: not known");
+        if (r) logf("BLOCK FX:    the template sits %.0f cm from Jin's root, %.0f cm above it", d, z); }
+    return handle != nullptr;
 #endif
 }
+static bool bfxSpawn(const char *why, bool flatTest = false) { return bfxMake(0, why, flatTest); }
+static void bfxJinDefence(int got) {   // game thread, VR, the impact parry system: Jin's own block (9) / parry (10) / perfect parry (11), at the impact (where the rumble is played)
+    if (g_playFlat || !g_parryImpact) return; const char *w = got == 9 ? "Jin's block" : got == 10 ? "Jin's parry" : "Jin's perfect parry"; bfxMake(0, w, false); if (got != 9) bfxMake(1, w, false); }
+static u8 *hInstVr(u8 *pf, int a) {   // VR only: when the GAME makes one of the known effects itself (its own script), so the mod never makes a second one - and the log says so
+    u8 *r = oInstVr(pf, a); if (g_bfxOurTid.load(std::memory_order_relaxed) == GetCurrentThreadId() || !bfxIsTpl(pf, 0)) return r; const u64 id = *(u64 *)(*(u8 **)(pf + 0x28) + 0x18);
+    if (id != g_bfxGuardId && id != g_bfxParryId) return r; const u64 now = GetTickCount64(); if (id == g_bfxParryId) g_bfxSeen2 = pf; (id == g_bfxGuardId ? g_bfxGameAt : g_bfxGameAt2) = now; static std::atomic<int> nl{0};
+    if (nl++ < 60) { const u64 oa = g_bfxOursAt.load(); logf("BLOCK FX (VR): THE GAME ITSELF made %016llx (%s) - the mod's last one was %lld ms before", (unsigned long long)id, id == g_bfxGuardId ? "the clash effect" : "the parry effect", oa ? (long long)(now - oa) : -1LL); }
+    return r; }
 static void bfxTick() {   // game thread, every tick
-    const u64 tn = GetTickCount64(); u8 *h = fp::heroPtr(); if (h != g_bfxHero && g_bfxHero) { g_bfxHero = h; g_bfxHandle = nullptr; g_bfxTpl = nullptr; g_bfxHeldAt = 0; }
+    const u64 tn = GetTickCount64(); u8 *h = fp::heroPtr(); if (h != g_bfxHero && g_bfxHero) { g_bfxHero = h; g_bfxHandle = g_bfxHandle2 = nullptr; g_bfxTpl = g_bfxTpl2 = nullptr; g_bfxHeldAt = g_bfxHeldAt2 = 0; }
     if (g_bfxHandle && g_bfxHeldAt && tn - g_bfxHeldAt > 4000) bfxRelease();
+    if (g_bfxHandle2 && g_bfxHeldAt2 && tn - g_bfxHeldAt2 > 4000) { g_bfxHeldAt2 = 0; bfxReleaseAt(&g_bfxHandle2); }
     if (g_bfxTestAt && tn >= g_bfxTestAt) { g_bfxTestAt = 0; char w[96]; snprintf(w, sizeof w, "FLAT REPLAY TEST %d of 4 - a second spark about 1.5 s after the enemy's block", g_bfxTests); const bool ok = bfxSpawn(w, true);
         u8 *t = g_bfxTpl, *o = g_bfxHandle; float hp[3], tp[3] = {0, 0, 0}; const bool hOk = rdF3(h, hp) != 0.0f; bool tOk = false; alignas(16) float wv[4] = {0, 0, 0, 0};
         if (pWPos && bfxIsTpl(t, 0) && bfxEntity(*(u8 **)(t + 0x38))) { const float *q = pWPos(t, wv); if (q && readable(q, 12) && std::isfinite(q[0] + q[1] + q[2])) { memcpy(tp, q, 12); tOk = true; } }
@@ -12804,7 +12843,7 @@ static void parryImpactTick() {   // game thread, every tick
         if (d.ph0 == -9) { d.ph0 = ph; d.st0 = sn; d.sk0 = ss && now >= ss ? now - ss + 1 : 0; d.k0 = gtr::kindOf(d.att, nullptr); }
         if (cm >= 0.0f && cm < d.cmMin) d.cmMin = cm;
         if (d.resolvedAt && d.phR == -9) { d.phR = ph; d.stR = sn; d.skR = ss && now >= ss ? now - ss + 1 : 0; d.kR = gtr::kindOf(d.att, nullptr); d.cmR = cm; } }
-    if (g_parryImpact && !d.played && (d.resolvedAt || ended)) { if (!d.resolvedAt) nImpactHapLate++; defStreamHap(d, now);
+    if (g_parryImpact && !d.played && (d.resolvedAt || ended)) { if (!d.resolvedAt) nImpactHapLate++; defStreamHap(d, now); gtr::r6::bfxJinDefence(d.got);   /* 0.22.276 the game's own clash effect (and the parry's second one) at Jin's own block / parry / perfect parry */
         // 0.22.272 the turn to the enemy begins here, and only when what the game took is a plain parry (owner: turned "somewhat randomly even when I didn't think I was parrying")
         if (g_pendTurnAtt.load() == d.att) { if (d.got == 10) { parAtt = d.att; parAt = d.resolvedAt ? d.resolvedAt : now; } g_pendTurnAtt = nullptr; } }
     if (g_parryImpact && d.resolvedAt && !d.restamped && d.resolvedAt >= d.first + 250) { d.restamped = true; nImpactRestamp++; const u64 T = d.resolvedAt; u8 *a = d.att;
@@ -13112,7 +13151,8 @@ static void installStrike(bool hooksOk) {
         def(L"enemy_guard_game", L"1"); def(L"enemy_guard_game_anim", L"1"); def(L"enemy_guard_emulate_pct", L"25"); def(L"enemy_stunlock_block", L"1"); g_stunBlock = GetPrivateProfileIntW(L"gotvr", L"enemy_stunlock_block", 1, ini) != 0;   /* 0.22.152 */ def(L"enemy_open_after_parry_ms", L"4000"); g_parOpenMs = (int)fmaxf(0.0f, fminf(20000.0f, f(L"enemy_open_after_parry_ms", 4000.0f))); def(L"enemy_open_after_parry_hits", L"2"); g_parOpenHits = (int)fmaxf(0.0f, fminf(20.0f, f(L"enemy_open_after_parry_hits", 2.0f)));
         def(L"enemy_stunlock_plan_wait_ms", L"200"); g_stunWaitMs = (int)fmaxf(0.0f, fminf(600.0f, f(L"enemy_stunlock_plan_wait_ms", 200.0f))); def(L"enemy_dying_hp_fallback", L"90"); g_dmgFallback = fmaxf(0.0f, f(L"enemy_dying_hp_fallback", 90.0f));
         def(L"block_fx_game_effect", L"1"); def(L"block_fx_enemy_guard_id", L"0xB1B03204BDEF4ED0");   /* 0.22.275 the game's own clash effect when an enemy blocks / parries Jin's attack - saved in the ini with its built-in value */
-        { gtr::r6::g_bfxOn = GetPrivateProfileIntW(L"gotvr", L"block_fx_game_effect", 1, ini) != 0; wchar_t bv[40]; GetPrivateProfileStringW(L"gotvr", L"block_fx_enemy_guard_id", L"0xB1B03204BDEF4ED0", bv, 40, ini); const u64 id = wcstoull(bv, nullptr, 16); gtr::r6::g_bfxGuardId = id ? id : 0xB1B03204BDEF4ED0ull; }
+        { gtr::r6::g_bfxOn = GetPrivateProfileIntW(L"gotvr", L"block_fx_game_effect", 1, ini) != 0; wchar_t bv[40]; GetPrivateProfileStringW(L"gotvr", L"block_fx_enemy_guard_id", L"0xB1B03204BDEF4ED0", bv, 40, ini); const u64 id = wcstoull(bv, nullptr, 16); gtr::r6::g_bfxGuardId = id ? id : 0xB1B03204BDEF4ED0ull;
+          def(L"block_fx_jin_parry_id", L"0x77F4C7FEC50B515C"); GetPrivateProfileStringW(L"gotvr", L"block_fx_jin_parry_id", L"0x77F4C7FEC50B515C", bv, 40, ini); gtr::r6::g_bfxParryId = wcstoull(bv, nullptr, 16); }   /* 0.22.276 the second effect of Jin's parry / perfect parry (0 = off) */
         def(L"enemy_attack_invulnerable", L"1"); g_atkInvuln = GetPrivateProfileIntW(L"gotvr", L"enemy_attack_invulnerable", 1, ini) != 0;   /* 0.22.174 */ def(L"enemy_guard_break_after", L"0"); eg::guardBreakAfter = (int)fmaxf(0.0f, fminf(20.0f, f(L"enemy_guard_break_after", 0.0f)));   /* 0.22.149 */ eg::emuPct = (int)fmaxf(0.0f, fminf(100.0f, f(L"enemy_guard_emulate_pct", 25.0f)));   /* 0.22.42 */ def(L"sword_lunge_mode", L"1"); lungeMode = (int)f(L"sword_lunge_mode", 1.0f) ? 1 : 0;   /* 0.22.42 */ eg::gameGuard = (int)f(L"enemy_guard_game", 1.0f) ? 1 : 0; eg::gameAnim = (int)f(L"enemy_guard_game_anim", 1.0f) ? 1 : 0;   /* 0.22.28 */ def(L"enemy_guard_bypass_pct", L"0"); eg::bypassMigrate(ini);   /* 0.22.29 (owner: "change the guard break chance to zero by default"): the old default 40 migrated once */ eg::bypassPct = (int)fmaxf(0.0f, fminf(100.0f, f(L"enemy_guard_bypass_pct", 0.0f)));   /* 0.19.83 (owner: "a chance to bypass the game's own guard on enemies (40%) - NOT OUR guard") */ def(L"enemy_block_game_record", L"1"); def(L"cbt_rec_lock", L"1"); recLock = (int)f(L"cbt_rec_lock", 1.0f) ? 1 : 0; egRecOn = (int)f(L"enemy_block_game_record", 1.0f) ? 1 : 0;   /* 0.19.82 */ def(L"fx_attack_flash", L"1"); def(L"fx_attack_flash_front_deg", L"20"); if (f(L"fx_attack_flash_v", 0.0f) < 2.0f) { if (f(L"fx_attack_flash_front_deg", 20.0f) == 30.0f) WritePrivateProfileStringW(L"gotvr", L"fx_attack_flash_front_deg", L"20", ini); WritePrivateProfileStringW(L"gotvr", L"fx_attack_flash_v", L"2", ini); }   /* 0.22.52 (owner: "increase the radius for the silver effect to warn you (IE; if enemy is just 20 degrees outside main vision, you are alerted)"): 30 -> 20 deg; the old default (30) is moved once, any other value you set is kept */ gtr::aflash::on = (int)f(L"fx_attack_flash", 1.0f) ? 1 : 0; gtr::aflash::frontDeg = fmaxf(0.0f, fminf(180.0f, f(L"fx_attack_flash_front_deg", 20.0f))); gtr::aflash::gapMs = (u32)fmaxf(0.0f, fminf(10000.0f, f(L"fx_attack_flash_combo_gap_ms", 700.0f))); gtr::aflash::rangeM = fmaxf(1.0f, fminf(60.0f, f(L"fx_attack_flash_range_m", 8.0f))); gtr::aflash::amp = fmaxf(0.0f, fminf(1.0f, f(L"fx_attack_flash_strength", 1.0f))); def(L"enemy_open_after_perfect_ms", L"3000"); eg::ppNoGuardMs = (int)fmaxf(0.0f, fminf(15000.0f, f(L"enemy_open_after_perfect_ms", 3000.0f)));   /* 0.22.43 */ def(L"enemy_guard_roll_after", L"4"); eg::rollAfterGuards = (int)fmaxf(0.0f, fminf(20.0f, f(L"enemy_guard_roll_after", 4.0f))); g_guardAnimBuilt = GetPrivateProfileIntW(L"gotvr", L"enemy_guard_anim_built", 0, ini) ? 1 : 0;   /* 0.22.44 */ g_guardReplay = GetPrivateProfileIntW(L"gotvr", L"enemy_guard_replay", 0, ini) ? 1 : 0;   /* 0.22.45 */
         {   // 0.22.119 the game's own guard decision (gdw, guard.h) - off until the owner turns it on
             def(L"enemy_guard_mode", L"0"); def(L"enemy_guard_range_cm", L"350"); def(L"enemy_guard_deg", L"60"); def(L"enemy_guard_window_ms", L"900"); def(L"enemy_guard_wait_ms", L"0"); def(L"enemy_guard_press_ms", L"60"); def(L"enemy_guard_post_parry_ms", L"4000"); def(L"chain_assassinate_ms", L"3500"); vrin::chainMs = (int)fmaxf(0.0f, fminf(10000.0f, f(L"chain_assassinate_ms", 3500.0f))); vrin::assnOn = f(L"assassinate_y", 1.0f) != 0.0f ? 1 : 0; def(L"assassinate_x", L"1"); vrin::assnX = f(L"assassinate_x", 1.0f) != 0.0f ? 1 : 0; logf("controls: while the game offers an assassination - %s (assassinate_x %d)", vrin::assnX.load() ? "the left X is the assassination (no heal, no wheel) and the left Y its chain (Triangle)" : "the left Y is the assassination, a second tap its chain (as before 0.22.246)", vrin::assnX.load());   /* 0.22.246 */ vrin::assnDoubleMs = (int)fmaxf(0.0f, fminf(1500.0f, f(L"assassinate_double_ms", 450.0f)));   /* 0.22.235 */ def(L"enemy_guard_no_telegraph_hp", L"0");
@@ -13206,6 +13246,9 @@ static void installStrike(bool hooksOk) {
                     const MH_STATUS c = MH_CreateHook(g_base + RVA_STOP, (void *)hStop, (void **)&oStopH); if (c != MH_OK) oStopH = nullptr;
                     logf("R6 (flat): capture ON, replay Ctrl+Alt+Numpad7 ON (timing sequence setter %s) | particle / action event / stop hooks -> %s / %s / %s", pSeq ? "found" : "NOT found", MH_StatusToString(a), MH_StatusToString(b), MH_StatusToString(c)); }
                 else if (g_playFlat) logf("R6 (flat): OFF (a signature failed)");
+                if (!g_playFlat && gtr::r6::g_bfxOn) { static const Sig bi{"prefab instantiate", gtr::r6::RVA_INST, "48 83 EC 28 48 8B 01 FF 90 C0 01 00 00 48 85 C0 74 0C 48 8B 40 50 48 8B"};   /* 0.22.276 VR: sees the game making its own clash / parry effect */
+                    const MH_STATUS m = checkSig(bi) ? MH_CreateHook(g_base + gtr::r6::RVA_INST, (void *)gtr::r6::hInstVr, (void **)&gtr::r6::oInstVr) : MH_ERROR_NOT_EXECUTABLE; gtr::r6::g_bfxVrHook = m == MH_OK;
+                    logf("BLOCK FX (VR): hook on the game's prefab instantiate -> %s (it tells when the game makes its own clash / parry effect)", MH_StatusToString(m)); }
                 // 0.22.28 VR: the enemy's own block reaction for the game-guard block (enemy_guard_game_anim) - the replay's calls only, none of R6's capture hooks
                 if (!g_playFlat && gtr::on && eg::gameGuard && eg::gameAnim) { using namespace gtr::r6;
                     static const Sig v36{"sequence setter", RVA_SEQ, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F9 49 8B F0 48 81 C1"}, v39{"own reaction lookup", RVA_OWNREACT, "89 54 24 10 48 89 4C 24 08 55 53 56 48 8D 6C 24 F0 48 81 EC 10 01 00 00"},
