@@ -10786,7 +10786,11 @@ static void fxDumpTick() { const u64 tn = GetTickCount64(); for (int k = 0; k < 
             if (e.pOk && dj > 300.0f && de > 300.0f) continue;   // far from both: ambient
             const u32 key = (u32)(e.ra ^ ((u64)e.kind << 28)); bool dup = false; for (int q = 0; q < nk; q++) if (seenK[q] == key) dup = true;
             if (!dup && nk < 64) { seenK[nk++] = key; int q = 0; for (; q < nSpc; q++) if (spc[q].key == key && spc[q].data == e.data) break; if (q == nSpc && nSpc < 256) spc[nSpc++] = {key, e.data, e.kind, 0, 0}; if (q < nSpc) (blk ? spc[q].b : spc[q].h)++; }
-            if (nl++ < 60) logf("   %+5lld ms %s %p (arg %d, data %016llx) from rva 0x%llx, owner %p class %d%s", (long long)e.t - (long long)ref, fxKindName(e.kind), (void *)e.obj, e.arg, (unsigned long long)e.data, (unsigned long long)e.ra, (void *)e.own, e.ocls, ps); }
+            if (nl++ < 60) logf("   %+5lld ms %s %p (arg %d, data %016llx) from rva 0x%llx, owner %p class %d%s", (long long)e.t - (long long)ref, fxKindName(e.kind), (void *)e.obj, e.arg, (unsigned long long)e.data, (unsigned long long)e.ra, (void *)e.own, e.ocls, ps);
+              if ((e.kind == 1 || e.kind == 2) && e.obj && !((u64)e.obj & 7) && readable(e.obj, 0x60)) {   /* 0.22.274b the made thing's template, raw: to name the block / parry effect (flat spark diagnostic) */
+                const u64 *q = (const u64 *)e.obj; char tx[260]; int to = 0; tx[0] = 0;
+                for (int j = 0; j < 12 && to < 200; j++) { const u8 *s = (const u8 *)q[j]; if (s && !((u64)s & 0xFFFF000000000000ull) && (u64)s > 0x10000 && readable(s, 24)) { int ok = 0; while (ok < 24 && s[ok] >= 0x20 && s[ok] < 0x7F) ok++; if (ok >= 5) to += snprintf(tx + to, sizeof tx - (size_t)to, " [+0x%x -> \"%.*s\"]", j * 8, ok, (const char *)s); } }
+                logf("        template raw: %016llx %016llx %016llx %016llx | %016llx %016llx %016llx %016llx | %016llx %016llx %016llx %016llx%s", (unsigned long long)q[0], (unsigned long long)q[1], (unsigned long long)q[2], (unsigned long long)q[3], (unsigned long long)q[4], (unsigned long long)q[5], (unsigned long long)q[6], (unsigned long long)q[7], (unsigned long long)q[8], (unsigned long long)q[9], (unsigned long long)q[10], (unsigned long long)q[11], tx); } }
         if (nSpB >= 2) { char b[900]; int o = snprintf(b, sizeof b, "SPARK2 STATS (%d blocks / parries, %d hits): in most blocks, few hits:", nSpB, nSpH); int shown = 0;
             for (int q = 0; q < nSpc && o < 860; q++) { const SparkC &c = spc[q]; if (c.b * 3 < nSpB * 2 || c.h * 100 > (nSpH ? nSpH : 1) * 34) continue; shown++; o += snprintf(b + o, sizeof b - (size_t)o, " [%s rva 0x%x data %016llx: blocks %d, hits %d]", fxKindName(c.kind), c.key & 0x0FFFFFFF, (unsigned long long)c.data, c.b, c.h); }
             logf("%s%s", b, shown ? "" : " none yet"); } } }
@@ -23362,7 +23366,9 @@ static int psVarCur() {   // 0.22.273 what the right render does with the partic
     // listed in are made by the simulation for the camera it runs with, so with one simulation a pair the right eye had the left eye's (the burning man's dark body; the
     // fire light on the sand cut off along a staircase, 17 Nov simulator). 0.22.273's stereo_sf_particles_skin (the whole step only in ticks with a skinned emitter) is gone.
     // research value 3 = one simulation a pair (as 0.22.235 - 0.22.273 without the skin switch)
-    if (v == 3) v = 0; else if (v == 0 && g_psPerEye.load(std::memory_order_relaxed)) v = 2;
+    // 0.22.274b only in VR play: flat play (play_mode flat) keeps one step - there the second half's own step took 23 ms a run and 5.5 s a run from the first parry on
+    // (owner's flat fight, 17 Nov: "the game froze when I tried to parry"; Z0 step 38 took 5468 / 5563 / 5578 ms)
+    if (v == 3) v = 0; else if (v == 0 && g_psPerEye.load(std::memory_order_relaxed) && !g_playFlat && g_cfg.xr == 4) v = 2;
     return v0 = v; }   /* 2 / 3 (the step without its simulation dispatch) froze the game on the simulator, 16 Nov (the next dispatch waits for ever for the jobs 59F640 started twice) - not offered any more */
 static void runPrep() {   // game thread, the right eye, right after its FrameBegin, clock frozen
     const bool frozenBranch = *(volatile float *)(g_base + 0x1489E18) != 0.0f;
@@ -23560,7 +23566,10 @@ static void secondHalf() {
             if (pv == 7) ((F1)G(0x74F1F0))(pm);
             if (pv == 7 || pv == 8) { ((F1q)G(0x9A1BD0))(pm + 0x4A0, (u64)ctx()); ((F1q)G(0x9A1BD0))(pm + 0x508, (u64)ctx()); g_psConstN.fetch_add(1, std::memory_order_relaxed); }
             if (pv == 4 || pv == 6) ((F1)G(0x74F1F0))(pm);   /* research: the particle constants of this render */ }
-        else { u8 *pm2 = G(0x34873D0); const int i0 = *(volatile int *)(pm2 + 0x28); g_psNoDispatch = pv == 9 ? 1 : 0; Z0S(38, ((F1q)G(0x74E4F0))(pm2, ctx())); g_psNoDispatch = 0;
+        else { u8 *pm2 = G(0x34873D0); const int i0 = *(volatile int *)(pm2 + 0x28); g_psNoDispatch = pv == 9 ? 1 : 0; const u64 ps0 = GetTickCount64(); Z0S(38, ((F1q)G(0x74E4F0))(pm2, ctx())); g_psNoDispatch = 0;
+            // 0.22.274b a guard, not a fix: a right render's particle step that takes 400 ms or more turns the per-eye step off for the rest of the session (one simulation a pair
+            // again, as 0.22.235 - 0.22.273) and says so in the log
+            { const u64 psMs = GetTickCount64() - ps0; if (pv == 2 && psMs >= 400 && g_psPerEye.exchange(0)) logf("PARTICLES PER EYE: the right render's particle step took %llu ms - stereo_sf_particles_per_eye is OFF for the rest of this session (one simulation a pair)", (unsigned long long)psMs); }
             // research psvar 2: the right render's step ran from the left render's result with no time passing - its lights and tile lists are this eye's - and wrote the other
             // buffer of the pair (every particle's place-before = its place now). Exchanging the two buffer objects (0x28 bytes each at +0x30 / +0x58) leaves the engine's own
             // bookkeeping as it is and makes its current buffer the left render's again: this frame's simulation with the real place-before, for this eye's draws and the next step
