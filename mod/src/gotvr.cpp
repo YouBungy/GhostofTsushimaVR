@@ -1214,6 +1214,7 @@ typedef void (*FnClock)(float *); static FnClock oClock;
 typedef void (*FnCamT)(u8 *); static FnCamT oCamT;
 static std::atomic<int> g_camEye{-1};   // xr=4: eye whose camera CAM-A currently holds (set at Cam_TemporalUpdate)
 namespace taa { static void sameEyeRun(u8 *cam); static void afterNormalRun(u8 *cam); static bool chainWanted(); }
+namespace psKeep { std::atomic<u64> nKept{0}, nSkip{0}; }   // 0.22.277 (counters of the psKeep research below)
 
 static void rigidFill(int e, const u8 *cam, rigid::Set &out);   /* 0.22.77 */
 namespace cap { static void onVel(u8 *aa, u8 *ctx, u8 *cam); static void swingSeen(); }
@@ -3464,7 +3465,7 @@ static u64 h(u8 *mgr, u64 a, u64 b, u64 c) {
             if (L.n || R.n) logf("   PSYS SIM/5s: left calls %llu - emitter records %d..%d (mean %.1f), list %.1f, systems %.1f, buffer index mask %u, step %.4f | right calls %llu - emitter records %d..%d (mean %.1f), list %.1f, systems %.1f, buffer index mask %u, step %.4f",
                 (unsigned long long)L.n, L.n ? L.recMin : 0, L.recMax, L.n ? (double)L.rec / L.n : 0.0, L.n ? (double)L.l1 / L.n : 0.0, L.n ? (double)L.sys / L.n : 0.0, L.idx, L.dt,
                 (unsigned long long)R.n, R.n ? R.recMin : 0, R.recMax, R.n ? (double)R.rec / R.n : 0.0, R.n ? (double)R.l1 / R.n : 0.0, R.n ? (double)R.sys / R.n : 0.0, R.idx, R.dt);
-            if (g_psOnce.load() || g_psOnceN.load()) logf("   PSYS ONCE: stereo_sf_particles_once %d - right renders that left the particle step out so far %llu | stereo_sf_particles_per_eye %d - right renders that ran it and exchanged the buffers %llu", g_psOnce.load(), (unsigned long long)g_psOnceN.load(), g_psPerEye.load(), (unsigned long long)g_psSwapN.load()); if (g_psDtResN.load()) logf("   PSYS DT (research psvar 10 / 11): right renders whose particle step had a time step - a thousandth of the tick's %llu, the tick's own %llu", (unsigned long long)g_psDt10N.load(), (unsigned long long)(g_psDtResN.load() - g_psDt10N.load())); acc[0] = Acc{}; acc[1] = Acc{}; psysReport(); } }
+            if (g_psOnce.load() || g_psOnceN.load()) logf("   PSYS ONCE: stereo_sf_particles_once %d - right renders that left the particle step out so far %llu | stereo_sf_particles_per_eye %d - right renders that ran it and exchanged the buffers %llu | kept the left simulation (psvar 12) %llu, not kept %llu", g_psOnce.load(), (unsigned long long)g_psOnceN.load(), g_psPerEye.load(), (unsigned long long)g_psSwapN.load(), (unsigned long long)psKeep::nKept.load(), (unsigned long long)psKeep::nSkip.load()); if (g_psDtResN.load()) logf("   PSYS DT (research psvar 10 / 11): right renders whose particle step had a time step - a thousandth of the tick's %llu, the tick's own %llu", (unsigned long long)g_psDt10N.load(), (unsigned long long)(g_psDtResN.load() - g_psDt10N.load())); acc[0] = Acc{}; acc[1] = Acc{}; psysReport(); } }
     if (g_psNoDispatch.load(std::memory_order_relaxed) && g_zPhase.load(std::memory_order_relaxed) == 1 && mgr == g_base + 0x34873D0) { ((void (*)(u8 *))(g_base + 0x5A0D10))(g_base + 0x1EBD2C0); g_psNoDispatchN.fetch_add(1, std::memory_order_relaxed); return 0; }   /* 0.22.274 research psvar 9: the right render's step without its simulation - only the wait for the skinned emitters' jobs the step started (the list is emptied there) */
     return o(mgr, a, b, c); }
 static void install() {
@@ -20601,12 +20602,12 @@ static void save(const char *kind, int num, int eye, u32 f0, u32 f1, u32 f2) {
 // rain is drawn. Per eye image, every pixel of the 384 x 384 grid that is brighter than its neighbours 8 pixels left and right by 6 / 255 and was
 // not in this eye's image before counts once; flash\rainmap<N>-L.bmp / -R.bmp hold the counts (white = 15 % of the images), -Lmean / -Rmean the
 // mean picture. Read-only; it uses the pictures the flash watch already copies (3 images late, so their GPU copy is done).
-static std::atomic<u64> rainMapUntil{0}; static int rainMapNo = 0, rainMapN[2] = {0, 0}; static std::vector<uint16_t> rainCnt[2]; static std::vector<u8> rainPrev[2]; static std::vector<u32> rainSum[2];
+static std::atomic<u64> rainMapUntil{0}; static int rainMapNo = 0, rainMapN[2] = {0, 0}; static u64 rainStreak[2] = {0, 0}; static std::vector<uint16_t> rainCnt[2]; static std::vector<u8> rainPrev[2]; static std::vector<u32> rainSum[2];
 static void rainMapWrite() { wchar_t dir[MAX_PATH]; swprintf(dir, MAX_PATH, L"%ls\\flash", g_dir); CreateDirectoryW(dir, nullptr); std::vector<u8> img((size_t)N * N * 3);
     for (int e = 0; e < 2; e++) for (int kind = 0; kind < 2; kind++) { if (rainMapN[e] < 2 || rainCnt[e].size() != (size_t)N * N) continue; const float full = 0.15f * (float)rainMapN[e];
         for (size_t k = 0; k < (size_t)N * N; k++) { const float v = kind ? (float)rainSum[e][k] / (float)rainMapN[e] : 255.0f * (float)rainCnt[e][k] / full; const u8 g = (u8)(v > 255.0f ? 255.0f : v); img[k * 3] = img[k * 3 + 1] = img[k * 3 + 2] = g; }
         wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%ls\\rainmap%02d-%hs%hs.bmp", dir, rainMapNo, e ? "R" : "L", kind ? "mean" : ""); if (FILE *f = _wfopen(path, L"wb")) { u8 hd[54] = {'B', 'M'}; const u32 isz = (u32)N * N * 3, fsz = 54 + isz; memcpy(hd + 2, &fsz, 4); u32 v = 54; memcpy(hd + 10, &v, 4); v = 40; memcpy(hd + 14, &v, 4); int32_t ww = N, hh = -(int32_t)N; memcpy(hd + 18, &ww, 4); memcpy(hd + 22, &hh, 4); uint16_t pl = 1, bpp = 24; memcpy(hd + 26, &pl, 2); memcpy(hd + 28, &bpp, 2); memcpy(hd + 34, &isz, 4); fwrite(hd, 1, 54, f); fwrite(img.data(), 1, img.size(), f); fclose(f); } }
-    logf("RAIN MAP %02d: written to flash\\rainmap%02d-L.bmp / -R.bmp (+ -Lmean / -Rmean) from %d left and %d right images", rainMapNo, rainMapNo, rainMapN[0], rainMapN[1]); }
+    logf("RAIN MAP %02d: written to flash\\rainmap%02d-L.bmp / -R.bmp (+ -Lmean / -Rmean) from %d left and %d right images | thin red horizontal streaks per 100 images: left %.1f right %.1f (%llu / %llu)", rainMapNo, rainMapNo, rainMapN[0], rainMapN[1], rainMapN[0] ? 100.0 * (double)rainStreak[0] / rainMapN[0] : 0.0, rainMapN[1] ? 100.0 * (double)rainStreak[1] / rainMapN[1] : 0.0, (unsigned long long)rainStreak[0], (unsigned long long)rainStreak[1]); rainStreak[0] = rainStreak[1] = 0; }
 static void rainMapFeed(int eye, Slot &sl) { const u64 until = rainMapUntil.load(std::memory_order_relaxed); if (!until) return;
     if (GetTickCount64() >= until) { if (eye == 0) { rainMapUntil = 0; rainMapWrite(); } return; }
     if (!sl.have || !sl.map || sl.pin.load() || !w || !pitch) return;
@@ -20616,6 +20617,13 @@ static void rainMapFeed(int eye, Slot &sl) { const u64 until = rainMapUntil.load
         for (int x = 0; x < N; x++) { int xx = (int)(((float)x + 0.5f) * (float)w / (float)N); if (xx < 8) xx = 8; if (xx > (int)w - 9) xx = (int)w - 9;
             const int v = ui::px8(row + (u64)xx * 4, ten, 1), a = ui::px8(row + (u64)(xx - 8) * 4, ten, 1), b = ui::px8(row + (u64)(xx + 8) * 4, ten, 1); const u8 hot = (2 * v - a - b) > 12 ? 1 : 0;
             if (hot && !pv[x] && !first) c[x]++; pv[x] = hot; sm[x] += (u32)v; } }
+    {   // 0.22.277 research: thin horizontal red streaks (the right eye's ember streaks) - runs of 4+ samples (~25 px) redder than the rows 1 above / below
+        const int rc = bgra ? 2 : 0, bc = bgra ? 0 : 2; auto rg = [&](const u8 *row, int xx) { const int r = ui::px8(row + (u64)xx * 4, ten, rc), g = ui::px8(row + (u64)xx * 4, ten, 1), b = ui::px8(row + (u64)xx * 4, ten, bc); return (r > 60 && r - g > 22 && r - b > 22) ? r - g : -999; };
+        for (int y = 1; y + 1 < N; y++) { const u8 *row = sl.map + (u64)y * pitch, *ra = row - pitch, *rb2 = row + pitch; int run = 0;
+            for (int x = 0; x < N; x++) { int xx = (int)(((float)x + 0.5f) * (float)w / (float)N); if (xx > (int)w - 1) xx = (int)w - 1;
+                const int d = rg(row, xx); const bool thin = d > -999 && d - std::max(std::max(rg(ra, xx), 0), std::max(rg(rb2, xx), 0)) > 12;
+                if (thin) run++; else { if (run >= 4) rainStreak[eye]++; run = 0; } }
+            if (run >= 4) rainStreak[eye]++; } }
     rainMapN[eye]++; }
 // 0.22.234 RESEARCH (near.txt leafmap <seconds>, with picband on a band ABOVE the red maple's crown): the red falling leaves in each eye's band. A pixel is
 // "red" when its red is 8 / 255 or more above the mean of green and blue; it is "new" when it was not red in this eye's image before (a leaf that moved).
@@ -23101,7 +23109,7 @@ static void fileTick(const wchar_t *dir) {   // GoTVR\near.txt (simulator A/B, n
         if (!strcmp(k, "pprep")) { g_psPrep = atoi(v) & 7; logf("NEAR: pprep %d - the right render's particle preparation: %s%s", g_psPrep.load(), (g_psPrep.load() & 1) ? "left out" : (g_psPrep.load() & 2) ? "run with the tick's own particle time step" : "run with a zero step (as before)", (g_psPrep.load() & 4) ? "; the 0x65A4C0 preparation left out" : ""); continue; }   // 0.22.230
         if (!strcmp(k, "psstep")) { g_psStepMask = strtoull(v, nullptr, 16); logf("NEAR: psstep 0x%llx - these steps of the right render get the tick's own particle time step", (unsigned long long)g_psStepMask.load()); continue; }   // 0.22.230
         if (!strcmp(k, "psdt")) { const int m = atoi(v); g_psDt = m < 0 ? 0 : m > 2 ? 2 : m; logf("NEAR: psdt %d - the particle constants' time step in the right render: %s", g_psDt.load(), g_psDt.load() == 1 ? "the tick's own" : g_psDt.load() == 2 ? "half the tick's step in both renders" : "zero (as before)"); continue; }   // 0.22.230
-        if (!strcmp(k, "rainmap")) { const int sec = std::max(1, std::min(60, atoi(v))); const u64 t = GetTickCount64(); for (int e = 0; e < 2; e++) { pub::pic::rainCnt[e].clear(); pub::pic::rainMapN[e] = 0; } pub::pic::rainMapNo++; g_flashArmUntil = t + (u64)sec * 1000 + 3000; pub::pic::rainMapUntil = t + (u64)sec * 1000; logf("RAIN MAP %02d: counting where streaks appear in each eye for %d s (research)", pub::pic::rainMapNo, sec); continue; }
+        if (!strcmp(k, "rainmap")) { const int sec = std::max(1, std::min(60, atoi(v))); const u64 t = GetTickCount64(); for (int e = 0; e < 2; e++) { pub::pic::rainCnt[e].clear(); pub::pic::rainMapN[e] = 0; pub::pic::rainStreak[e] = 0; } pub::pic::rainMapNo++; g_flashArmUntil = t + (u64)sec * 1000 + 3000; pub::pic::rainMapUntil = t + (u64)sec * 1000; logf("RAIN MAP %02d: counting where streaks appear in each eye for %d s (research)", pub::pic::rainMapNo, sec); continue; }
         if (!strcmp(k, "picband")) { const int y = atoi(v); pub::pic::bandY = y < 0 ? -1 : y; logf("NEAR: picband %d - the flash pictures hold %s (research)", y, y < 0 ? "384 rows spread over the image (as before)" : "384 neighbouring rows from this one on, written at full width"); continue; }   // 0.22.234
         if (!strcmp(k, "leafmap")) { const int sec = std::max(1, std::min(120, atoi(v))); const u64 t = GetTickCount64(); for (int e = 0; e < 2; e++) { pub::pic::leafPrev[e].clear(); pub::pic::leafCnt[e].clear(); pub::pic::leafN[e] = 0; pub::pic::leafSky[e] = pub::pic::leafChg[e] = 0; } pub::pic::leafW = 0; pub::pic::leafNo++; g_flashArmUntil = t + (u64)sec * 1000 + 3000; pub::pic::leafUntil = t + (u64)sec * 1000; logf("LEAF MAP %02d: counting the red falling leaves in each eye's band for %d s (research; picband %d)", pub::pic::leafNo, sec, pub::pic::bandY.load()); continue; }   // 0.22.234
         if (!strcmp(k, "fullpic")) { pub::pic::fullCut = 0; pub::pic::fullHave[0] = pub::pic::fullHave[1] = false; pub::pic::fullReq = 1; logf("NEAR: fullpic - both eyes' whole images of the next pair go to flash\\full*.bmp (research, read-only)"); continue; }   /* 0.22.274 */
@@ -23523,7 +23531,7 @@ static bool psOnceOn() {   // 0.22.235 stereo_sf_particles_once in effect: the s
 static int psVarCur() {   // 0.22.273 what the right render does with the particle step this tick: 0 leaves it out (stereo_sf_particles_once), 1 runs it whole (stereo_sf_particles_skin: the tick has a skinned model to emit from; or research psvar 1), 4 / 5 research
     static u32 f0 = ~0u; static int v0 = 0; const u32 f = *(volatile u32 *)(g_base + 0x19F1A50); if (f == f0) return v0; f0 = f; int v = g_psVar.load(std::memory_order_relaxed);
     if (v < 0) { const u32 c = g_cutVarF.load(std::memory_order_relaxed); const u32 k = c ? f - c : 0xFFFFu; v = k >= 6 && k < 126 ? g_psCyc[(k - 6) / 30].load(std::memory_order_relaxed) : 0; }   /* 0.22.274 four windows of 30 frames (was 5 / 4 / 1 at 8-17 / 18-29 / 30-39) */
-    v = v == 1 || v == 2 || v == 3 || v == 4 || v == 5 || v == 6 || v == 7 || v == 8 || v == 9 || v == 10 || v == 11 ? v : 0;   /* 0.22.277 research 10 / 11: the per-eye step (2) with the right step's particle time step a thousandth of the tick's / the tick's own (the cause of the right eye's streaks: its zero time step, or not) */   /* 7 research: the particle constants of this render AND their upload (0x9A1BD0 x 2, as the dispatch begins with); 8: the upload alone (control) */
+    v = v == 1 || v == 2 || v == 3 || v == 4 || v == 5 || v == 6 || v == 7 || v == 8 || v == 9 || v == 10 || v == 11 || v == 12 ? v : 0;   /* 0.22.277 research 10 / 11: the per-eye step (2) with the right step's particle time step a thousandth of the tick's / the tick's own (the cause of the right eye's streaks: its zero time step, or not) */   /* 7 research: the particle constants of this render AND their upload (0x9A1BD0 x 2, as the dispatch begins with); 8: the upload alone (control) */
        /* 6: joint matrices + constants; 9: the whole step with the dispatch replaced by its job wait */
     // 0.22.274 stereo_sf_particles_per_eye (1): the right render runs the particle step itself (variant 2 below) - the lights a fire casts and the screen tiles they are
     // listed in are made by the simulation for the camera it runs with, so with one simulation a pair the right eye had the left eye's (the burning man's dark body; the
@@ -23531,7 +23539,7 @@ static int psVarCur() {   // 0.22.273 what the right render does with the partic
     // research value 3 = one simulation a pair (as 0.22.235 - 0.22.273 without the skin switch)
     // 0.22.274b only in VR play: flat play (play_mode flat) keeps one step - there the second half's own step took 23 ms a run and 5.5 s a run from the first parry on
     // (owner's flat fight, 17 Nov: "the game froze when I tried to parry"; Z0 step 38 took 5468 / 5563 / 5578 ms)
-    if (v == 3) v = 0; else if (v == 0 && g_psPerEye.load(std::memory_order_relaxed) && !g_playFlat && g_cfg.xr == 4) v = 2;
+    if (v == 3) v = 0; else if (v == 0 && g_psPerEye.load(std::memory_order_relaxed) && !g_playFlat && g_cfg.xr == 4) v = 2;   /* 0.22.277: psKeep (research psvar 12) is NOT the default - with it on from a save load the simulator hung the GPU (DXGI_ERROR_DEVICE_HUNG, 17 Nov 18:07) and once went black */
     return v0 = v; }   /* 2 / 3 (the step without its simulation dispatch) froze the game on the simulator, 16 Nov (the next dispatch waits for ever for the jobs 59F640 started twice) - not offered any more */
 static void runPrep() {   // game thread, the right eye, right after its FrameBegin, clock frozen
     const bool frozenBranch = *(volatile float *)(g_base + 0x1489E18) != 0.0f;
@@ -23573,6 +23581,46 @@ static inline u8 *G(u32 r) { return g_base + r; }
 static inline u64 ctx() { return *(volatile u64 *)G(0x1A13DC0); }
 static inline int alloc_() { return *(volatile int *)(G(0x1A0AB50) + 0x2B5C60); }
 static inline int done_() { return *(volatile int *)(G(0x1A0AB50) + 0x2B5C64); }
+// 0.22.277 research psvar 12 (NOT the default: a GPU hang on a save load, a black screen once - the copy's state changes are not right yet) - the right eye's streaks / white boxes (owner, headset 17 Nov). Cause (simulator 17 Nov,
+// streak counter of thin red horizontal runs, right / left over 14 s of head turning: one simulation a pair 1.35 - 1.46, 0.22.274's exchange 2.4 - 3.1, the step
+// without the exchange 1.9; zoomed: spark sprites stretched along a wrong place-before): the right render's step wrote its output over the buffer that held the
+// left simulation's place-before, and the exchange of the two buffer records could not bring that data back. Now (1.58 / 1.59; right-eye fire light as with the
+// exchange): the right render's particle step runs as the per-eye step does (its lights and tiles), but first the
+// buffer it will write - the left simulation's "place before" (Particle Out [manager +0x28], a struct at +0x30 + n * 0x28 whose first qword is the engine's
+// resource record) - is copied to a private buffer on this render's command list, and afterwards copied back; the manager's ping-pong index (+0x28),
+// output index (+0x80) and the per-index offsets (+0xA8/+0xAC, +0x110/+0x114, +0x158) are put back to the left render's. So the right eye draws exactly the
+// left simulation (its places now AND before - the stretch of a spark), with the lights and screen tiles of its own step.
+namespace psKeep {
+static ID3D12Resource *scratch = nullptr; static u64 scratchW = 0; static u8 *rec = nullptr; static ID3D12Resource *res = nullptr; static int f[8]; static bool ok = false;
+static int told = 0;
+static bool before(u8 *pm, u8 *ctx) { ok = false; if (!ctx || !readable(pm, 0x200)) { ::psKeep::nSkip++; return false; }
+    if (*(volatile u8 *)(g_base + 0x149B0F4) == 0) { ::psKeep::nSkip++; if (told++ < 3) logf("PSKEEP: the particle simulation runs on the async compute queue (0x149B0F4 = 0) - not kept"); return false; }
+    const int i0 = *(int *)(pm + 0x28) & 1; rec = *(u8 **)(pm + 0x30 + (u64)i0 * 0x28); res = rec ? taa::nativeRec(rec) : nullptr;
+    ID3D12GraphicsCommandList *gl = taa::listOf(ctx);
+    if (!res && rec && gl && readable(rec, 0x80)) {   // the buffer's record is not laid out like a texture's: find the native resource by its vtable and size
+        static ID3D12Resource *ref = nullptr; static int at = -1, via = 0;
+        if (!ref) { ID3D12Device *dv = nullptr; if (SUCCEEDED(gl->GetDevice(IID_PPV_ARGS(&dv))) && dv) { D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC b{}; b.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; b.Width = 256; b.Height = 1; b.DepthOrArraySize = 1; b.MipLevels = 1; b.SampleDesc.Count = 1; b.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; if (FAILED(dv->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &b, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&ref)))) ref = nullptr; dv->Release(); } }
+        void *vt = ref ? *(void **)ref : nullptr;
+        auto isRes = [&](u8 *q) -> ID3D12Resource * { if (!vt || !q || ((u64)q & 7) || !readable(q, 8) || *(void **)q != vt) return nullptr; ID3D12Resource *r = (ID3D12Resource *)q; const D3D12_RESOURCE_DESC dd = r->GetDesc(); return dd.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER && dd.Width >= 0x60ull * 0x20000 ? r : nullptr; };
+        if (at >= 0) { u8 *q = *(u8 **)(rec + at); res = via ? (q && readable(q + 8, 8) ? isRes(*(u8 **)(q + 8)) : nullptr) : isRes(q); }
+        else for (int o = 0; o < 0x80 && !res; o += 8) { u8 *q = *(u8 **)(rec + o); if ((res = isRes(q))) { at = o; via = 0; } else if (q && !((u64)q & 7) && readable(q, 0x10) && (res = isRes(*(u8 **)(q + 8)))) { at = o; via = 1; } }
+        if (res && told < 3) { told++; logf("PSKEEP: Particle Out's native buffer found at record +0x%X%s", at, via ? " -> +8" : ""); } } if (!res || !gl) { ::psKeep::nSkip++; if (told++ < 3) logf("PSKEEP: no buffer (record %p, resource %p, list %p) - not kept", (void *)rec, (void *)res, (void *)gl); return false; }
+    const D3D12_RESOURCE_DESC d = res->GetDesc(); if (d.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) { ::psKeep::nSkip++; if (told++ < 3) logf("PSKEEP: Particle Out is not a buffer (dimension %d) - not kept", (int)d.Dimension); return false; }
+    if (!scratch || scratchW != d.Width) { if (scratch) { taa::bury(scratch); scratch = nullptr; } ID3D12Device *dv = nullptr; if (FAILED(res->GetDevice(IID_PPV_ARGS(&dv))) || !dv) { ::psKeep::nSkip++; return false; }
+        D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC b{}; b.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; b.Width = d.Width; b.Height = 1; b.DepthOrArraySize = 1; b.MipLevels = 1; b.SampleDesc.Count = 1; b.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        const HRESULT h = dv->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &b, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&scratch)); dv->Release();
+        if (FAILED(h)) { scratch = nullptr; ::psKeep::nSkip++; logf("PSKEEP: private buffer of %llu bytes failed 0x%08x", (unsigned long long)d.Width, (unsigned)h); return false; }
+        scratchW = d.Width; logf("PSKEEP: the left simulation's place-before buffer (%llu bytes) is kept across the right render's particle step", (unsigned long long)d.Width); }
+    f[0] = *(int *)(pm + 0x28); f[1] = *(int *)(pm + 0x80); f[2] = *(int *)(pm + 0xA8); f[3] = *(int *)(pm + 0xAC); f[4] = *(int *)(pm + 0x110); f[5] = *(int *)(pm + 0x114); f[6] = *(int *)(pm + 0x158);
+    ((void (*)(u8 *, u8 *, int))(g_base + 0x4FDB50))(ctx, rec, D3D12_RESOURCE_STATE_COPY_SOURCE); ((void (*)(u8 *))(g_base + RVA_CTX_FLUSHBARRIERS))(ctx);
+    shadow_history::transition(gl, scratch, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST); gl->CopyResource(scratch, res); shadow_history::transition(gl, scratch, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    ok = true; return true; }
+static void after(u8 *pm, u8 *ctx) { if (!ok) return; ok = false; ID3D12GraphicsCommandList *gl = taa::listOf(ctx); if (!gl) return;
+    ((void (*)(u8 *, u8 *, int))(g_base + 0x4FDB50))(ctx, rec, D3D12_RESOURCE_STATE_COPY_DEST); ((void (*)(u8 *))(g_base + RVA_CTX_FLUSHBARRIERS))(ctx);
+    gl->CopyResource(res, scratch); shadow_history::transition(gl, scratch, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+    *(int *)(pm + 0x28) = f[0]; *(int *)(pm + 0x80) = f[1]; *(int *)(pm + 0xA8) = f[2]; *(int *)(pm + 0xAC) = f[3]; *(int *)(pm + 0x110) = f[4]; *(int *)(pm + 0x114) = f[5]; *(int *)(pm + 0x158) = f[6];
+    ::psKeep::nKept++; }
+}
 #define Z0S(n, call) do { if (((skipMask | g_zSkipLive.load(std::memory_order_relaxed)) >> (n)) & 1ull) break; const u64 t0_ = GetTickCount64(); LARGE_INTEGER q0_, q1_; QueryPerformanceCounter(&q0_); g_crumb = 9000 + (n); g_crumbAt = t0_; const bool vs_ = (n) == 36 && g_viewStep.load(std::memory_order_relaxed) != 0, ps_ = vs_ || ((g_psStepMask.load(std::memory_order_relaxed) >> (n)) & 1ull) != 0, pz_ = ((g_psZeroMask.load(std::memory_order_relaxed) >> (n)) & 1ull) != 0; float *ck_ = (float *)(g_base + 0x1489DF0); const float k18_ = ck_[18]; if (pz_) ck_[18] = 0.0f; else if (ps_) { ck_[18] = g_psTickDt; if (vs_) g_viewStepN.fetch_add(1, std::memory_order_relaxed); } call; if (ps_ || pz_) ck_[18] = k18_; QueryPerformanceCounter(&q1_); stepUs[n] += (u64)(q1_.QuadPart - q0_.QuadPart); stepN[n]++; const u32 ms_ = (u32)(GetTickCount64() - t0_); \
     if (ms_ > maxMs[n]) { maxMs[n] = ms_; if (ms_ > 50) { logf("Z0 step %d took %u ms", n, ms_); logflush(); } } } while (0)
 // 0.21.7 history stamps (owner: more pop-in with the second render on, distant objects noisier). Static RE: the temporal passes keep a "last frame
@@ -23724,16 +23772,18 @@ static void secondHalf() {
     // makes the right eye's "before" this frame's own places: a moving leaf has no motion of its own there and the upscaler fades it (simulator 15 Nov: the
     // leaf sharp in the left image, a faint smear in the right). With the switch the right render leaves the step out - one simulation a frame, both eyes draw
     // it - after the wait for the manager's job the step begins with (left out alone, zskip bit 38, the job crashed at 0x751F97).
-    {   int pv = psVarCur(); if (psOnceOn() && pv != 1 && pv != 2 && pv != 9 && pv != 10 && pv != 11) { u8 *pm = G(0x34873D0); typedef void (*FW)(u8 *, u8 *, int); g_crumb = 9038; ((FW)G(0x5773B0))(G(0x1EBAE48), pm + 0x2C0, 0); *(int *)(pm + 0x2D0) = -1; *(u64 *)(pm + 0x2C0) = 0; *(int *)(pm + 0x2C8) = 0; g_psOnceN.fetch_add(1, std::memory_order_relaxed);
+    {   int pv = psVarCur(); if (psOnceOn() && pv != 1 && pv != 2 && pv != 9 && pv != 10 && pv != 11 && pv != 12) { u8 *pm = G(0x34873D0); typedef void (*FW)(u8 *, u8 *, int); g_crumb = 9038; ((FW)G(0x5773B0))(G(0x1EBAE48), pm + 0x2C0, 0); *(int *)(pm + 0x2D0) = -1; *(u64 *)(pm + 0x2C0) = 0; *(int *)(pm + 0x2C8) = 0; g_psOnceN.fetch_add(1, std::memory_order_relaxed);
             if (pv == 5 || pv == 6) { g_crumb = 9038; g_crumbAt = GetTickCount64(); ((F1)G(0x752A10))(pm); { static u64 la = 0; const u64 tn = GetTickCount64(); if (tn - la >= 500) { la = tn; logf("PSVAR %d: the right render listed %d skinned model(s) to emit from", pv, *(const int *)(G(0x1EBD2C0) + 0x20378)); } } ((F1)G(0x59F640))(G(0x1EBD2C0)); ((F1)G(0x5A0D10))(G(0x1EBD2C0)); g_psSkinN.fetch_add(1, std::memory_order_relaxed); }   /* research: the skinned emitters' joint matrices again, for this eye's camera */
             if (pv == 7) ((F1)G(0x74F1F0))(pm);
             if (pv == 7 || pv == 8) { ((F1q)G(0x9A1BD0))(pm + 0x4A0, (u64)ctx()); ((F1q)G(0x9A1BD0))(pm + 0x508, (u64)ctx()); g_psConstN.fetch_add(1, std::memory_order_relaxed); }
             if (pv == 4 || pv == 6) ((F1)G(0x74F1F0))(pm);   /* research: the particle constants of this render */ }
         else { u8 *pm2 = G(0x34873D0); const int i0 = *(volatile int *)(pm2 + 0x28); g_psNoDispatch = pv == 9 ? 1 : 0; const u64 ps0 = GetTickCount64(); const float c18 = c[18]; if (pv == 10) c[18] = sv[18] * 0.001f; else if (pv == 11) c[18] = sv[18];   /* 0.22.277 research 10 / 11 */
-            Z0S(38, ((F1q)G(0x74E4F0))(pm2, ctx())); g_psNoDispatch = 0; c[18] = c18; if (pv >= 10) { g_psDtResN.fetch_add(1, std::memory_order_relaxed); if (pv == 10) g_psDt10N.fetch_add(1, std::memory_order_relaxed); } if (pv >= 10) pv = 2;   /* then as the per-eye step: the exchange below */
+            const bool keep = pv == 12 && psKeep::before(pm2, (u8 *)ctx());
+            Z0S(38, ((F1q)G(0x74E4F0))(pm2, ctx())); g_psNoDispatch = 0; c[18] = c18;
+            if (keep) { psKeep::after(pm2, (u8 *)ctx()); pv = -12; }   /* not exchanged below */ if (pv >= 10) { g_psDtResN.fetch_add(1, std::memory_order_relaxed); if (pv == 10) g_psDt10N.fetch_add(1, std::memory_order_relaxed); } if (pv >= 10) pv = 2;   /* then as the per-eye step: the exchange below */
             // 0.22.274b a guard, not a fix: a right render's particle step that takes 400 ms or more turns the per-eye step off for the rest of the session (one simulation a pair
             // again, as 0.22.235 - 0.22.273) and says so in the log
-            { const u64 psMs = GetTickCount64() - ps0; if (pv == 2 && psMs >= 400 && g_psPerEye.exchange(0)) logf("PARTICLES PER EYE: the right render's particle step took %llu ms - stereo_sf_particles_per_eye is OFF for the rest of this session (one simulation a pair)", (unsigned long long)psMs); }
+            { const u64 psMs = GetTickCount64() - ps0; if ((pv == 2 || pv == -12) && psMs >= 400 && g_psPerEye.exchange(0)) logf("PARTICLES PER EYE: the right render's particle step took %llu ms - stereo_sf_particles_per_eye is OFF for the rest of this session (one simulation a pair)", (unsigned long long)psMs); }
             // research psvar 2: the right render's step ran from the left render's result with no time passing - its lights and tile lists are this eye's - and wrote the other
             // buffer of the pair (every particle's place-before = its place now). Exchanging the two buffer objects (0x28 bytes each at +0x30 / +0x58) leaves the engine's own
             // bookkeeping as it is and makes its current buffer the left render's again: this frame's simulation with the real place-before, for this eye's draws and the next step
