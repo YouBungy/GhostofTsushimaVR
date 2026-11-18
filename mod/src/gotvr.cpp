@@ -249,13 +249,18 @@ asm(".text\n.p2align 4\n.globl gv_safe_copy\ngv_safe_copy:\n"
     "1: movb (%rdx), %al\n  movb %al, (%rcx)\n  inc %rdx\n  inc %rcx\n  dec %r8\n  jnz 1b\n"
     "2: mov $1, %eax\n  ret\n"
     ".globl gv_safe_copy_fault\ngv_safe_copy_fault:\n  xor %eax, %eax\n  ret\n.globl gv_safe_copy_end\ngv_safe_copy_end:\n  nop\n");
+static std::atomic<int> g_faultSites{0}; struct FSite { std::atomic<u64> ra; std::atomic<u32> n; }; static FSite g_fs[256];
+static void faultSiteNote(u64 ra) { for (u32 k = 0, h = (u32)((ra * 0x9E3779B1u) >> 9) & 255; k < 256; k++, h = (h + 1) & 255) { u64 cur = g_fs[h].ra.load(std::memory_order_relaxed);
+        if (cur == ra) { g_fs[h].n.fetch_add(1, std::memory_order_relaxed); return; } if (!cur && g_fs[h].ra.compare_exchange_strong(cur, ra)) { g_fs[h].n.fetch_add(1, std::memory_order_relaxed); return; } if (cur == ra) { g_fs[h].n.fetch_add(1, std::memory_order_relaxed); return; } } }
 static bool inSafeCopy(u64 ip) { return ip >= (u64)(void *)gv_safe_copy && ip < (u64)(void *)gv_safe_copy_fault; }
 static LONG CALLBACK safeVeh(EXCEPTION_POINTERS *x) {
     const DWORD c = x->ExceptionRecord->ExceptionCode; if (c != EXCEPTION_ACCESS_VIOLATION && c != STATUS_GUARD_PAGE_VIOLATION && c != EXCEPTION_IN_PAGE_ERROR) return EXCEPTION_CONTINUE_SEARCH;
     if (!inSafeCopy(x->ContextRecord->Rip)) return EXCEPTION_CONTINUE_SEARCH;
     if (c == STATUS_GUARD_PAGE_VIOLATION && x->ExceptionRecord->NumberParameters > 1) {   // touching a guard page clears it: put it back (another thread's stack grows through it)
         void *pg = (void *)x->ExceptionRecord->ExceptionInformation[1]; MEMORY_BASIC_INFORMATION m; DWORD old = 0; if (VirtualQuery(pg, &m, sizeof m) && !(m.Protect & PAGE_GUARD)) VirtualProtect(pg, 1, m.Protect | PAGE_GUARD, &old); }
-    x->ContextRecord->Rip = (u64)(void *)gv_safe_copy_fault; nSafeFault.fetch_add(1, std::memory_order_relaxed); return EXCEPTION_CONTINUE_EXECUTION; }
+    x->ContextRecord->Rip = (u64)(void *)gv_safe_copy_fault; nSafeFault.fetch_add(1, std::memory_order_relaxed);
+    if (g_faultSites.load(std::memory_order_relaxed)) { u64 ra = 0; memcpy(&ra, (const void *)x->ContextRecord->Rsp, 8); faultSiteNote(ra); }   // 0.22.277 modprof: who reads the faulting addresses (gv_safe_copy is a leaf: [rsp] = its caller)
+    return EXCEPTION_CONTINUE_EXECUTION; }
 static void *g_safeVeh = nullptr;
 static bool safeCopy(void *dst, const void *src, size_t n) { if (!src) return false; if (!n) return true;
     if (g_memMode == 2) return gv_safe_copy(dst, src, n) != 0; SIZE_T got = 0; return ReadProcessMemory(GetCurrentProcess(), src, dst, n, &got) && got == n; }
@@ -23208,6 +23213,65 @@ static void install(const wchar_t *ini) {
     static const Sig sC{"camera constants", 0x9A2610, "4C 8B DC 55 53 49 8D 6B B1 48 81 EC 98 00 00 00 48 8B 05 ?? ?? ?? ?? 48"};
     const MH_STATUS b = checkSig(sC) ? MH_CreateHook(g_base + 0x9A2610, (void *)hCamCB, (void **)&oCamCB) : MH_ERROR_NOT_EXECUTABLE; if (b != MH_OK) oCamCB = nullptr;
     logf("NEAR: near-plane depth-bias fix %s (fp_near_bias_fix %d; hook %s; fp_near_cm %.1f)", biasFix ? "on" : "off", biasFix, b == MH_OK ? "ON" : "OFF", g_fp.nearCm); }
+// 0.22.277 MOD PROFILE (owner: "How intensive is our logging / non rendering things the mod does?? Are we wasting time with anything else??").
+// Research only, off by default; near.txt "modprof 1". A sampling profiler: every ~2 ms the busiest threads of the process (the game thread always, the
+// 12 others that used the most CPU in the last second) are paused for a moment and where each is executing is noted - in GoTVR's own code, the game's,
+// the graphics driver's, Windows' (ntdll / KernelBase: mostly waits) or elsewhere. Per 10 s: the shares per thread group, GoTVR's busiest code
+// addresses (look them up with nm on the same build) and how many samples sat in Windows' exception dispatch (the safe copy's faults).
+namespace mprof {
+static std::atomic<int> on{0}; static HANDLE thr = nullptr;
+struct Mod { u64 b, e; int cat; }; static Mod mods[512]; static int nMods = 0; static u64 kiUed = 0;
+enum { C_MOD, C_EXE, C_DRV, C_D3D, C_NT, C_KB, C_CHEEKY, C_OTHERMOD, C_NOMOD, C_N };
+static const char *catName[C_N] = {"GoTVR", "game", "GPU driver", "D3D12/DXGI", "ntdll", "KernelBase/kernel32", "Cheeky", "other DLLs", "no module (hook stubs, JIT)"};
+static void scanMods() { typedef BOOL (WINAPI *FE)(HANDLE, HMODULE *, DWORD, DWORD *); typedef DWORD (WINAPI *FN)(HANDLE, HMODULE, LPSTR, DWORD);
+    HMODULE k = GetModuleHandleW(L"kernel32.dll"); FE fe = (FE)GetProcAddress(k, "K32EnumProcessModules"); FN fn = (FN)GetProcAddress(k, "K32GetModuleBaseNameA"); if (!fe || !fn) return;
+    HMODULE hm[512]; DWORD need = 0; if (!fe(GetCurrentProcess(), hm, sizeof hm, &need)) return; const int n = (int)std::min<DWORD>(need / sizeof(HMODULE), 512); nMods = 0;
+    for (int i = 0; i < n; i++) { char nm[128] = ""; fn(GetCurrentProcess(), hm[i], nm, sizeof nm); for (char *c = nm; *c; c++) *c = (char)tolower((unsigned char)*c);
+        const u8 *b = (const u8 *)hm[i]; const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(b + ((const IMAGE_DOS_HEADER *)b)->e_lfanew);
+        int cat = C_OTHERMOD; if ((u64)b == selfBase()) cat = C_MOD; else if (b == g_base) cat = C_EXE; else if (!strncmp(nm, "nv", 2) || !strncmp(nm, "amd", 3) || !strncmp(nm, "igd", 3) || !strncmp(nm, "igxe", 4)) cat = C_DRV;
+        else if (!strncmp(nm, "d3d", 3) || !strncmp(nm, "dxgi", 4) || !strncmp(nm, "dxcore", 6)) cat = C_D3D; else if (!strcmp(nm, "ntdll.dll")) cat = C_NT; else if (!strcmp(nm, "kernelbase.dll") || !strcmp(nm, "kernel32.dll")) cat = C_KB;
+        else if (strstr(nm, "cheeky")) cat = C_CHEEKY;
+        mods[nMods++] = {(u64)b, (u64)b + nt->OptionalHeader.SizeOfImage, cat}; }
+    kiUed = (u64)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "KiUserExceptionDispatcher"); }
+static int catOf(u64 ip) { for (int i = 0; i < nMods; i++) if (ip >= mods[i].b && ip < mods[i].e) return mods[i].cat; return C_NOMOD; }
+struct Th { DWORD id; HANDLE h; u64 cyc; u64 dcyc; }; static Th ths[512]; static int nTh = 0; static int pick[16]; static int nPick = 0;
+static u64 cnt[2][C_N]; static u64 nSamp[2]; static u64 nExc[2];   // [0] the game thread, [1] the other busy threads
+struct Hot { u64 off; u32 n; }; static Hot hot[2048];
+static void hotAdd(u64 off) { u32 h = (u32)((off * 0x9E3779B1u) >> 7) & 2047; for (int k = 0; k < 2048; k++, h = (h + 1) & 2047) { if (hot[h].off == off) { hot[h].n++; return; } if (!hot[h].n) { hot[h].off = off; hot[h].n = 1; return; } } }
+static void refresh() {   // the thread list, the CPU each used in the last refresh, the busiest picked
+    HANDLE sn = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0); if (sn == INVALID_HANDLE_VALUE) return; THREADENTRY32 te; te.dwSize = sizeof te; const DWORD pid = GetCurrentProcessId(), me = GetCurrentThreadId();
+    bool seen[512] = {}; if (Thread32First(sn, &te)) do { if (te.th32OwnerProcessID != pid || te.th32ThreadID == me) continue; int j = -1; for (int i = 0; i < nTh; i++) if (ths[i].id == te.th32ThreadID) { j = i; break; }
+            if (j < 0 && nTh < 512) { HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID); if (h) { j = nTh++; ths[j] = {te.th32ThreadID, h, 0, 0}; } }
+            if (j >= 0) seen[j] = true; te.dwSize = sizeof te; } while (Thread32Next(sn, &te));
+    CloseHandle(sn);
+    for (int i = 0; i < nTh; i++) { if (!seen[i]) { CloseHandle(ths[i].h); ths[i] = ths[--nTh]; seen[i] = seen[nTh]; i--; continue; } ULONG64 c = 0; QueryThreadCycleTime(ths[i].h, &c); ths[i].dcyc = ths[i].cyc ? c - ths[i].cyc : 0; ths[i].cyc = c; }
+    nPick = 0; const DWORD gt = t_tick.load(); for (int i = 0; i < nTh; i++) if (ths[i].id == gt) pick[nPick++] = i;
+    while (nPick < 13) { int best = -1; for (int i = 0; i < nTh; i++) { bool used = false; for (int k = 0; k < nPick; k++) used |= pick[k] == i; if (!used && (best < 0 || ths[i].dcyc > ths[best].dcyc)) best = i; } if (best < 0 || !ths[best].dcyc) break; pick[nPick++] = best; } }
+static void report() {
+    char b[1800]; int o = 0;
+    for (int g = 0; g < 2; g++) { if (!nSamp[g]) continue; o += snprintf(b + o, sizeof b - o, "%s %llu samples:", g ? " | the 12 busiest other threads" : "the game thread", (unsigned long long)nSamp[g]);
+        for (int c = 0; c < C_N; c++) if (cnt[g][c]) o += snprintf(b + o, sizeof b - o, " %s %.1f%%", catName[c], 100.0 * (double)cnt[g][c] / (double)nSamp[g]);
+        o += snprintf(b + o, sizeof b - o, " (in exception dispatch %.2f%%)", 100.0 * (double)nExc[g] / (double)nSamp[g]); }
+    logf("MODPROF/10s: where the threads were executing - %s", b);
+    int ord[2048]; int n = 0; for (int i = 0; i < 2048; i++) if (hot[i].n) ord[n++] = i; std::sort(ord, ord + n, [](int a, int c) { return hot[a].n > hot[c].n; });
+    o = 0; for (int k = 0; k < n && k < 24 && o < 1600; k++) o += snprintf(b + o, sizeof b - o, " +%llx:%u", (unsigned long long)hot[ord[k]].off, hot[ord[k]].n);
+    if (n) logf("MODPROF/10s: GoTVR's busiest code (offset in the DLL, 16-byte buckets: samples; resolve with nm on this build):%s", b);
+    { int fo[256]; int fn2 = 0; u32 fc[256]; u64 fr[256]; for (int i = 0; i < 256; i++) { fc[i] = g_fs[i].n.exchange(0); fr[i] = g_fs[i].ra.load(); if (fc[i]) fo[fn2++] = i; } std::sort(fo, fo + fn2, [&](int a2, int c2) { return fc[a2] > fc[c2]; });
+        o = 0; for (int k = 0; k < fn2 && k < 16 && o < 1600; k++) { const u64 r = fr[fo[k]]; const u64 sb = selfBase(); o += r >= sb && r < sb + 0x4000000 ? snprintf(b + o, sizeof b - o, " +%llx:%u", (unsigned long long)(r - sb), fc[fo[k]]) : snprintf(b + o, sizeof b - o, " abs %llx:%u", (unsigned long long)r, fc[fo[k]]); }
+        if (fn2) logf("MODPROF/10s: safe-copy faults by the GoTVR code that made the read (return offset in the DLL: faults):%s", b); }
+    memset(cnt, 0, sizeof cnt); memset(nSamp, 0, sizeof nSamp); memset(nExc, 0, sizeof nExc); memset(hot, 0, sizeof hot); }
+static DWORD WINAPI loop(void *) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); u64 lastR = 0, lastL = 0;
+    for (;;) { if (!on.load()) { Sleep(200); lastL = 0; continue; }
+        const u64 nw = GetTickCount64(); if (!nMods || nw - lastR >= 1000) { if (!nMods || nw - lastR >= 10000) scanMods(); refresh(); lastR = nw; } if (!lastL) lastL = nw;
+        const DWORD gt = t_tick.load();
+        for (int k = 0; k < nPick; k++) { Th &t = ths[pick[k]]; if (SuspendThread(t.h) == (DWORD)-1) continue; CONTEXT cx; cx.ContextFlags = CONTEXT_CONTROL; const BOOL ok = GetThreadContext(t.h, &cx); ResumeThread(t.h); if (!ok) continue;
+            const int g = t.id == gt ? 0 : 1; const u64 ip = cx.Rip; const int c = catOf(ip); cnt[g][c]++; nSamp[g]++; if (c == C_NT && kiUed && ip >= kiUed && ip < kiUed + 0x100) nExc[g]++;
+            if (c == C_MOD) hotAdd((ip - selfBase()) & ~15ull); }
+        if (nw - lastL >= 10000) { report(); lastL = nw; }
+        Sleep(2); } }
+static void set(int v) { on = v ? 1 : 0; g_faultSites = on.load(); if (v && !thr) thr = CreateThread(nullptr, 0, loop, nullptr, 0, nullptr); logf("NEAR: modprof %d - the sampling profiler of GoTVR's own CPU time %s", on.load(), on.load() ? "ON (research; pauses the busiest threads for a moment every 2 ms)" : "off"); }
+} // namespace mprof
 static void fileTick(const wchar_t *dir) {   // GoTVR\near.txt (simulator A/B, not saved): "plane <cm>", "bias 0|1"
     wchar_t fn[MAX_PATH]; swprintf(fn, MAX_PATH, L"%ls\\near.txt", dir); FILE *fp2 = _wfopen(fn, L"r"); if (!fp2) return; char k[16], v[32];
     while (fscanf(fp2, "%15s %31s", k, v) == 2) { if (!strcmp(k, "ghost")) { g_ghTest = atoi(v); continue; } if (!strncmp(k, "inv", 3) && k[3] >= '0' && k[3] <= '9') { const int it = atoi(k + 3); if (it >= 0 && it < 19) g_invSet[it] = atoi(v); continue; }   /* 0.22.80 */
@@ -23231,6 +23295,7 @@ static void fileTick(const wchar_t *dir) {   // GoTVR\near.txt (simulator A/B, n
         if (!strcmp(k, "rainmap")) { const int sec = std::max(1, std::min(60, atoi(v))); const u64 t = GetTickCount64(); for (int e = 0; e < 2; e++) { pub::pic::rainCnt[e].clear(); pub::pic::rainMapN[e] = 0; pub::pic::rainStreak[e] = 0; } pub::pic::rainMapNo++; g_flashArmUntil = t + (u64)sec * 1000 + 3000; pub::pic::rainMapUntil = t + (u64)sec * 1000; logf("RAIN MAP %02d: counting where streaks appear in each eye for %d s (research)", pub::pic::rainMapNo, sec); continue; }
         if (!strcmp(k, "picband")) { const int y = atoi(v); pub::pic::bandY = y < 0 ? -1 : y; logf("NEAR: picband %d - the flash pictures hold %s (research)", y, y < 0 ? "384 rows spread over the image (as before)" : "384 neighbouring rows from this one on, written at full width"); continue; }   // 0.22.234
         if (!strcmp(k, "leafmap")) { const int sec = std::max(1, std::min(120, atoi(v))); const u64 t = GetTickCount64(); for (int e = 0; e < 2; e++) { pub::pic::leafPrev[e].clear(); pub::pic::leafCnt[e].clear(); pub::pic::leafN[e] = 0; pub::pic::leafSky[e] = pub::pic::leafChg[e] = 0; } pub::pic::leafW = 0; pub::pic::leafNo++; g_flashArmUntil = t + (u64)sec * 1000 + 3000; pub::pic::leafUntil = t + (u64)sec * 1000; logf("LEAF MAP %02d: counting the red falling leaves in each eye's band for %d s (research; picband %d)", pub::pic::leafNo, sec, pub::pic::bandY.load()); continue; }   // 0.22.234
+        if (!strcmp(k, "modprof")) { mprof::set(atoi(v)); continue; }   /* 0.22.277 research */
         if (!strcmp(k, "occlights")) { occlights::on = atoi(v) ? 1 : 0; logf("NEAR: occlights %d - lights %s the CPU occlusion test", occlights::on.load(), occlights::on.load() ? "are kept out of" : "go through"); continue; }   /* 0.22.277 */
         if (!strcmp(k, "lightwatch")) { g_lightWatch = atoi(v) ? 1 : 0; logf("NEAR: lightwatch %d - LIGHT POP / OCCSITE research counters %s", g_lightWatch.load(), g_lightWatch.load() ? "on" : "off"); continue; }   /* 0.22.277 */
         if (!strcmp(k, "occexempt")) { g_occExempt = (u32)strtoul(v, nullptr, 16); logf("NEAR: occexempt 0x%X - these Occ_TestBox call sites are left visible (research)", g_occExempt.load()); continue; }   /* 0.22.277 */
