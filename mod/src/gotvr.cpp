@@ -1214,7 +1214,8 @@ typedef void (*FnClock)(float *); static FnClock oClock;
 typedef void (*FnCamT)(u8 *); static FnCamT oCamT;
 static std::atomic<int> g_camEye{-1};   // xr=4: eye whose camera CAM-A currently holds (set at Cam_TemporalUpdate)
 namespace taa { static void sameEyeRun(u8 *cam); static void afterNormalRun(u8 *cam); static bool chainWanted(); }
-namespace psKeep { std::atomic<u64> nKept{0}, nSkip{0}; }   // 0.22.277 (counters of the psKeep research below)
+namespace psKeep { std::atomic<u64> nKept{0}, nSkip{0}, nSettle{0}, nChg{0}; }
+static std::atomic<int> g_lrReq{0}, g_lrLeft{0};   // 0.22.277 near.txt lightdump <n>   // 0.22.277 (counters of the psKeep research below)
 
 static void rigidFill(int e, const u8 *cam, rigid::Set &out);   /* 0.22.77 */
 namespace cap { static void onVel(u8 *aa, u8 *ctx, u8 *cam); static void swingSeen(); }
@@ -23112,6 +23113,8 @@ static void fileTick(const wchar_t *dir) {   // GoTVR\near.txt (simulator A/B, n
         if (!strcmp(k, "rainmap")) { const int sec = std::max(1, std::min(60, atoi(v))); const u64 t = GetTickCount64(); for (int e = 0; e < 2; e++) { pub::pic::rainCnt[e].clear(); pub::pic::rainMapN[e] = 0; pub::pic::rainStreak[e] = 0; } pub::pic::rainMapNo++; g_flashArmUntil = t + (u64)sec * 1000 + 3000; pub::pic::rainMapUntil = t + (u64)sec * 1000; logf("RAIN MAP %02d: counting where streaks appear in each eye for %d s (research)", pub::pic::rainMapNo, sec); continue; }
         if (!strcmp(k, "picband")) { const int y = atoi(v); pub::pic::bandY = y < 0 ? -1 : y; logf("NEAR: picband %d - the flash pictures hold %s (research)", y, y < 0 ? "384 rows spread over the image (as before)" : "384 neighbouring rows from this one on, written at full width"); continue; }   // 0.22.234
         if (!strcmp(k, "leafmap")) { const int sec = std::max(1, std::min(120, atoi(v))); const u64 t = GetTickCount64(); for (int e = 0; e < 2; e++) { pub::pic::leafPrev[e].clear(); pub::pic::leafCnt[e].clear(); pub::pic::leafN[e] = 0; pub::pic::leafSky[e] = pub::pic::leafChg[e] = 0; } pub::pic::leafW = 0; pub::pic::leafNo++; g_flashArmUntil = t + (u64)sec * 1000 + 3000; pub::pic::leafUntil = t + (u64)sec * 1000; logf("LEAF MAP %02d: counting the red falling leaves in each eye's band for %d s (research; picband %d)", pub::pic::leafNo, sec, pub::pic::bandY.load()); continue; }   // 0.22.234
+        if (!strcmp(k, "pslights")) { g_psPerEye = atoi(v) ? 1 : 0; logf("NEAR: pslights %d - the right eye's particle light planes %s", g_psPerEye.load(), g_psPerEye.load() ? "made for its own view" : "left as the left view's (research)"); continue; }   /* 0.22.277 */
+        if (!strcmp(k, "lightdump")) { g_lrLeft = std::max(1, std::min(40, atoi(v))); g_lrReq = 1; logf("NEAR: lightdump - the particle light records after the next left and right particle steps go to flash\\lightrec-L|R.bin (research, read-only)"); continue; }   /* 0.22.277 */
         if (!strcmp(k, "fullpic")) { pub::pic::fullCut = 0; pub::pic::fullHave[0] = pub::pic::fullHave[1] = false; pub::pic::fullReq = 1; logf("NEAR: fullpic - both eyes' whole images of the next pair go to flash\\full*.bmp (research, read-only)"); continue; }   /* 0.22.274 */
         if (!strcmp(k, "cutfull")) { const int n = std::max(0, std::min(12, atoi(v))); pub::pic::fullCuts = n; logf("NEAR: cutfull %d - at each of the next %d camera cuts both eyes' whole images 30 / 60 / 90 / 120 frames after it go to flash\\full*.bmp (needs cutpics; research, read-only)", n, n); continue; }   /* 0.22.274 */
         if (!strcmp(k, "cutpics")) { const int sec = std::max(0, std::min(900, atoi(v))); g_cutPicUntil = sec ? GetTickCount64() + (u64)sec * 1000ull : 0; logf("CUT PICS: %s (near.txt cutpics; research, read-only - both eyes' images around each camera cut are written to flash\\)", sec ? "on" : "off"); continue; }
@@ -23539,7 +23542,7 @@ static int psVarCur() {   // 0.22.273 what the right render does with the partic
     // research value 3 = one simulation a pair (as 0.22.235 - 0.22.273 without the skin switch)
     // 0.22.274b only in VR play: flat play (play_mode flat) keeps one step - there the second half's own step took 23 ms a run and 5.5 s a run from the first parry on
     // (owner's flat fight, 17 Nov: "the game froze when I tried to parry"; Z0 step 38 took 5468 / 5563 / 5578 ms)
-    if (v == 3) v = 0; else if (v == 0 && g_psPerEye.load(std::memory_order_relaxed) && !g_playFlat && g_cfg.xr == 4) v = 2;   /* 0.22.277: psKeep (research psvar 12) is NOT the default - with it on from a save load the simulator hung the GPU (DXGI_ERROR_DEVICE_HUNG, 17 Nov 18:07) and once went black */
+    if (v == 3) v = 0;   /* 0.22.277: one simulation a frame, both eyes draw it (as Crysis VR / Titanfall 2 VR - the playbook's update-once rule); the right render's own step (0.22.274 - 0.22.276, research psvar 2) brought the streaks and white boxes, every way of keeping its draw on the left simulation broke (black after 92 s, a crash, garbage) */   /* 0.22.277: the per-eye step keeps the left simulation for the draw (psKeep, on settled buffers only); research psvar 2 = 0.22.274 - 0.22.276 (the exchange) */
     return v0 = v; }   /* 2 / 3 (the step without its simulation dispatch) froze the game on the simulator, 16 Nov (the next dispatch waits for ever for the jobs 59F640 started twice) - not offered any more */
 static void runPrep() {   // game thread, the right eye, right after its FrameBegin, clock frozen
     const bool frozenBranch = *(volatile float *)(g_base + 0x1489E18) != 0.0f;
@@ -23591,35 +23594,175 @@ static inline int done_() { return *(volatile int *)(G(0x1A0AB50) + 0x2B5C64); }
 // output index (+0x80) and the per-index offsets (+0xA8/+0xAC, +0x110/+0x114, +0x158) are put back to the left render's. So the right eye draws exactly the
 // left simulation (its places now AND before - the stretch of a spark), with the lights and screen tiles of its own step.
 namespace psKeep {
-static ID3D12Resource *scratch = nullptr; static u64 scratchW = 0; static u8 *rec = nullptr; static ID3D12Resource *res = nullptr; static int f[8]; static bool ok = false;
-static int told = 0;
-static bool before(u8 *pm, u8 *ctx) { ok = false; if (!ctx || !readable(pm, 0x200)) { ::psKeep::nSkip++; return false; }
+// 0.22.277 the per-eye step (0.22.274, the exchange below) as it was - the right render's step runs whole, its lights and screen tiles this eye's own, the manager
+// and all its other state as 0.22.274 - 0.22.276 left them - plus ONE thing: the buffer that step writes (Particle Out [+0x28 & 1] before it) held the left
+// simulation's place-before; it is copied aside before the step and put back after it, so the right eye's particles take their place-before from the left
+// simulation as the left eye's do (no stretch to a wrong place: the streaks). The next left step overwrites that buffer as it always did.
+// Not kept, measured in the simulator 17 Nov: putting back the manager's fields as well (its ping-pong index and offsets, or the whole manager) - the picture
+// went black in both eyes after ~92 s every time, or the game crashed at once.
+static ID3D12Resource *scratch = nullptr; static D3D12_RESOURCE_STATES sst = D3D12_RESOURCE_STATE_COMMON; static u64 scratchW = 0; static u8 *rec = nullptr; static ID3D12Resource *res = nullptr; static void *vt = nullptr; static bool ok = false; static int told = 0;
+static const u32 kF[7] = {0x28, 0x80, 0xA8, 0xAC, 0x110, 0x114, 0x158}; static int fL[7], fP[7]; static u8 *pmP = nullptr; static bool pending = false;
+static void get(u8 *pm, int *v) { for (int i = 0; i < 7; i++) v[i] = *(int *)(pm + kF[i]); }
+static void put(u8 *pm, const int *v) { for (int i = 0; i < 7; i++) *(int *)(pm + kF[i]) = v[i]; }
+static ID3D12Resource *bufOf(u8 *r) {
+    if (!vt || !r || ((u64)r & 7) || !readable(r, 0x28)) return nullptr; u8 *q = *(u8 **)r;
+    if (!q || ((u64)q & 7) || !readable(q, 8) || *(void **)q != vt) return nullptr; ID3D12Resource *x = (ID3D12Resource *)q;
+    const D3D12_RESOURCE_DESC dd = x->GetDesc(); return dd.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER && dd.Width >= 0x60ull * 0x20000 ? x : nullptr; }
+static void endHalf();
+static bool before(u8 *pm, u8 *ctx) { ok = false; endHalf();
+    static u64 last = 0; const u64 now = GetTickCount64(); if (now - last >= 10000) { last = now; logf("PSKEEP/10s: right renders whose particle step kept the left simulation's place-before %llu, not kept %llu (waiting for settled buffers %llu, record changes %llu)",
+        (unsigned long long)::psKeep::nKept.exchange(0), (unsigned long long)::psKeep::nSkip.exchange(0), (unsigned long long)::psKeep::nSettle.exchange(0), (unsigned long long)::psKeep::nChg.exchange(0)); }
+    if (!ctx || !readable(pm, 0x200)) { ::psKeep::nSkip++; return false; }
     if (*(volatile u8 *)(g_base + 0x149B0F4) == 0) { ::psKeep::nSkip++; if (told++ < 3) logf("PSKEEP: the particle simulation runs on the async compute queue (0x149B0F4 = 0) - not kept"); return false; }
-    const int i0 = *(int *)(pm + 0x28) & 1; rec = *(u8 **)(pm + 0x30 + (u64)i0 * 0x28); res = rec ? taa::nativeRec(rec) : nullptr;
-    ID3D12GraphicsCommandList *gl = taa::listOf(ctx);
-    if (!res && rec && gl && readable(rec, 0x80)) {   // the buffer's record is not laid out like a texture's: find the native resource by its vtable and size
-        static ID3D12Resource *ref = nullptr; static int at = -1, via = 0;
-        if (!ref) { ID3D12Device *dv = nullptr; if (SUCCEEDED(gl->GetDevice(IID_PPV_ARGS(&dv))) && dv) { D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC b{}; b.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; b.Width = 256; b.Height = 1; b.DepthOrArraySize = 1; b.MipLevels = 1; b.SampleDesc.Count = 1; b.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; if (FAILED(dv->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &b, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&ref)))) ref = nullptr; dv->Release(); } }
-        void *vt = ref ? *(void **)ref : nullptr;
-        auto isRes = [&](u8 *q) -> ID3D12Resource * { if (!vt || !q || ((u64)q & 7) || !readable(q, 8) || *(void **)q != vt) return nullptr; ID3D12Resource *r = (ID3D12Resource *)q; const D3D12_RESOURCE_DESC dd = r->GetDesc(); return dd.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER && dd.Width >= 0x60ull * 0x20000 ? r : nullptr; };
-        if (at >= 0) { u8 *q = *(u8 **)(rec + at); res = via ? (q && readable(q + 8, 8) ? isRes(*(u8 **)(q + 8)) : nullptr) : isRes(q); }
-        else for (int o = 0; o < 0x80 && !res; o += 8) { u8 *q = *(u8 **)(rec + o); if ((res = isRes(q))) { at = o; via = 0; } else if (q && !((u64)q & 7) && readable(q, 0x10) && (res = isRes(*(u8 **)(q + 8)))) { at = o; via = 1; } }
-        if (res && told < 3) { told++; logf("PSKEEP: Particle Out's native buffer found at record +0x%X%s", at, via ? " -> +8" : ""); } } if (!res || !gl) { ::psKeep::nSkip++; if (told++ < 3) logf("PSKEEP: no buffer (record %p, resource %p, list %p) - not kept", (void *)rec, (void *)res, (void *)gl); return false; }
-    const D3D12_RESOURCE_DESC d = res->GetDesc(); if (d.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) { ::psKeep::nSkip++; if (told++ < 3) logf("PSKEEP: Particle Out is not a buffer (dimension %d) - not kept", (int)d.Dimension); return false; }
-    if (!scratch || scratchW != d.Width) { if (scratch) { taa::bury(scratch); scratch = nullptr; } ID3D12Device *dv = nullptr; if (FAILED(res->GetDevice(IID_PPV_ARGS(&dv))) || !dv) { ::psKeep::nSkip++; return false; }
-        D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC b{}; b.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; b.Width = d.Width; b.Height = 1; b.DepthOrArraySize = 1; b.MipLevels = 1; b.SampleDesc.Count = 1; b.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ID3D12GraphicsCommandList *gl = taa::listOf(ctx); if (!gl) { ::psKeep::nSkip++; return false; }
+    if (!vt) { ID3D12Device *dv = nullptr; if (FAILED(gl->GetDevice(IID_PPV_ARGS(&dv))) || !dv) { ::psKeep::nSkip++; return false; } D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC b{}; b.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; b.Width = 256; b.Height = 1; b.DepthOrArraySize = 1; b.MipLevels = 1; b.SampleDesc.Count = 1; b.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        ID3D12Resource *ref = nullptr; if (SUCCEEDED(dv->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &b, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&ref))) && ref) { vt = *(void **)ref; ref->Release(); } dv->Release(); if (!vt) { ::psKeep::nSkip++; return false; } }
+    // only on settled buffers: a load re-creates them (right after a load the copy hung the GPU, DXGI_ERROR_DEVICE_HUNG, simulator 17 Nov 18:07)
+    { static u8 *seen[2] = {nullptr, nullptr}; static u32 settled = 0; u8 *r0 = *(u8 **)(pm + 0x30), *r1 = *(u8 **)(pm + 0x58);
+      const bool same = (r0 == seen[0] && r1 == seen[1]) || (r0 == seen[1] && r1 == seen[0]);   // the pair, in either order (the exchange swaps them)
+      if (!same) { static int nChg = 0; if (nChg++ < 12) logf("PSKEEP: Particle Out records %p / %p (were %p / %p, %u ticks settled) - waiting 600 ticks", (void *)r0, (void *)r1, (void *)seen[0], (void *)seen[1], settled); ::psKeep::nChg++; seen[0] = r0; seen[1] = r1; settled = 0; }
+      if (settled < 600) { settled++; ::psKeep::nSettle++; return false; } }
+    const int i0 = *(int *)(pm + 0x28) & 1; rec = *(u8 **)(pm + 0x30 + (u64)i0 * 0x28); res = bufOf(rec);
+    if (!res) { ::psKeep::nSkip++; if (told++ < 3) logf("PSKEEP: no buffer at Particle Out [%d] (record %p) - not kept", i0, (void *)rec); return false; }
+    if (*(volatile u64 *)(rec + 0x20) != 0) { ::psKeep::nSkip++; if (told++ < 6) logf("PSKEEP: Particle Out's record is not state-tracked (+0x20 set) - not kept"); return false; }
+    const u64 w = res->GetDesc().Width;
+    if (!scratch || scratchW != w) { if (scratch) { taa::bury(scratch); scratch = nullptr; } ID3D12Device *dv = nullptr; if (FAILED(res->GetDevice(IID_PPV_ARGS(&dv))) || !dv) { ::psKeep::nSkip++; return false; }
+        D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC b{}; b.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; b.Width = w; b.Height = 1; b.DepthOrArraySize = 1; b.MipLevels = 1; b.SampleDesc.Count = 1; b.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         const HRESULT h = dv->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &b, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&scratch)); dv->Release();
-        if (FAILED(h)) { scratch = nullptr; ::psKeep::nSkip++; logf("PSKEEP: private buffer of %llu bytes failed 0x%08x", (unsigned long long)d.Width, (unsigned)h); return false; }
-        scratchW = d.Width; logf("PSKEEP: the left simulation's place-before buffer (%llu bytes) is kept across the right render's particle step", (unsigned long long)d.Width); }
-    f[0] = *(int *)(pm + 0x28); f[1] = *(int *)(pm + 0x80); f[2] = *(int *)(pm + 0xA8); f[3] = *(int *)(pm + 0xAC); f[4] = *(int *)(pm + 0x110); f[5] = *(int *)(pm + 0x114); f[6] = *(int *)(pm + 0x158);
+        if (FAILED(h)) { scratch = nullptr; ::psKeep::nSkip++; logf("PSKEEP: private buffer of %llu bytes failed 0x%08x", (unsigned long long)w, (unsigned)h); return false; }
+        scratchW = w; sst = D3D12_RESOURCE_STATE_COMMON; logf("PSKEEP: the left simulation's place-before (%llu bytes) is kept across the right render's particle step", (unsigned long long)w); }
     ((void (*)(u8 *, u8 *, int))(g_base + 0x4FDB50))(ctx, rec, D3D12_RESOURCE_STATE_COPY_SOURCE); ((void (*)(u8 *))(g_base + RVA_CTX_FLUSHBARRIERS))(ctx);
-    shadow_history::transition(gl, scratch, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST); gl->CopyResource(scratch, res); shadow_history::transition(gl, scratch, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    ok = true; return true; }
-static void after(u8 *pm, u8 *ctx) { if (!ok) return; ok = false; ID3D12GraphicsCommandList *gl = taa::listOf(ctx); if (!gl) return;
+    if (sst != D3D12_RESOURCE_STATE_COPY_DEST) shadow_history::transition(gl, scratch, sst, D3D12_RESOURCE_STATE_COPY_DEST); gl->CopyResource(scratch, res); shadow_history::transition(gl, scratch, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE); sst = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    get(pm, fL); ok = true; return true; }
+static void after(u8 *ctx) { if (!ok) return; ok = false; ID3D12GraphicsCommandList *gl = taa::listOf(ctx); if (!gl) return;
     ((void (*)(u8 *, u8 *, int))(g_base + 0x4FDB50))(ctx, rec, D3D12_RESOURCE_STATE_COPY_DEST); ((void (*)(u8 *))(g_base + RVA_CTX_FLUSHBARRIERS))(ctx);
-    gl->CopyResource(res, scratch); shadow_history::transition(gl, scratch, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
-    *(int *)(pm + 0x28) = f[0]; *(int *)(pm + 0x80) = f[1]; *(int *)(pm + 0xA8) = f[2]; *(int *)(pm + 0xAC) = f[3]; *(int *)(pm + 0x110) = f[4]; *(int *)(pm + 0x114) = f[5]; *(int *)(pm + 0x158) = f[6];
+    gl->CopyResource(res, scratch); shadow_history::transition(gl, scratch, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON); sst = D3D12_RESOURCE_STATE_COMMON;
     ::psKeep::nKept++; }
+// the manager's ping-pong index (+0x28), output index (+0x80) and the per-index offsets (+0xA8/+0xAC, +0x110/+0x114, +0x158) choose which half of the
+// manager's lists and which Particle Out the draws read: for the rest of the right render's half they are the left simulation's (its lists, its places now
+// and before - no stretch to a wrong place) ...
+static void viewLeft(u8 *pm) { get(pm, fP); put(pm, fL); pmP = pm; pending = true; }
+// ... and when the next left simulation step begins (hook below - the render reads them after the right half's steps: put back at the end of the half, the
+// right eye drew the right step's lists with the left simulation's buffers, white boxes and dotted planes, simulator 17 Nov 19:10) they are put back to what the right step left - with the two Particle Out objects exchanged, as 0.22.274 - 0.22.276 did
+// (that state ran without fault; leaving the left simulation's values in place for the next step turned the picture black after ~92 s, simulator 17 Nov)
+static void endHalf() { if (!pending) return; pending = false; u8 *pm = pmP; if (!pm) return; put(pm, fP);
+    if (fP[0] != fL[0]) { u8 t[0x28]; memcpy(t, pm + 0x30, 0x28); memcpy(pm + 0x30, pm + 0x58, 0x28); memcpy(pm + 0x58, t, 0x28); g_psSwapN.fetch_add(1, std::memory_order_relaxed); } }
+}
+namespace lrdump {   // 0.22.277 RESEARCH (near.txt lightdump): the particle light records (0x3487548, UAV slot 5 of the simulation) as the left render's step and the right render's step (psvar 2) wrote them -> flash\lightrec-L|R.bin
+static std::atomic<int> &req = g_lrReq; static ID3D12Resource *rb[2] = {nullptr, nullptr}; static u64 w[2] = {0, 0}; static bool have[2] = {false, false}; static u64 at = 0;
+static void *vt = nullptr;
+static ID3D12Resource *res(ID3D12GraphicsCommandList *gl) { u8 *rec = g_base + 0x3487548; if (ID3D12Resource *r = taa::nativeRec(rec)) return r;
+    if (!vt && gl) { ID3D12Device *dv = nullptr; if (SUCCEEDED(gl->GetDevice(IID_PPV_ARGS(&dv))) && dv) { D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC b{}; b.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; b.Width = 256; b.Height = 1; b.DepthOrArraySize = 1; b.MipLevels = 1; b.SampleDesc.Count = 1; b.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        ID3D12Resource *ref = nullptr; if (SUCCEEDED(dv->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &b, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&ref))) && ref) { vt = *(void **)ref; ref->Release(); } dv->Release(); } }
+    if (!vt || !readable(rec, 0x40)) return nullptr;
+    for (int o = 0; o < 0x40; o += 8) { u8 *q = *(u8 **)(rec + o); if (q && !((u64)q & 7) && readable(q, 8) && *(void **)q == vt) return (ID3D12Resource *)q; }
+    { u8 *r2 = *(u8 **)rec; if (r2 && !((u64)r2 & 7) && readable(r2, 0x40)) for (int o = 0; o < 0x40; o += 8) { u8 *q = *(u8 **)(r2 + o); if (q && !((u64)q & 7) && readable(q, 8) && *(void **)q == vt) { static int t2 = 0; if (t2++ < 1) logf("LIGHTDUMP: the light records' resource at [0x3487548] +0x%X", o); return (ID3D12Resource *)q; } } }
+    static int t = 0; if (t++ < 2) { const u64 *p = (const u64 *)rec; logf("LIGHTDUMP: record qwords %llx %llx %llx %llx %llx %llx %llx %llx", p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]); } return nullptr; }
+static void grab(int eye, u8 *ctx) { if (!(req.load() & (1 << eye)) || !ctx) return; ID3D12GraphicsCommandList *gl = taa::listOf(ctx); ID3D12GraphicsCommandList *gl0 = taa::listOf(ctx); u8 *rec = g_base + 0x3487548; ID3D12Resource *r = res(gl0);
+    if (!gl || !r) { req &= ~(1 << eye); logf("LIGHTDUMP: %s - no buffer (list %p, resource %p)", eye ? "right" : "left", (void *)gl, (void *)r); return; }
+    const D3D12_RESOURCE_DESC d = r->GetDesc(); if (d.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) { req &= ~(1 << eye); logf("LIGHTDUMP: not a buffer (dimension %d, %llux%u)", (int)d.Dimension, (unsigned long long)d.Width, d.Height); return; }
+    if (!rb[eye] || w[eye] != d.Width) { if (rb[eye]) taa::bury(rb[eye]); rb[eye] = nullptr; ID3D12Device *dv = nullptr; if (FAILED(r->GetDevice(IID_PPV_ARGS(&dv))) || !dv) return;
+        D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_READBACK; D3D12_RESOURCE_DESC b{}; b.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; b.Width = d.Width; b.Height = 1; b.DepthOrArraySize = 1; b.MipLevels = 1; b.SampleDesc.Count = 1; b.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        const HRESULT h = dv->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &b, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&rb[eye])); dv->Release(); if (FAILED(h)) { rb[eye] = nullptr; req &= ~(1 << eye); logf("LIGHTDUMP: readback failed 0x%08x", (unsigned)h); return; } w[eye] = d.Width; }
+    { u8 *tr = taa::nativeRec(rec) ? rec : *(u8 **)rec; ((void (*)(u8 *, u8 *, int))(g_base + 0x4FDB50))(ctx, tr, D3D12_RESOURCE_STATE_COPY_SOURCE); ((void (*)(u8 *))(g_base + RVA_CTX_FLUSHBARRIERS))(ctx); }
+    gl->CopyResource(rb[eye], r); req &= ~(1 << eye); if (eye == 0) req |= 2; have[eye] = true; at = GetTickCount64();
+    { const float *m = (const float *)(g_base + 0x1EBCB10); char b[1600]; int p = 0; for (int i = 0; i < 48 && p < 1500; i++) p += snprintf(b + p, sizeof b - p, " %.5g", m[i]); logf("LIGHTDUMP: %s - light manager 0x1EBCB10 [48 floats]:%s", eye ? "right" : "left", b);
+      u8 *cam = *(u8 **)(g_base + RVA_CAMB); if (cam && readable(cam + 0x340, 0x580)) { const float *c = (const float *)(cam + 0x850); p = 0; for (int i = 0; i < 16; i++) p += snprintf(b + p, sizeof b - p, " %.5g", c[i]); logf("LIGHTDUMP: %s - camera +0x850:%s", eye ? "right" : "left", b);
+        c = (const float *)(cam + 0x340); p = 0; for (int i = 0; i < 32; i++) p += snprintf(b + p, sizeof b - p, " %.5g", c[i]); logf("LIGHTDUMP: %s - camera +0x340:%s", eye ? "right" : "left", b); } }
+    logf("LIGHTDUMP: %s render's particle light records (%llu bytes, record +0x20 %llx, engine frame %u) copied", eye ? "right" : "left", (unsigned long long)d.Width, (unsigned long long)*(u64 *)(rec + 0x20), *(volatile u32 *)(g_base + 0x19F1A50)); }
+static void poll() { if (!(have[0] || have[1]) || GetTickCount64() - at < 1500) return;
+    for (int e = 0; e < 2; e++) if (have[e] && rb[e]) { have[e] = false; void *p = nullptr; D3D12_RANGE rr{0, (SIZE_T)w[e]}; if (FAILED(rb[e]->Map(0, &rr, &p)) || !p) continue;
+        static int no[2] = {0, 0}; no[e]++; wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%ls\\flash\\lightrec%02d-%hs.bin", g_dir, no[e], e ? "R" : "L"); if (FILE *f = _wfopen(path, L"wb")) { fwrite(p, 1, (size_t)w[e], f); fclose(f); }
+        D3D12_RANGE z{0, 0}; rb[e]->Unmap(0, &z); logf("LIGHTDUMP: flash\\lightrec%02d-%s.bin written (%llu bytes)", no[e], e ? "R" : "L", (unsigned long long)w[e]); }
+    if (!have[0] && !have[1] && g_lrLeft.load() > 1) { g_lrLeft--; req = 1; } }
+}
+namespace plr {   // 0.22.277 each eye its own particle lights with ONE particle simulation a frame
+// The particle simulation writes the "Psys Light Records" (0x3487548, UAV slot 5): 1024 records of 49 floats (196 bytes) - place (words 0-2 and 29-31),
+// colour (4-6), reach (32) and four planes of the light's bounding tetrahedron in the VIEW's light grid (words 33-48, four rows of a, b, t, c). Measured
+// in the simulator 17 Nov (14 left/right pairs, 470 lights, every one within 0.0003 - 0.002): with M the view's light-grid matrix (0x1EBCB10, set per render,
+// copied by 74F1F0 into the particle constants) and the tetrahedron directions d0 = (0, 0, -1), d1/2 = (-sqrt2/3, -/+sqrt(2/3), 1/3), d3 = (2sqrt2/3, 0, 1/3):
+//   a = -(d . M col 0), b = -(d . M col 1), t = M[3][2] (d . place) - M[3][2] reach - (d . M col 2), c = d . M col 3.
+// With one simulation (the update-once rule; the right eye's own simulation brought the streaks and white boxes) the right eye's light binning read the LEFT
+// view's planes: the fire light's blocky falloff and the dark burning body in the right eye. So: after the left simulation its records are copied aside (the
+// game's list, a copy only); in the right half a compute pass on the mod's OWN list (submitted before the right render's work - binding a pipeline on the
+// game's list mid-frame breaks its bindings, mvfix.h) rewrites the planes for the right view; the game's list then copies them in. The next left step gets the
+// left records back first. Every particle light, not only fire.
+static const char kCs[] =
+    "ByteAddressBuffer In : register(t0); RWByteAddressBuffer Out : register(u0);\n"
+    "cbuffer K : register(b0) { float4 R0; float4 R1; float4 R2; float4 R3; float m32; uint n; };\n"
+    "[numthreads(64, 1, 1)] void main(uint3 id : SV_DispatchThreadID) { uint i = id.x; if (i >= n) return; uint b = i * 196;\n"
+    "  for (uint w = 0; w < 49; w++) Out.Store(b + w * 4, In.Load(b + w * 4));\n"
+    "  float3 p = asfloat(In.Load3(b + 29 * 4)); float r = asfloat(In.Load(b + 32 * 4)); if (!(r > 0.0) || !all(abs(p) < 1e30)) return;\n"
+    "  const float3 D0 = float3(0, 0, -1), D1 = float3(-0.47140452, -0.81649658, 0.33333333), D2 = float3(-0.47140452, 0.81649658, 0.33333333), D3 = float3(0.94280904, 0, 0.33333333);\n"
+    "  Out.Store4(b + 33 * 4, asuint(float4(R0.x, R0.y, m32 * dot(D0, p) - m32 * r - R0.z, R0.w)));\n"
+    "  Out.Store4(b + 37 * 4, asuint(float4(R1.x, R1.y, m32 * dot(D1, p) - m32 * r - R1.z, R1.w)));\n"
+    "  Out.Store4(b + 41 * 4, asuint(float4(R2.x, R2.y, m32 * dot(D2, p) - m32 * r - R2.z, R2.w)));\n"
+    "  Out.Store4(b + 45 * 4, asuint(float4(R3.x, R3.y, m32 * dot(D3, p) - m32 * r - R3.z, R3.w))); }\n";
+typedef HRESULT (WINAPI *FnCompile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
+typedef HRESULT (WINAPI *FnSerialize)(const D3D12_ROOT_SIGNATURE_DESC *, D3D_ROOT_SIGNATURE_VERSION, ID3DBlob **, ID3DBlob **);
+static bool tried = false, ready = false, haveIn = false, applied = false; static ID3D12Device *dev = nullptr; static ID3D12RootSignature *rs = nullptr; static ID3D12PipelineState *pso = nullptr;
+static ID3D12Resource *inB = nullptr, *outB = nullptr; static u64 W = 0; static ID3D12CommandAllocator *al[4] = {}; static ID3D12GraphicsCommandList *cl = nullptr; static ID3D12Fence *fence = nullptr; static u64 fv = 0, alFv[4] = {}; static int ai = 0;
+static void *vt = nullptr; static std::atomic<u64> nLeft{0}, nRight{0}, nBack{0}, nSkip{0};
+static u8 *recOf() { u8 *s = g_base + 0x3487548; if (!readable(s, 8)) return nullptr; u8 *r = *(u8 **)s; return r && !((u64)r & 7) && readable(r, 0x40) ? r : nullptr; }
+static ID3D12Resource *resOf(u8 *r) { if (!r || !vt) return nullptr; u8 *q = *(u8 **)r; if (!q || ((u64)q & 7) || !readable(q, 8) || *(void **)q != vt) return nullptr; ID3D12Resource *x = (ID3D12Resource *)q; const D3D12_RESOURCE_DESC d = x->GetDesc(); return d.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER && d.Width >= 196 * 1024 ? x : nullptr; }
+static ID3D12Resource *mk(UINT64 n, D3D12_RESOURCE_FLAGS fl) { D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC b{}; b.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; b.Width = n; b.Height = 1; b.DepthOrArraySize = 1; b.MipLevels = 1; b.SampleDesc.Count = 1; b.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; b.Flags = fl;
+    ID3D12Resource *r = nullptr; return SUCCEEDED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &b, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&r))) ? r : nullptr; }
+static bool init(ID3D12GraphicsCommandList *gl) {
+    if (ready) return true; if (tried) return false; tried = true;
+    if (FAILED(gl->GetDevice(IID_PPV_ARGS(&dev))) || !dev) { logf("PARTICLE LIGHTS PER EYE: no device - off"); return false; }
+    { ID3D12Resource *ref = mk(256, D3D12_RESOURCE_FLAG_NONE); if (ref) { vt = *(void **)ref; ref->Release(); } }
+    u8 *rec = recOf(); ID3D12Resource *res = resOf(rec); if (!res) { logf("PARTICLE LIGHTS PER EYE: the light records' buffer was not found (record %p) - off", (void *)rec); return false; }
+    W = res->GetDesc().Width; if (W < 196ull * 1024) { logf("PARTICLE LIGHTS PER EYE: the light records' buffer is %llu bytes, not 1024 records - off", (unsigned long long)W); return false; }
+    HMODULE dc = LoadLibraryW(L"d3dcompiler_47.dll"); FnCompile comp = dc ? (FnCompile)(void *)GetProcAddress(dc, "D3DCompile") : nullptr;
+    HMODULE d12 = GetModuleHandleW(L"d3d12.dll"); FnSerialize ser = d12 ? (FnSerialize)(void *)GetProcAddress(d12, "D3D12SerializeRootSignature") : nullptr;
+    if (!comp || !ser) { logf("PARTICLE LIGHTS PER EYE: d3dcompiler_47 / D3D12SerializeRootSignature not found - off"); return false; }
+    ID3DBlob *bl = nullptr, *err = nullptr;
+    if (FAILED(comp(kCs, sizeof kCs - 1, "plr", nullptr, nullptr, "main", "cs_5_0", 0, 0, &bl, &err))) { logf("PARTICLE LIGHTS PER EYE: shader compile failed (%s) - off", err ? (const char *)err->GetBufferPointer() : "?"); if (err) err->Release(); return false; }
+    if (err) err->Release();
+    D3D12_ROOT_PARAMETER rp[3]{}; rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS; rp[0].Constants.ShaderRegister = 0; rp[0].Constants.Num32BitValues = 18; rp[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    rp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV; rp[1].Descriptor.ShaderRegister = 0; rp[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    rp[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV; rp[2].Descriptor.ShaderRegister = 0; rp[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    D3D12_ROOT_SIGNATURE_DESC rd{}; rd.NumParameters = 3; rd.pParameters = rp; ID3DBlob *sig = nullptr, *e2 = nullptr;
+    if (FAILED(ser(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &sig, &e2)) || FAILED(dev->CreateRootSignature(0, sig->GetBufferPointer(), sig->GetBufferSize(), IID_PPV_ARGS(&rs)))) { logf("PARTICLE LIGHTS PER EYE: root signature failed (%s) - off", e2 ? (const char *)e2->GetBufferPointer() : "?"); if (sig) sig->Release(); if (e2) e2->Release(); bl->Release(); rs = nullptr; return false; }
+    sig->Release(); D3D12_COMPUTE_PIPELINE_STATE_DESC cd{}; cd.pRootSignature = rs; cd.CS = {bl->GetBufferPointer(), bl->GetBufferSize()}; const HRESULT hr = dev->CreateComputePipelineState(&cd, IID_PPV_ARGS(&pso)); bl->Release();
+    if (FAILED(hr)) { logf("PARTICLE LIGHTS PER EYE: pipeline failed 0x%08lx - off", (unsigned long)hr); pso = nullptr; return false; }
+    inB = mk(W, D3D12_RESOURCE_FLAG_NONE); outB = mk(W, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    for (auto &a : al) if (FAILED(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&a)))) a = nullptr;
+    if (!inB || !outB || !al[0] || !al[1] || !al[2] || !al[3] || FAILED(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, al[0], nullptr, IID_PPV_ARGS(&cl))) || FAILED(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) { logf("PARTICLE LIGHTS PER EYE: buffers / command list failed - off"); return false; }
+    cl->Close(); ready = true; logf("PARTICLE LIGHTS PER EYE: ready - one particle simulation a frame, the right eye's light planes made for its own view (%llu bytes of light records)", (unsigned long long)W); return true; }
+static bool on() { return g_cfg.xr == 4 && !g_playFlat && g_psPerEye.load(std::memory_order_relaxed); }
+// the left render, right after its particle step: the left view's records aside (a copy on the game's list)
+static void leftCopy(u8 *ctx) { haveIn = false; if (!on() || !ctx) return; ID3D12GraphicsCommandList *gl = taa::listOf(ctx); if (!gl || !init(gl)) return; u8 *rec = recOf(); ID3D12Resource *res = resOf(rec); if (!res || *(volatile u64 *)(rec + 0x20) != 0) { nSkip++; return; }
+    ((void (*)(u8 *, u8 *, int))(g_base + 0x4FDB50))(ctx, rec, D3D12_RESOURCE_STATE_COPY_SOURCE); ((void (*)(u8 *))(g_base + RVA_CTX_FLUSHBARRIERS))(ctx);
+    gl->CopyBufferRegion(inB, 0, res, 0, W); haveIn = true; nLeft++; }
+// the next left render, before its particle step: the left records back (the step rewrites the lights it updates; the rest stay the left view's)
+static void leftBack(u8 *ctx) { if (!applied) return; applied = false; if (!ctx || !ready) return; ID3D12GraphicsCommandList *gl = taa::listOf(ctx); u8 *rec = recOf(); ID3D12Resource *res = resOf(rec); if (!gl || !res || *(volatile u64 *)(rec + 0x20) != 0) return;
+    ((void (*)(u8 *, u8 *, int))(g_base + 0x4FDB50))(ctx, rec, D3D12_RESOURCE_STATE_COPY_DEST); ((void (*)(u8 *))(g_base + RVA_CTX_FLUSHBARRIERS))(ctx);
+    gl->CopyBufferRegion(res, 0, inB, 0, W); nBack++; }
+// the right half, where its particle step would be (the light-grid matrix is the right view's by now)
+static void rightApply(u8 *ctx) {
+    { static u64 last = 0; const u64 now = GetTickCount64(); if (now - last >= 10000) { last = now; logf("PARTICLE LIGHTS PER EYE/10s: left records kept %llu, right eye's planes made %llu, left records put back %llu, not done %llu", (unsigned long long)nLeft.exchange(0), (unsigned long long)nRight.exchange(0), (unsigned long long)nBack.exchange(0), (unsigned long long)nSkip.exchange(0)); } }
+    if (!haveIn || !ready || !ctx) { nSkip++; return; } haveIn = false; ID3D12GraphicsCommandList *gl = taa::listOf(ctx); ID3D12CommandQueue *q = pub::queue(); u8 *rec = recOf(); ID3D12Resource *res = resOf(rec);
+    if (!gl || !q || !res || *(volatile u64 *)(rec + 0x20) != 0) { nSkip++; return; }
+    const float *m = (const float *)(g_base + 0x1EBCB10); float M[16]; memcpy(M, m, 64); for (float v : M) if (!std::isfinite(v)) { nSkip++; return; }
+    static const float D[4][3] = {{0, 0, -1}, {-0.47140452f, -0.81649658f, 0.33333333f}, {-0.47140452f, 0.81649658f, 0.33333333f}, {0.94280904f, 0, 0.33333333f}};
+    float K[18]; for (int k = 0; k < 4; k++) { float col[4]; for (int j = 0; j < 4; j++) col[j] = D[k][0] * M[0 * 4 + j] + D[k][1] * M[1 * 4 + j] + D[k][2] * M[2 * 4 + j]; K[k * 4 + 0] = -col[0]; K[k * 4 + 1] = -col[1]; K[k * 4 + 2] = col[2]; K[k * 4 + 3] = col[3]; }
+    K[16] = M[3 * 4 + 2]; const u32 n = (u32)(W / 196); memcpy(&K[17], &n, 4);
+    ai = (ai + 1) & 3; if (fence->GetCompletedValue() < alFv[ai]) { HANDLE e = CreateEventW(nullptr, FALSE, FALSE, nullptr); if (e) { fence->SetEventOnCompletion(alFv[ai], e); WaitForSingleObject(e, 50); CloseHandle(e); } if (fence->GetCompletedValue() < alFv[ai]) { nSkip++; return; } }
+    if (FAILED(al[ai]->Reset()) || FAILED(cl->Reset(al[ai], pso))) { nSkip++; return; }
+    cl->SetComputeRootSignature(rs); cl->SetComputeRoot32BitConstants(0, 18, K, 0); cl->SetComputeRootShaderResourceView(1, inB->GetGPUVirtualAddress()); cl->SetComputeRootUnorderedAccessView(2, outB->GetGPUVirtualAddress());
+    cl->Dispatch((n + 63) / 64, 1, 1); cl->Close(); ID3D12CommandList *ls[] = {cl}; q->ExecuteCommandLists(1, ls); q->Signal(fence, ++fv); alFv[ai] = fv;
+    ((void (*)(u8 *, u8 *, int))(g_base + 0x4FDB50))(ctx, rec, D3D12_RESOURCE_STATE_COPY_DEST); ((void (*)(u8 *))(g_base + RVA_CTX_FLUSHBARRIERS))(ctx);
+    gl->CopyBufferRegion(res, 0, outB, 0, W); applied = true; nRight++; }
+}
+namespace psStepHook {   // 0.22.277 the particle step 0x74E4F0: before a left render's step, the manager goes back to what the right step left (psKeep::endHalf)
+using Fn = void (*)(u8 *, u8 *); static Fn o = nullptr; static std::atomic<u64> nEnd{0};
+static void h(u8 *pm, u8 *ctx) { const bool left = g_zPhase.load(std::memory_order_relaxed) != 1; if (left && psKeep::pending) { psKeep::endHalf(); nEnd++; } if (left) plr::leftBack(ctx);
+    o(pm, ctx); lrdump::grab(left ? 0 : 1, ctx); if (left) { lrdump::poll(); plr::leftCopy(ctx); } }
+static void install() { (void)psOnceOn();   /* its signature check of the step must read the step before this hook patches it (else one simulation a pair is "not in effect", simulator 17 Nov 19:58) */
+    static const Sig st{"particle step", 0x74E4F0, "4C 8B DC 57 41 56 48 81 EC 98 00 00 00 48 8B 05"};
+    const MH_STATUS r = checkSig(st) ? MH_CreateHook(g_base + st.rva, (void *)h, (void **)&o) : MH_ERROR_NOT_EXECUTABLE;
+    logf("PSKEEP: particle step hook %s (the right render's draw takes the left simulation; the next left step gets the manager the right step left)", MH_StatusToString(r)); }
 }
 #define Z0S(n, call) do { if (((skipMask | g_zSkipLive.load(std::memory_order_relaxed)) >> (n)) & 1ull) break; const u64 t0_ = GetTickCount64(); LARGE_INTEGER q0_, q1_; QueryPerformanceCounter(&q0_); g_crumb = 9000 + (n); g_crumbAt = t0_; const bool vs_ = (n) == 36 && g_viewStep.load(std::memory_order_relaxed) != 0, ps_ = vs_ || ((g_psStepMask.load(std::memory_order_relaxed) >> (n)) & 1ull) != 0, pz_ = ((g_psZeroMask.load(std::memory_order_relaxed) >> (n)) & 1ull) != 0; float *ck_ = (float *)(g_base + 0x1489DF0); const float k18_ = ck_[18]; if (pz_) ck_[18] = 0.0f; else if (ps_) { ck_[18] = g_psTickDt; if (vs_) g_viewStepN.fetch_add(1, std::memory_order_relaxed); } call; if (ps_ || pz_) ck_[18] = k18_; QueryPerformanceCounter(&q1_); stepUs[n] += (u64)(q1_.QuadPart - q0_.QuadPart); stepN[n]++; const u32 ms_ = (u32)(GetTickCount64() - t0_); \
     if (ms_ > maxMs[n]) { maxMs[n] = ms_; if (ms_ > 50) { logf("Z0 step %d took %u ms", n, ms_); logflush(); } } } while (0)
@@ -23772,7 +23915,7 @@ static void secondHalf() {
     // makes the right eye's "before" this frame's own places: a moving leaf has no motion of its own there and the upscaler fades it (simulator 15 Nov: the
     // leaf sharp in the left image, a faint smear in the right). With the switch the right render leaves the step out - one simulation a frame, both eyes draw
     // it - after the wait for the manager's job the step begins with (left out alone, zskip bit 38, the job crashed at 0x751F97).
-    {   int pv = psVarCur(); if (psOnceOn() && pv != 1 && pv != 2 && pv != 9 && pv != 10 && pv != 11 && pv != 12) { u8 *pm = G(0x34873D0); typedef void (*FW)(u8 *, u8 *, int); g_crumb = 9038; ((FW)G(0x5773B0))(G(0x1EBAE48), pm + 0x2C0, 0); *(int *)(pm + 0x2D0) = -1; *(u64 *)(pm + 0x2C0) = 0; *(int *)(pm + 0x2C8) = 0; g_psOnceN.fetch_add(1, std::memory_order_relaxed);
+    {   int pv = psVarCur(); if (psOnceOn() && pv != 1 && pv != 2 && pv != 9 && pv != 10 && pv != 11 && pv != 12) { u8 *pm = G(0x34873D0); if (pv == 0) plr::rightApply((u8 *)ctx());   /* 0.22.277 the right eye's own particle light planes */ typedef void (*FW)(u8 *, u8 *, int); g_crumb = 9038; ((FW)G(0x5773B0))(G(0x1EBAE48), pm + 0x2C0, 0); *(int *)(pm + 0x2D0) = -1; *(u64 *)(pm + 0x2C0) = 0; *(int *)(pm + 0x2C8) = 0; g_psOnceN.fetch_add(1, std::memory_order_relaxed);
             if (pv == 5 || pv == 6) { g_crumb = 9038; g_crumbAt = GetTickCount64(); ((F1)G(0x752A10))(pm); { static u64 la = 0; const u64 tn = GetTickCount64(); if (tn - la >= 500) { la = tn; logf("PSVAR %d: the right render listed %d skinned model(s) to emit from", pv, *(const int *)(G(0x1EBD2C0) + 0x20378)); } } ((F1)G(0x59F640))(G(0x1EBD2C0)); ((F1)G(0x5A0D10))(G(0x1EBD2C0)); g_psSkinN.fetch_add(1, std::memory_order_relaxed); }   /* research: the skinned emitters' joint matrices again, for this eye's camera */
             if (pv == 7) ((F1)G(0x74F1F0))(pm);
             if (pv == 7 || pv == 8) { ((F1q)G(0x9A1BD0))(pm + 0x4A0, (u64)ctx()); ((F1q)G(0x9A1BD0))(pm + 0x508, (u64)ctx()); g_psConstN.fetch_add(1, std::memory_order_relaxed); }
@@ -23780,14 +23923,15 @@ static void secondHalf() {
         else { u8 *pm2 = G(0x34873D0); const int i0 = *(volatile int *)(pm2 + 0x28); g_psNoDispatch = pv == 9 ? 1 : 0; const u64 ps0 = GetTickCount64(); const float c18 = c[18]; if (pv == 10) c[18] = sv[18] * 0.001f; else if (pv == 11) c[18] = sv[18];   /* 0.22.277 research 10 / 11 */
             const bool keep = pv == 12 && psKeep::before(pm2, (u8 *)ctx());
             Z0S(38, ((F1q)G(0x74E4F0))(pm2, ctx())); g_psNoDispatch = 0; c[18] = c18;
-            if (keep) { psKeep::after(pm2, (u8 *)ctx()); pv = -12; }   /* not exchanged below */ if (pv >= 10) { g_psDtResN.fetch_add(1, std::memory_order_relaxed); if (pv == 10) g_psDt10N.fetch_add(1, std::memory_order_relaxed); } if (pv >= 10) pv = 2;   /* then as the per-eye step: the exchange below */
+            if (pv == 12 && !keep) pv = 2;   /* 0.22.277 psKeep not possible this time: the per-eye step with its exchange (0.22.274) */ if (pv >= 10) { g_psDtResN.fetch_add(1, std::memory_order_relaxed); if (pv == 10) g_psDt10N.fetch_add(1, std::memory_order_relaxed); } if (pv >= 10) pv = 2;   /* then as the per-eye step: the exchange below */
             // 0.22.274b a guard, not a fix: a right render's particle step that takes 400 ms or more turns the per-eye step off for the rest of the session (one simulation a pair
             // again, as 0.22.235 - 0.22.273) and says so in the log
-            { const u64 psMs = GetTickCount64() - ps0; if ((pv == 2 || pv == -12) && psMs >= 400 && g_psPerEye.exchange(0)) logf("PARTICLES PER EYE: the right render's particle step took %llu ms - stereo_sf_particles_per_eye is OFF for the rest of this session (one simulation a pair)", (unsigned long long)psMs); }
+            { const u64 psMs = GetTickCount64() - ps0; if ((pv == 2 || pv == 12) && psMs >= 400 && g_psPerEye.exchange(0)) logf("PARTICLES PER EYE: the right render's particle step took %llu ms - stereo_sf_particles_per_eye is OFF for the rest of this session (one simulation a pair)", (unsigned long long)psMs); }
             // research psvar 2: the right render's step ran from the left render's result with no time passing - its lights and tile lists are this eye's - and wrote the other
             // buffer of the pair (every particle's place-before = its place now). Exchanging the two buffer objects (0x28 bytes each at +0x30 / +0x58) leaves the engine's own
             // bookkeeping as it is and makes its current buffer the left render's again: this frame's simulation with the real place-before, for this eye's draws and the next step
-            if (pv == 2 && *(volatile int *)(pm2 + 0x28) != i0) {   /* 0.22.274 the default (stereo_sf_particles_per_eye) */ u8 t[0x28]; memcpy(t, pm2 + 0x30, 0x28); memcpy(pm2 + 0x30, pm2 + 0x58, 0x28); memcpy(pm2 + 0x58, t, 0x28); g_psSwapN.fetch_add(1, std::memory_order_relaxed); } } }
+            if (pv == 2 && *(volatile int *)(pm2 + 0x28) != i0) {   /* 0.22.274 the default (stereo_sf_particles_per_eye) */ u8 t[0x28]; memcpy(t, pm2 + 0x30, 0x28); memcpy(pm2 + 0x30, pm2 + 0x58, 0x28); memcpy(pm2 + 0x58, t, 0x28); g_psSwapN.fetch_add(1, std::memory_order_relaxed); }
+            if (keep) { psKeep::after((u8 *)ctx()); psKeep::viewLeft(pm2); } } }
     Z0S(39, ((F1)G(0x5A14B0))(F)); Z0S(40, ((F0)G(0x6B4D80))());   // audio 0x5B3E60 not repeated
     Z0S(41, ((F1q)G(0x665E90))(G(0x33B40B0), ctx()));
     Z0S(42, ((F1)G(0x59FA60))(F));
@@ -24173,7 +24317,7 @@ static DWORD WINAPI worker(void *) {
     /* 0.22.274: the 0.22.273 hook for stereo_sf_particles_skin is no longer installed (stereo_sf_particles_per_eye) */
     if (g_cfg.xr == 4 && !g_playFlat && g_psSubIni) { psysrec::install(); psyssub::install(); }   /* 0.22.234 research, the test profile only */
 #endif   // 0.22.232 (the switch is off by default)
-    if (g_cfg.xr == 4 && !g_playFlat) psysbasis::install();   // particle_upright_basis (default 0: the hook passes straight through)
+    if (g_cfg.xr == 4 && !g_playFlat) { psysbasis::install(); z0::psStepHook::install(); }   // particle_upright_basis (default 0: the hook passes straight through)
     if (g_cfg.xr == 4 && !g_playFlat) z0::lightEyes::install();   // 0.22.241 in every build
 #ifdef GOTVR_ISOLATED_VR_TEST
     if (g_cfg.xr == 4 && !g_playFlat) r1::lightTileScan::installParams();
