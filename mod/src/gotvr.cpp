@@ -3474,7 +3474,7 @@ static void paceAdapt(bool adapt) {   // 0.22.58 adapt = false (AFW pacing owns 
     // HEADSET's rate as the host shows it (72 Hz -> 36 real + 36 generated, 90 -> 45 + 45, 120 -> 60 + 60). The rate is the best host loop seen; it used to
     // sink 0.1 % a second whenever the host ran under it - which under frame generation is always (the host's own loop is the half): after some minutes the
     // "display" would have read 60, 50 ... While optical frame generation runs the host's loop at a half or a third of the known rate it no longer sinks
-    float dh = g_displayHz.load(); const bool fgHold = g_fgOptical && g_zSF && g_zPhase.load() >= 0 && !g_flatRender.load() && dh >= 50.0f && (fabs(hfps - dh / 2.0) <= 7.0 || fabs(hfps - dh / 3.0) <= 4.0);
+    float dh = g_displayHz.load(); const bool fgHold = (g_fgOptical || S->nativeFgPace) && g_zSF && g_zPhase.load() >= 0 && !g_flatRender.load() && dh >= 50.0f && (fabs(hfps - dh / 2.0) <= 7.0 || fabs(hfps - dh / 3.0) <= 4.0);
     if (hfps > dh) dh = (float)hfps; else if (!fgHold) dh = dh * 0.999f; g_displayHz = dh;   // the best rate seen = the display's
     if (g_capDisplay && g_cfg.xr == 4 && dh >= 50.0f && dh <= 160.0f) { const int want = (int)(dh + 0.5f); if (want != g_pairCapMax && abs(want - g_pairCapMax) >= 2) { logf("PACE: the pair cap's maximum follows the display: %d -> %d pairs/s (xr_game_fps_cap_display)", g_pairCapMax, want); if (g_pairCap >= g_pairCapMax || g_pairCap > want) g_pairCap = want; g_pairCapMax = want; } }   /* 0.22.154 A2 */
     if (g_capDisplay && g_cfg.xr == 4) dres::second(pps, dh);   // 0.22.172 the render size follows the rate the headset needs
@@ -3762,7 +3762,7 @@ static void install() {
     n += MH_CreateHookApi(L"kernelbase", "Sleep", (void *)hSl, (void **)&oSl) == MH_OK; n += MH_CreateHookApi(L"kernelbase", "SleepEx", (void *)hSlEx, (void **)&oSlEx) == MH_OK;
     ok = n == 6; logf("TICKWAIT: %d of 6 wait functions hooked (the game thread's blocked time per tick, AFWTIME/s)", n); }
 static void line(u64 ticks) {
-    if (!ok || !ticks) return; char b[600]; int o = 0; const u64 tu = totUs.exchange(0), tn = totN.exchange(0);
+    if (!ok || !ticks) return; char b[600]; b[0] = 0; int o = 0; const u64 tu = totUs.exchange(0), tn = totN.exchange(0);
     struct E { u64 ra, us, n; } e[24]; int k = 0; for (auto &x : slot) { const u64 r = x.ra.load(); if (!r) continue; e[k++] = {r, x.us.exchange(0), x.n.exchange(0)}; }
     for (int i = 0; i < k; i++) for (int j = i + 1; j < k; j++) if (e[j].us > e[i].us) { E t = e[i]; e[i] = e[j]; e[j] = t; }
     for (int i = 0; i < k && i < 6 && o < 560; i++) if (e[i].us) { const u64 ra = e[i].ra; const bool inExe = ra >= (u64)g_base && ra < (u64)g_base + 0x4000000;
@@ -3787,6 +3787,11 @@ static LONG g_nativeFgTicket=0;static bool g_nativeFgStalled=false;
 // ch09 "the runtime owns the pacing"). Here both waits - for room beside the host's unconsumed pairs and for the host's next ticket - were bounded at 100 ms:
 // now native_fg_wait_ms, 20 by default (5 .. 100). A host that stops taking frames costs one short wait, then the game runs on and the unconsumed pair's
 // motion history is overwritten (OFXR drops that one generated frame). g_nativeFgWaitMs is declared with g_fgOptical
+// 0.22.279 (simulator, prologue cutscene, frame generation 2 at 72 Hz: the game's own work took ~24 ms a pair, under the 27.8 ms OFXR period, yet
+// one tick in four took 50-62 ms - 25-40 ms of it in the two pacing waits: the OFXR-signal wait gave up after native_fg_wait_ms (20) while the host's
+// period is 27.8 ms, so the game ran ahead of the host, the host backlog filled, the backlog wait then held the tick until the host took a pair - and
+// the signal of that host frame was already consumed, so the tick waited one more whole period). The bound is now at least 1.25 host periods.
+static int nativeFgWaitMs() { return g_nativeFgWaitMs; }   // 0.22.279b back to native_fg_wait_ms: the longer bound was not the simulator's cause and lengthens a tick when the host stalls (headset 17:13: 35-47 ms waits)
 namespace fgpace { static std::atomic<u64> blWaits{0}, blUs{0}, blTimeouts{0}, tkWaits{0}, tkUs{0}, tkTimeouts{0}, tkFree{0}, ticks{0}, bothWaited{0}; static bool blThisTick = false; }   // 0.22.279 FGPACE/5s: the two frame-generation waits per tick
 namespace nativeFgQueue {
 // Keep the two unconsumed pairs that fit beside the displayed pair. The host
@@ -3800,7 +3805,7 @@ static void waitBacklog(){
         const u64 ack=(u64)InterlockedCompareExchange64(&S->nativeFgAccepted,0,0);
         if(!render_policy::nativeBacklogFull(produced.load(),ack)||ack==stalled){done();return;}
         waited=true;
-        if(GetTickCount64()-start>=(u64)g_nativeFgWaitMs){stalled=ack;fgpace::blTimeouts++;done();static u64 nSt=0;const u64 k=nSt++;if(k<20||k%100==0)logf("NATIVE BACKLOG: consumer stalled; bounded wait released after %d ms (%llu so far; native_fg_wait_ms)",g_nativeFgWaitMs,(unsigned long long)k+1);return;}
+        if(GetTickCount64()-start>=(u64)nativeFgWaitMs()){stalled=ack;fgpace::blTimeouts++;done();static u64 nSt=0;const u64 k=nSt++;if(k<20||k%100==0)logf("NATIVE BACKLOG: consumer stalled; bounded wait released after %d ms (%llu so far; native_fg_wait_ms, at least 1.25 host periods)",nativeFgWaitMs(),(unsigned long long)k+1);return;}
         Sleep(1);
     }
     done();
@@ -3842,16 +3847,22 @@ static void nativeFgPace() {
         state = afwPaceStep(ticket, last, S->poseValid, false);
         if (state == 0) { last = ticket; stalled = false; return; }
         if (state == 2) return;
-        if (GetTickCount64() - start >= (u64)g_nativeFgWaitMs) {
+        if (GetTickCount64() - start >= (u64)nativeFgWaitMs()) {
             stalled = true; last = ticket & ~1; ++timeouts; fgpace::tkTimeouts++;
-            if (timeouts <= 5 || timeouts % 100 == 0) logf("OFXR pace: host ticket stalled; released game after %d ms (%llu waits, %llu timeouts)", g_nativeFgWaitMs, (unsigned long long)waits, (unsigned long long)timeouts);
+            if (timeouts <= 5 || timeouts % 100 == 0) logf("OFXR pace: host ticket stalled; released game after %d ms (%llu waits, %llu timeouts)", nativeFgWaitMs(), (unsigned long long)waits, (unsigned long long)timeouts);
             return;
         }
     }
 }
 static void hGameTick() {   // 0.22.77 the hook's own time and the gap to its next call (AFWTIME/s)
     static u64 lastExit = 0; const u64 e0 = afwt::us(); if (lastExit && e0 > lastExit) { afwt::outUs += e0 - lastExit; afwt::mx(afwt::outMax, e0 - lastExit); afwt::nOut++; }
-    afwt::tEntry = e0; afwt::tGameEnd = 0; hGameTickBody(); const u64 e1 = afwt::us(); afwt::hookUs += e1 - e0; afwt::nHook++; lastExit = e1; if (afwt::tGameEnd) afwt::postUs += e1 - afwt::tGameEnd; }
+    const u64 w0 = twait::totUs.load(std::memory_order_relaxed), fb0 = fgpace::blUs.load(std::memory_order_relaxed), ft0 = fgpace::tkUs.load(std::memory_order_relaxed);
+    afwt::tEntry = e0; afwt::tGameEnd = 0; hGameTickBody(); const u64 e1 = afwt::us();
+    if (e1 - e0 > 40000) {   // 0.22.279 LONG TICK (owner: "why is it stuttering even if the simulator is fast enough"): one line per game tick over 40 ms, at most 20 per 10 s
+        static u64 win = 0, nWin = 0, nAll = 0; const u64 now = GetTickCount64(); if (now - win > 10000) { win = now; nWin = 0; } nAll++;
+        if (nWin++ < 20) { const u64 w1 = twait::totUs.load(std::memory_order_relaxed), fb1 = fgpace::blUs.load(std::memory_order_relaxed), ft1 = fgpace::tkUs.load(std::memory_order_relaxed); const u64 ge = afwt::tGameEnd ? afwt::tGameEnd : e1;
+            logf("LONG TICK #%llu: %.1f ms - up to the end of the game's tick %.1f (of it blocked in waits %.1f: frame-gen backlog %.1f, OFXR signal %.1f, inside the game's tick %.1f), after it %.1f | engine frame %u, pair phase %d",
+                 (unsigned long long)nAll, (e1 - e0) / 1000.0, (ge - e0) / 1000.0, ((w1 >= w0 ? w1 - w0 : 0) + (fb1 >= fb0 ? fb1 - fb0 : 0) + (ft1 >= ft0 ? ft1 - ft0 : 0)) / 1000.0, (fb1 >= fb0 ? fb1 - fb0 : 0) / 1000.0, (ft1 >= ft0 ? ft1 - ft0 : 0) / 1000.0, (w1 >= w0 ? w1 - w0 : 0) / 1000.0, (e1 - ge) / 1000.0, *(volatile u32 *)(g_base + RVA_FRAMECTR), g_pairPhase); } } afwt::hookUs += e1 - e0; afwt::nHook++; lastExit = e1; if (afwt::tGameEnd) afwt::postUs += e1 - afwt::tGameEnd; }
 static void hGameTickBody() {
     activityTick();
     c_tick++; t_tick = GetCurrentThreadId(); gpt::tick(); thrr::rangedRead(); fluteGuard(); swd::flg::restoreTick(GetTickCount64());
@@ -13131,7 +13142,7 @@ static void tick() {   // game thread, after the game's tick
              (unsigned long long)g_capDowns.load(), (unsigned long long)g_capUps.load(), g_hostFps.load(), g_displayHz.load(), g_menuAuto && g_displayHz.load() >= 50.0f ? (int)(g_displayHz.load() + 0.5f) : g_menuCap, (unsigned long long)cw, cw ? cu / 1000.0 / cw : 0.0, bn ? bu / 1000.0 / bn : 0.0, (unsigned long long)bn, g_memMode, g_lodScale, sfPrepGrass);
         { const u64 tk = fgpace::ticks.exchange(0); if (tk) { const u64 bw = fgpace::blWaits.exchange(0), bu = fgpace::blUs.exchange(0), bt = fgpace::blTimeouts.exchange(0), tw = fgpace::tkWaits.exchange(0), tu = fgpace::tkUs.exchange(0), tt = fgpace::tkTimeouts.exchange(0), tf = fgpace::tkFree.exchange(0), both = fgpace::bothWaited.exchange(0);
             logf("   FGPACE/5s: frame-generation pairs %llu | host-backlog wait: %llu pairs waited, %.1f ms each, %llu gave up at %d ms | OFXR signal wait: %llu waited (%.1f ms each, %llu gave up), %llu started at once | waited for both in one pair %llu",
-                 (unsigned long long)tk, (unsigned long long)bw, bw ? bu / 1000.0 / (double)bw : 0.0, (unsigned long long)bt, g_nativeFgWaitMs, (unsigned long long)tw, tw ? tu / 1000.0 / (double)tw : 0.0, (unsigned long long)tt, (unsigned long long)tf, (unsigned long long)both); } }
+                 (unsigned long long)tk, (unsigned long long)bw, bw ? bu / 1000.0 / (double)bw : 0.0, (unsigned long long)bt, nativeFgWaitMs(), (unsigned long long)tw, tw ? tu / 1000.0 / (double)tw : 0.0, (unsigned long long)tt, (unsigned long long)tf, (unsigned long long)both); } }
         rld::report();
         if (g_cfg.xr == 4) { const u64 t = occ::nOccTests.exchange(0), h = occ::nOccHidden.exchange(0), e = occ::nOccKeptEdge.exchange(0), k = occ::nOccKeptNear.exchange(0), gk0 = occ::nOccKeptGrow.exchange(0), sk = occ::nOccKeptSelf.exchange(0), hk2 = occ::nOccKeptHold.exchange(0), gk = gk0 + sk + hk2; const float z0 = occ::occZmin.exchange(0.0f), z1 = occ::occZmax.exchange(0.0f);
             logf("   OCCSAFE/5s: CPU occlusion box tests %llu (cull_cpu_occlusion %d) - called hidden %llu, of them kept for the border band %llu (%.0f %%) and for being near %llu (%.0f m), behind something nearer than %.1f m (Jin himself) %llu, seen when grown %llu (%.1f m + %.1f deg), seen in the last %d ms (either eye) %llu; left hidden %llu | occlusion image %dx%d | hidden boxes' nearest depth %.0f..%.0f m",
@@ -24944,18 +24955,19 @@ static DWORD WINAPI worker(void *) {
         if (g_cfg.xr == 4 && g_ui.layer) ui::hostUiOk = S && S->uiOk ? 1 : 0;
         if (g_cfg.xr == 4 && !g_playFlat) {   // 0.22.278 (owner: "give me a button to switch everything and I will test it in my headset"): Numpad 8 (NumLock on)
             // steps through the haze test modes, one change from normal each, live (not saved); the mode shows as yellow squares for 3 s (normal = one red square)
-            static bool p8 = false, have = false; static int sFog, sPs, sChain, sOwner, sWarm, sCut; static u32 sOcc;
+            static bool p8 = false, have = false; static int sClk, sPsVar, sWind, sLight, sView, sPsOnce, sPsDt, sPsEye;
             const bool d8 = (GetAsyncKeyState(VK_NUMPAD8) & 0x8000) && !(GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000);
-            if (d8 && !p8) {
-                if (!have) { have = true; sFog = g_fogPerEye; sPs = g_psPerEye.load(); sChain = g_dlssEyeChain.load(); sOwner = g_shadowOwner.load(); sWarm = g_cutWarmHold; sCut = z0::sfCutHold; sOcc = g_occExempt.load(); }
-                const int m = (g_hzMode.load() + 1) % 9; g_hzMode = m;
-                g_fogPerEye = sFog; g_hdSameEyes = 0; g_psPerEye = sPs; g_dlssEyeChain = sChain; g_shadowFreshUntil = 0; g_shadowOwner = sOwner; g_occExempt = sOcc; g_cutWarmHold = sWarm; z0::sfCutHold = sCut;
-                static const char *nm[9] = {"NORMAL (your settings)", "fog per eye OFF", "both eyes drawn from ONE camera (no depth)", "per-eye particles OFF", "DLSS / TAA eye chain OFF",
-                                            "shadow mask without history", "shadow schedule from the left render only", "occlusion culling exempt (all test sites visible)", "camera-cut holds OFF"};
-                switch (m) { case 1: g_fogPerEye = 0; break; case 2: g_hdSameEyes = 1; break; case 3: g_psPerEye = 0; break; case 4: g_dlssEyeChain = 0; break;
-                             case 5: g_shadowFreshUntil = ~0ull; break; case 6: g_shadowOwner = 1; break; case 7: g_occExempt = 0x7Fu; break; case 8: g_cutWarmHold = 0; z0::sfCutHold = 0; break; default: break; }
+            if (d8 && !p8) {   // 0.22.279 (owner: none of the first eight was it; it is the mod's own second render): what the right render does differently from the left
+                if (!have) { have = true; sClk = g_sfClockKeep.load(); sPsVar = g_psVar.load(); sWind = g_windFix.load(); sLight = g_sfLightEyeBuffers.load(); sView = g_viewStep.load(); sPsOnce = g_psOnce.load(); sPsDt = g_psDt.load(); sPsEye = g_psPerEye.load(); }
+                const int m = (g_hzMode.load() + 1) % 8; g_hzMode = m;
+                g_sfClockKeep = sClk; g_psVar = sPsVar; g_windFix = sWind; g_sfLightEyeBuffers = sLight; g_viewStep = sView; g_psOnce = sPsOnce; g_psDt = sPsDt; g_psPerEye = sPsEye;
+                static const char *nm[8] = {"NORMAL (your settings)", "right render keeps the effects clock (not frozen)", "right render runs the whole particle step",
+                                            "right render runs the particle step without its preparation", "right render's particle time step = the tick's own",
+                                            "wind fix OFF", "right render's own light records OFF", "right render's view step OFF"};
+                switch (m) { case 1: g_sfClockKeep = 0x1F; break; case 2: g_psVar = 1; break; case 3: g_psVar = 3; break; case 4: g_psDt = 1; break;
+                             case 5: g_windFix = 0; break; case 6: g_sfLightEyeBuffers = 0; break; case 7: g_viewStep = 0; break; default: break; }
                 g_hzShownAt = GetTickCount64();
-                logf("HAZE TEST (Numpad 8): mode %d of 8 - %s (live, not saved)", m, nm[m]); }
+                logf("HAZE TEST (Numpad 8): mode %d of 7 - %s (live, not saved)", m, nm[m]); }
             p8 = d8; }
         if (g_cfg.hotkeys) {
             { static bool pb = false; const bool db = g_cfg.debugHotkeys && (GetAsyncKeyState(VK_BACK) & 0x8000) && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_MENU) & 0x8000); if (db && !pb) ksnd::dropLastLight(); pb = db; }   // 0.19.83
@@ -25431,7 +25443,7 @@ static DWORD WINAPI worker(void *) {
             if (g_afw.load()) logf("   AFWGRIP/s: images published with the grips their hands were posed from %llu, without (no grip noted for that tick) %llu", (unsigned long long)afwgrip::nPub.exchange(0), (unsigned long long)afwgrip::nNone.exchange(0));   // 0.22.189 audit 0121 FIX 4: from this once-a-second block, not the publish path
             {   // 0.22.60 AFWTIME/s (docs/AFW_U0257_DIAGNOSIS.md 1)
                 const u64 n = afwt::nT.exchange(0), np = afwt::nP.exchange(0); const double nn = n ? (double)n : 1.0, npp = np ? (double)np : 1.0;
-                twait::line(n); const double tSync = afwt::syncUs.exchange(0) / nn / 1000.0, tPace = afwt::paceUs.exchange(0) / nn / 1000.0, tGame = afwt::gameUs.exchange(0) / nn / 1000.0;
+                twait::line(n ? n : afwt::nHook.load()); const double tSync = afwt::syncUs.exchange(0) / nn / 1000.0, tPace = afwt::paceUs.exchange(0) / nn / 1000.0, tGame = afwt::gameUs.exchange(0) / nn / 1000.0;
                 if (n || np) logf("   AFWTIME/s: VR ticks %llu - tick to tick %.1f ms (max %.1f) = waits for the presented frame %.1f + the AFW pace wait %.1f (max %.1f) + the game's own tick %.1f ms (max %.1f) | Present %llu (on the game thread %llu): the call %.1f ms (max %.1f), every %.1f ms (max %.1f) | AFW %s",
                     (unsigned long long)n, afwt::perUs.exchange(0) / nn / 1000.0, afwt::perMax.exchange(0) / 1000.0, tSync, tPace, afwt::paceMax.exchange(0) / 1000.0,
                     tGame, afwt::gameMax.exchange(0) / 1000.0, (unsigned long long)np, (unsigned long long)afwt::nPGame.exchange(0), afwt::presUs.exchange(0) / npp / 1000.0, afwt::presMax.exchange(0) / 1000.0,
