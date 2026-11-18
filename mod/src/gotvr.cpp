@@ -24970,13 +24970,14 @@ static DWORD WINAPI worker(void *) {
             const bool d8 = (GetAsyncKeyState(VK_NUMPAD8) & 0x8000) && !(GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000);
             if (d8 && !p8) {   // 0.22.279d (owner: the haze differs per eye when still and flickers when looking around - "almost like culling")
                 if (!have) { have = true; sEx = g_occExempt.load(); }
-                const int m = (g_hzMode.load() + 1) % 4; g_hzMode = m;
-                g_occExempt = sEx; cullw::k = 1.0f; taa::g_fogTest = 0;   // 0.22.279i (owner's video 2:40-2:48: the haze builds up over ~0.3 s while the head is still and is gone within
-                // one frame when it turns): the engine's round-robin light-list / shadow-view update (List2_Build 0x6319C0) and its lighting accumulations, rebuilt every render
-                { const HistPreset &hp = kPresets[g_preset.load()]; cutp::setForce(cutp::G_L, (m & 1) ? 1 : hp.l); cutp::setForce(cutp::G_T2, (m & 2) ? 1 : hp.t2); }
-                static const char *nm[4] = {"NORMAL (your settings)", "light lists / shadow views REBUILT every render (no round-robin)", "lighting accumulations RESET every render (fog, exposure, temporal params, temporal pass)", "both"};
+                static int sPb = -1; if (sPb < 0) sPb = psysbasis::on.load();
+                const int m = (g_hzMode.load() + 1) % 3; g_hzMode = m;
+                g_occExempt = sEx; cullw::k = 1.0f; taa::g_fogTest = 0;   // 0.22.279j (owner: the haze flickers depending on WHERE he looks, not on moving): the particle
+                // simulation's camera space (particle_upright_basis; his ini 2 = axial: forward without pitch, world up) - what the smoke cards are sorted / faced / culled by
+                psysbasis::on = m == 1 ? 0 : m == 2 ? 1 : sPb;
+                static const char *nm[3] = {"NORMAL (your settings)", "particle camera space NATIVE (particle_upright_basis 0: the eye camera as is)", "particle camera space ROLL-FREE only (particle_upright_basis 1: pitch kept)"};
                 g_hzShownAt = GetTickCount64();
-                logf("HAZE TEST (Numpad 8): mode %d of 3 - %s (live, not saved)", m, nm[m]); }
+                logf("HAZE TEST (Numpad 8): mode %d of 2 - %s (live, not saved; your ini has %d)", m, nm[m], sPb); }
             p8 = d8; }
         if (g_cfg.hotkeys) {
             { static bool pb = false; const bool db = g_cfg.debugHotkeys && (GetAsyncKeyState(VK_BACK) & 0x8000) && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_MENU) & 0x8000); if (db && !pb) ksnd::dropLastLight(); pb = db; }   // 0.19.83
