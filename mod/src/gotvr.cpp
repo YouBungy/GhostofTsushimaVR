@@ -1215,7 +1215,7 @@ typedef void (*FnCamT)(u8 *); static FnCamT oCamT;
 static std::atomic<int> g_camEye{-1};   // xr=4: eye whose camera CAM-A currently holds (set at Cam_TemporalUpdate)
 namespace taa { static void sameEyeRun(u8 *cam); static void afterNormalRun(u8 *cam); static bool chainWanted(); }
 namespace psKeep { std::atomic<u64> nKept{0}, nSkip{0}, nSettle{0}, nChg{0}; }
-static std::atomic<int> g_lrReq{0}, g_lrLeft{0};   // 0.22.277 near.txt lightdump <n>   // 0.22.277 (counters of the psKeep research below)
+static std::atomic<int> g_lrReq{0}, g_lrLeft{0}; static std::atomic<u32> g_occExempt{0}; static std::atomic<int> g_lightWatch{0};   /* 0.22.277 near.txt lightwatch 1: LIGHT POP and OCCSITE research counters (off: no cost) */   /* 0.22.277 near.txt occexempt <hex mask>: these Occ_TestBox call sites are not occlusion-tested */ static float g_simM[16]; static std::atomic<int> g_simMHave{0};   // 0.22.277 the light-grid matrix at the left particle step   // 0.22.277 near.txt lightdump <n>   // 0.22.277 (counters of the psKeep research below)
 
 static void rigidFill(int e, const u8 *cam, rigid::Set &out);   /* 0.22.77 */
 namespace cap { static void onVel(u8 *aa, u8 *ctx, u8 *cam); static void swingSeen(); }
@@ -1610,8 +1610,16 @@ static u64 keyOf(const float *b, const float *m) { if (!b || !m) return 0; u64 h
     for (float f : v) { if (!std::isfinite(f)) return 0; const long long q = (long long)floorf(f * 0.1f); h ^= (u64)q; h *= 1099511628211ull; } return h ? h : 1; }
 static void clear() { for (int i = 0; i < N; i++) { key[i].store(0, std::memory_order_relaxed); seen[i].store(0, std::memory_order_relaxed); } }
 } // namespace hold
+// 0.22.277 per call site of Occ_TestBox: tests / hidden, and near.txt occexempt (the lights blinked for one render in the cutscene - left 109 - 229 a 5 s,
+// right 26 - 34 - with this test on, 5 - 17 with it off, simulator 17 Nov 21:16)
+static const u32 kOccSite[7] = {0x623DDB, 0x68E4EE, 0x78567B, 0x798A70, 0xB00C5F, 0xB00F1E, 0xB02490}; static std::atomic<u64> occSiteN[8], occSiteH[8];
+static int occSiteOf(const void *ra) { const u64 r = (u64)((const u8 *)ra - g_base); for (int i = 0; i < 7; i++) if (r == kOccSite[i]) return i; return 7; }
 static u8 hOccTest(void *box, void *mtx, long long *od) {
-    const u8 r = oOccTest(box, mtx, od); nOccTests++;
+    const bool watch = g_lightWatch.load(std::memory_order_relaxed) != 0; const u32 ex = g_occExempt.load(std::memory_order_relaxed); int site = 7;
+    if (watch || ex) { site = occSiteOf(__builtin_return_address(0)); if (watch) occSiteN[site]++; if ((ex >> site) & 1u) return 1; }
+    if (watch) { static u64 last = 0; const u64 nw = GetTickCount64(); if (nw - last >= 5000) { last = nw; char b[600]; int o = 0; for (int i = 0; i < 8; i++) o += snprintf(b + o, sizeof b - o, " %s%X:%llu/%llu", (g_occExempt.load() >> i) & 1u ? "*" : "", i < 7 ? kOccSite[i] : 0, (unsigned long long)occSiteH[i].exchange(0), (unsigned long long)occSiteN[i].exchange(0));
+        logf("OCCSITE/5s: Occ_TestBox by call site (return rva: hidden/tests; * = exempt, occexempt 0x%X):%s", g_occExempt.load(), b); } }
+    const u8 r = oOccTest(box, mtx, od); nOccTests++; if (r == 0 && watch) occSiteH[site]++;
     if (r == 0) nOccHidden++;
     if (r == 0 && g_occBorder && g_cfg.xr == 4 && !g_playFlat && pOccProj && od && *od) {   // 0.22.42 a box the eye's last depth does not fully cover
         int x0 = 0, x1 = 0, y0 = 0, y1 = 0; float z = 0.0f; pOccProj(box, mtx, od, &x0, &x1, &y0, &y1, &z);
@@ -20517,8 +20525,55 @@ namespace lsnap {
 enum { MAXN = 96, RING = 8, GEN = 0x390 };
 struct Snap { u32 serial = 0, fctr = 0; int eye = -1, n = 0, nc = 0, prevGpu = -2; u32 parity = 0, cap = 0, c498 = 0, c4b8 = 0, c4c8 = 0, tl = 0, tr = 0; bool ok = false, genOk = false; u8 rec[MAXN * 0x74], sh[MAXN * 0x50], gen[GEN]; };
 static Snap ring[2][RING]; static u32 serial[2] = {0, 0}, leftId = 0; static u64 costQ = 0, nTake = 0, nBusy[2] = {0, 0}, nSeen[2] = {0, 0}; static int nMin[2] = {1 << 30, 1 << 30}, nMax[2] = {0, 0};
+// 0.22.277 LIGHT POP watch (owner: lights flicker / pop when he turns his head): per eye, the engine's light list of each render against the same eye's two
+// renders before - a light in the list two renders ago and now, but missing from the render between, "blinked" (a pop); appeared / vanished counted too
+struct PL { float x, y, z, r; }; static std::vector<PL> popH[2][3]; static int popI[2] = {0, 0}; static u64 popR[2], popN[2], popApp[2], popVan[2], popBlink[2]; static u64 popLast = 0;
+static bool popSame(const PL &a, const PL &b) { return fabsf(a.x - b.x) < 1.0f && fabsf(a.y - b.y) < 1.0f && fabsf(a.z - b.z) < 1.0f && fabsf(a.r - b.r) < 0.5f; }
+static bool popIn(const PL &a, const std::vector<PL> &v) { for (const PL &b : v) if (popSame(a, b)) return true; return false; }
+static void popWatch(int eye, u8 *o) {
+    if (eye == 0 && g_simMHave.exchange(0)) {   // 0.22.277 is the light-grid matrix the left render ends with the one its particle step saw?
+        static double sum = 0, mx = 0; static u64 n = 0, nDiff = 0, lastM = 0; const float *m = (const float *)(g_base + 0x1EBCB10); double d = 0; for (int i = 0; i < 16; i++) d = std::max(d, (double)fabsf(m[i] - g_simM[i]));
+        n++; sum += d; if (d > mx) mx = d; if (d > 1e-4) nDiff++; const u64 nw = GetTickCount64(); if (nw - lastM >= 5000) { lastM = nw; logf("LIGHT GRID/5s: left renders %llu - the light-grid matrix at the render's end differs from the one its particle step saw in %llu (largest %.5f, mean %.5f)", (unsigned long long)n, (unsigned long long)nDiff, mx, n ? sum / n : 0.0); n = nDiff = 0; sum = mx = 0; } }
+    const int n = *(const int *)(o + 0x28C) + 1; const u8 *r = *(u8 *const *)(o + 0x628), *h = *(u8 *const *)(o + 0x630); const int m = n < 512 ? n : 512;
+    std::vector<PL> &cur = popH[eye][popI[eye]]; cur.clear(); if (m > 0 && r && h && readable(r, (size_t)m * 0x74) && readable(h, (size_t)m * 0x50)) for (int i = 0; i < m; i++) { PL p; memcpy(&p.x, r + (size_t)i * 0x74, 12); memcpy(&p.r, h + (size_t)i * 0x50 + 12, 4); cur.push_back(p); }
+    const std::vector<PL> &p1 = popH[eye][(popI[eye] + 2) % 3], &p2 = popH[eye][(popI[eye] + 1) % 3]; popR[eye]++; popN[eye] += cur.size();
+    // is a light in this render's view? its sphere (centre and +-reach on each axis) through the render camera's VP (CAM-A +0x240, position +0x550):
+    // four conventions (row / column vector, absolute / camera-relative); the one that puts the most LISTED lights in view is the engine's
+    static u64 conv[4] = {0, 0, 0, 0}, convN = 0; static u64 vanIn[2][4], vanOut[2][4];
+    auto inView = [&](const PL &a, int cv) -> bool { const u64 c = camA(); if (!isCam(c) || !readable((void *)(c + 0x240), 64) || !readable((void *)(c + 0x550), 12)) return false; const float *M = (const float *)(c + 0x240), *P = (const float *)(c + 0x550);
+        const bool row = cv & 1, rel = (cv & 2) != 0; for (int k = 0; k < 7; k++) { float w[3] = {a.x, a.y, a.z}; if (k) w[(k - 1) >> 1] += (k & 1) ? a.r : -a.r;
+            const float v[4] = {w[0] + (rel ? P[0] : 0.0f), w[1] + (rel ? P[1] : 0.0f), w[2] + (rel ? P[2] : 0.0f), 1.0f}; float q[4];   /* the list's places are camera-relative (they move against the camera, simulator 17 Nov 21:15): world = place + camera */
+            for (int j = 0; j < 4; j++) q[j] = row ? v[0] * M[j] + v[1] * M[4 + j] + v[2] * M[8 + j] + v[3] * M[12 + j] : v[0] * M[j * 4] + v[1] * M[j * 4 + 1] + v[2] * M[j * 4 + 2] + v[3] * M[j * 4 + 3];
+            if (q[3] > 1e-3f && fabsf(q[0]) <= q[3] && fabsf(q[1]) <= q[3]) return true; } return false; };
+    for (const PL &a : cur) if (a.r > 0.0f) { convN++; for (int cv = 0; cv < 4; cv++) if (inView(a, cv)) conv[cv]++; }
+    { static u64 lastK = 0; const u64 nk = GetTickCount64(); if (nk - lastK >= 5000 && !cur.empty()) { lastK = nk; const u64 c = camA(); char b[900]; int o = 0;
+        if (isCam(c) && readable((void *)(c + 0x240), 0x320)) { const float *P = (const float *)(c + 0x550), *M = (const float *)(c + 0x240), *V = (const float *)(c + 0x850);
+            o += snprintf(b + o, sizeof b - o, "camera +0x550 %.1f %.1f %.1f | VP+0x240 %.4g %.4g %.4g %.4g / %.4g %.4g %.4g %.4g / %.4g %.4g %.4g %.4g / %.4g %.4g %.4g %.4g | +0x850 row3 %.1f %.1f %.1f", P[0], P[1], P[2], M[0], M[1], M[2], M[3], M[4], M[5], M[6], M[7], M[8], M[9], M[10], M[11], M[12], M[13], M[14], M[15], V[12], V[13], V[14]); }
+        for (size_t i = 0; i < cur.size() && i < 6 && o < 800; i++) o += snprintf(b + o, sizeof b - o, " | light %.0f %.0f %.0f r %.0f", cur[i].x, cur[i].y, cur[i].z, cur[i].r);
+        logf("LIGHT POP CAL: %s eye - %s", eye ? "right" : "left", b); } }
+    if (popR[eye] > 2) for (const PL &a : p1) if (a.r > 0.0f && !popIn(a, cur)) { for (int cv = 0; cv < 4; cv++) (inView(a, cv) ? vanIn : vanOut)[eye][cv]++;
+        // how deep inside this eye's frustum the vanished light's sphere is (column-vector VP on the camera-relative place - the convention that puts the
+        // listed lights in view): the smallest signed distance of its centre to the four side planes and the near side, in reach units (> 1 = the
+        // whole sphere inside, 0..1 = crossing an edge, < -1 = wholly outside)
+        const u64 c = camA(); if (isCam(c) && readable((void *)(c + 0x240), 64) && readable((void *)(c + 0x550), 12)) { const float *M = (const float *)(c + 0x240), *P = (const float *)(c + 0x550);
+            const float v[3] = {a.x + P[0], a.y + P[1], a.z + P[2]}; float r[4][4]; for (int j = 0; j < 4; j++) for (int k = 0; k < 4; k++) r[j][k] = M[k * 4 + j];   /* row vector: clip_j = sum_i v_i M[i][j] -> plane j = column j */
+            float pl[5][4]; for (int k = 0; k < 4; k++) { pl[0][k] = r[3][k] + r[0][k]; pl[1][k] = r[3][k] - r[0][k]; pl[2][k] = r[3][k] + r[1][k]; pl[3][k] = r[3][k] - r[1][k]; pl[4][k] = r[3][k]; }
+            float dmin = 1e30f; int worst = -1; for (int p = 0; p < 5; p++) { const float n = sqrtf(pl[p][0] * pl[p][0] + pl[p][1] * pl[p][1] + pl[p][2] * pl[p][2]); if (n < 1e-9f) continue; const float d = (pl[p][0] * v[0] + pl[p][1] * v[1] + pl[p][2] * v[2] + pl[p][3]) / n; if (d < dmin) { dmin = d; worst = p; } }
+            const float depthR = a.r > 0.0f ? dmin / a.r : 0.0f; static u64 deep[2], edge[2], out[2], lastD = 0; (depthR > 1.0f ? deep : depthR > -1.0f ? edge : out)[eye]++;
+            static int t = 0; if (t++ < 30) logf("LIGHT POP: %s eye - vanished light at %.0f %.0f %.0f reach %.0f: inside the frustum by %.2f reaches (nearest side %s)", eye ? "right" : "left", a.x, a.y, a.z, a.r, depthR, worst == 0 ? "left" : worst == 1 ? "right" : worst == 2 ? "bottom" : worst == 3 ? "top" : "behind");
+            const u64 nw = GetTickCount64(); if (eye == 1 && nw - lastD >= 5000) { lastD = nw; logf("LIGHT POP/5s: vanished lights by the sphere test - WHOLLY INSIDE the eye's view (a pop): left %llu right %llu | crossing an edge: left %llu right %llu | outside: left %llu right %llu", (unsigned long long)deep[0], (unsigned long long)deep[1], (unsigned long long)edge[0], (unsigned long long)edge[1], (unsigned long long)out[0], (unsigned long long)out[1]); memset(deep, 0, sizeof deep); memset(edge, 0, sizeof edge); memset(out, 0, sizeof out); } } }
+    { static u64 lastC = 0; const u64 now2 = GetTickCount64(); if (eye == 1 && now2 - lastC >= 5000) { lastC = now2; int b = 0; for (int cv = 1; cv < 4; cv++) if (conv[cv] > conv[b]) b = cv;
+        logf("LIGHT POP/5s: listed lights in their render's view by convention (row/col x abs/rel) %llu %llu %llu %llu of %llu -> %d | lights that VANISHED from an eye's list while still in its view (convention %d): left %llu of %llu, right %llu of %llu",
+             (unsigned long long)conv[0], (unsigned long long)conv[1], (unsigned long long)conv[2], (unsigned long long)conv[3], (unsigned long long)convN, b, b, (unsigned long long)vanIn[0][b], (unsigned long long)(vanIn[0][b] + vanOut[0][b]), (unsigned long long)vanIn[1][b], (unsigned long long)(vanIn[1][b] + vanOut[1][b]));
+        memset(conv, 0, sizeof conv); convN = 0; memset(vanIn, 0, sizeof vanIn); memset(vanOut, 0, sizeof vanOut); } }
+    if (popR[eye] > 2) { for (const PL &a : cur) if (!popIn(a, p1)) { popApp[eye]++; if (popIn(a, p2)) { popBlink[eye]++; static int t = 0; if (t++ < 12) logf("LIGHT POP: %s eye - light at %.0f %.0f %.0f (reach %.0f) missing from the render before and back now (%d lights now)", eye ? "right" : "left", a.x, a.y, a.z, a.r, (int)cur.size()); } }
+        for (const PL &a : p1) if (!popIn(a, cur)) popVan[eye]++; }
+    popI[eye] = (popI[eye] + 1) % 3;
+    const u64 now = GetTickCount64(); if (eye == 1 && now - popLast >= 5000) { popLast = now; logf("LIGHT POP/5s: renders left %llu right %llu | lights per render left %.1f right %.1f | appeared left %llu right %llu, vanished left %llu right %llu | BLINKED (gone for one render, back the next) left %llu right %llu",
+        (unsigned long long)popR[0], (unsigned long long)popR[1], popR[0] ? (double)popN[0] / popR[0] : 0.0, popR[1] ? (double)popN[1] / popR[1] : 0.0, (unsigned long long)popApp[0], (unsigned long long)popApp[1], (unsigned long long)popVan[0], (unsigned long long)popVan[1], (unsigned long long)popBlink[0], (unsigned long long)popBlink[1]);
+        for (int e = 0; e < 2; e++) popR[e] = popN[e] = popApp[e] = popVan[e] = popBlink[e] = 0; } }
 static void take(int eye, int prevGpu) {
-    if (eye < 0 || eye > 1 || !g_eyeFlashIni) return; u8 *o = g_base + 0x1EBC740; if (!readable(o, 0x6C0)) return;
+    if (eye < 0 || eye > 1) return; u8 *o = g_base + 0x1EBC740; if (!readable(o, 0x6C0)) return; if (g_lightWatch.load(std::memory_order_relaxed)) popWatch(eye, o); if (!g_eyeFlashIni) return;
     LARGE_INTEGER q0, q1; QueryPerformanceCounter(&q0);
     const u32 sn = ++serial[eye]; Snap &x = ring[eye][sn & (RING - 1)]; x.ok = false; x.serial = sn; x.eye = eye; x.fctr = *(volatile u32 *)(g_base + 0x19F1A50); x.prevGpu = prevGpu;
     x.parity = *(const u32 *)(o + 0x288); x.n = *(const int *)(o + 0x28C) + 1; x.cap = *(const u32 *)(o + 0x290); x.c498 = *(const u32 *)(o + 0x498); x.c4b8 = *(const u32 *)(o + 0x4B8); x.c4c8 = *(const u32 *)(o + 0x4C8); x.nc = 0;
@@ -23113,6 +23168,8 @@ static void fileTick(const wchar_t *dir) {   // GoTVR\near.txt (simulator A/B, n
         if (!strcmp(k, "rainmap")) { const int sec = std::max(1, std::min(60, atoi(v))); const u64 t = GetTickCount64(); for (int e = 0; e < 2; e++) { pub::pic::rainCnt[e].clear(); pub::pic::rainMapN[e] = 0; pub::pic::rainStreak[e] = 0; } pub::pic::rainMapNo++; g_flashArmUntil = t + (u64)sec * 1000 + 3000; pub::pic::rainMapUntil = t + (u64)sec * 1000; logf("RAIN MAP %02d: counting where streaks appear in each eye for %d s (research)", pub::pic::rainMapNo, sec); continue; }
         if (!strcmp(k, "picband")) { const int y = atoi(v); pub::pic::bandY = y < 0 ? -1 : y; logf("NEAR: picband %d - the flash pictures hold %s (research)", y, y < 0 ? "384 rows spread over the image (as before)" : "384 neighbouring rows from this one on, written at full width"); continue; }   // 0.22.234
         if (!strcmp(k, "leafmap")) { const int sec = std::max(1, std::min(120, atoi(v))); const u64 t = GetTickCount64(); for (int e = 0; e < 2; e++) { pub::pic::leafPrev[e].clear(); pub::pic::leafCnt[e].clear(); pub::pic::leafN[e] = 0; pub::pic::leafSky[e] = pub::pic::leafChg[e] = 0; } pub::pic::leafW = 0; pub::pic::leafNo++; g_flashArmUntil = t + (u64)sec * 1000 + 3000; pub::pic::leafUntil = t + (u64)sec * 1000; logf("LEAF MAP %02d: counting the red falling leaves in each eye's band for %d s (research; picband %d)", pub::pic::leafNo, sec, pub::pic::bandY.load()); continue; }   // 0.22.234
+        if (!strcmp(k, "lightwatch")) { g_lightWatch = atoi(v) ? 1 : 0; logf("NEAR: lightwatch %d - LIGHT POP / OCCSITE research counters %s", g_lightWatch.load(), g_lightWatch.load() ? "on" : "off"); continue; }   /* 0.22.277 */
+        if (!strcmp(k, "occexempt")) { g_occExempt = (u32)strtoul(v, nullptr, 16); logf("NEAR: occexempt 0x%X - these Occ_TestBox call sites are left visible (research)", g_occExempt.load()); continue; }   /* 0.22.277 */
         if (!strcmp(k, "pslights")) { g_psPerEye = atoi(v) ? 1 : 0; logf("NEAR: pslights %d - the right eye's particle light planes %s", g_psPerEye.load(), g_psPerEye.load() ? "made for its own view" : "left as the left view's (research)"); continue; }   /* 0.22.277 */
         if (!strcmp(k, "lightdump")) { g_lrLeft = std::max(1, std::min(40, atoi(v))); g_lrReq = 1; logf("NEAR: lightdump - the particle light records after the next left and right particle steps go to flash\\lightrec-L|R.bin (research, read-only)"); continue; }   /* 0.22.277 */
         if (!strcmp(k, "fullpic")) { pub::pic::fullCut = 0; pub::pic::fullHave[0] = pub::pic::fullHave[1] = false; pub::pic::fullReq = 1; logf("NEAR: fullpic - both eyes' whole images of the next pair go to flash\\full*.bmp (research, read-only)"); continue; }   /* 0.22.274 */
@@ -23734,7 +23791,7 @@ static bool on() { return g_cfg.xr == 4 && !g_playFlat && g_psPerEye.load(std::m
 // the left render, right after its particle step: the left view's records aside (a copy on the game's list)
 static void leftCopy(u8 *ctx) { haveIn = false; if (!on() || !ctx) return; ID3D12GraphicsCommandList *gl = taa::listOf(ctx); if (!gl || !init(gl)) return; u8 *rec = recOf(); ID3D12Resource *res = resOf(rec); if (!res || *(volatile u64 *)(rec + 0x20) != 0) { nSkip++; return; }
     ((void (*)(u8 *, u8 *, int))(g_base + 0x4FDB50))(ctx, rec, D3D12_RESOURCE_STATE_COPY_SOURCE); ((void (*)(u8 *))(g_base + RVA_CTX_FLUSHBARRIERS))(ctx);
-    gl->CopyBufferRegion(inB, 0, res, 0, W); haveIn = true; nLeft++; }
+    gl->CopyBufferRegion(inB, 0, res, 0, W); haveIn = true; nLeft++; memcpy(g_simM, g_base + 0x1EBCB10, 64); g_simMHave = 1; }
 // the next left render, before its particle step: the left records back (the step rewrites the lights it updates; the rest stay the left view's)
 static void leftBack(u8 *ctx) { if (!applied) return; applied = false; if (!ctx || !ready) return; ID3D12GraphicsCommandList *gl = taa::listOf(ctx); u8 *rec = recOf(); ID3D12Resource *res = resOf(rec); if (!gl || !res || *(volatile u64 *)(rec + 0x20) != 0) return;
     ((void (*)(u8 *, u8 *, int))(g_base + 0x4FDB50))(ctx, rec, D3D12_RESOURCE_STATE_COPY_DEST); ((void (*)(u8 *))(g_base + RVA_CTX_FLUSHBARRIERS))(ctx);
