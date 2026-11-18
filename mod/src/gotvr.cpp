@@ -6493,7 +6493,7 @@ static bool torsoStep(float *pose, int cnt, const float (&H)[3], float bY, float
     if (dl > mx) { D[0] *= mx / dl; D[1] *= mx / dl; nTorsoClamped++; }
     for (int j = 0; j < cnt; j++) { pose[(size_t)j * 16 + 12] += D[0]; pose[(size_t)j * 16 + 13] += D[1]; }
     nTorso++; torsoFwdCm = (cb * D[0] + sb * D[1]) / s; torsoLeftCm = (-sb * D[0] + cb * D[1]) / s; return true; }
-static std::atomic<u64> nSoCenter{0}; static std::atomic<float> soShiftCm{0}, soEyeOffCm{0};   /* 0.19.77 / 0.19.83; 0.22.47 set by soCenterStep */
+static std::atomic<u64> nSoCenter{0}, nShoulderFwd{0}; static std::atomic<float> soShiftCm{0}, soEyeOffCm{0};   /* 0.19.77 / 0.19.83; 0.22.47 set by soCenterStep */
 static bool soCenterStep(float *pose, int cnt, const float (&H)[3], float bY, float w, float *movedCm, float *offCm) {   // 0.22.47 the shoulders' middle under the eyes, sideways only
     const float s = g_cfg.unitsPerM * 0.01f; const int s0 = armsD[0].sh, s1 = armsD[1].sh; if (!armsReady.load() || s0 < 0 || s1 < 0 || s0 >= cnt || s1 >= cnt || !(s > 0.0f)) return false;
     const float d0 = 0.5f * (pose[(size_t)s0 * 16 + 12] + pose[(size_t)s1 * 16 + 12]) - H[0], d1 = 0.5f * (pose[(size_t)s0 * 16 + 13] + pose[(size_t)s1 * 16 + 13]) - H[1];
@@ -6832,7 +6832,15 @@ static void hideInPose(u8 *nd, float *pose) {
             if (soCw > 0.001f) { float mv = 0.0f, off = 0.0f; if (soCenterStep(pose, cnt, href, a, soCw, &mv, &off)) { underMoved = true; soShiftCm = mv; soEyeOffCm = off; nSoCenter++; } }
             else { const u64 inputNow=vrin::nowMs(), inputAt=vrin::stickAt.load();
                 const bool movementRequested=vrin::stickMag.load()>0.05f && inputNow>=inputAt && inputNow-inputAt<150;
-                if (torsoStep(pose, cnt, href, a, speedMs.load(), dtt, free && !vrin::bowHeld.load(), free && !vrin::bowHeld.load(), movementRequested)) underMoved = true; } }   /* 0.22.51 not with the bow */
+                if (torsoStep(pose, cnt, href, a, speedMs.load(), dtt, free && !vrin::bowHeld.load(), free && !vrin::bowHeld.load(), movementRequested)) underMoved = true;
+                // 0.22.277 (owner, the wounded Jin after the beach: "my view seemed quite far in front of Jin's body"; DRAWN/s: his shoulders 24 cm behind your eyes
+                // standing, against 16 - 18 for Jin on the beach - the wounded idle hangs its head forward). The shoulders are never drawn more than 19 cm
+                // behind the eyes (along the drawn body's heading): the body is moved forward by the rest, eased over 0.25 s. Jin as on the beach is untouched.
+                { const int q0 = armsD[0].sh, q1 = armsD[1].sh; const float su = g_cfg.unitsPerM * 0.01f; static float fwdT = 0.0f; float want = 0.0f;
+                  if (free && armsReady.load() && q0 >= 0 && q1 >= 0 && q0 < cnt && q1 < cnt && su > 0.0f && !vrin::bowHeld.load()) {
+                      const float dx = 0.5f * (pose[(size_t)q0 * 16 + 12] + pose[(size_t)q1 * 16 + 12]) - href[0], dy = 0.5f * (pose[(size_t)q0 * 16 + 13] + pose[(size_t)q1 * 16 + 13]) - href[1];
+                      const float fw = (cosf(a) * dx + sinf(a) * dy) / su; if (std::isfinite(fw) && fw < -19.0f && fw > -45.0f) want = -19.0f - fw; }
+                  fwdT += (want - fwdT) * body_policy::blend(dtt, 0.25f); if (fwdT > 0.05f) { const float m = fwdT * su; for (int j = 0; j < cnt; j++) { pose[(size_t)j * 16 + 12] += cosf(a) * m; pose[(size_t)j * 16 + 13] += sinf(a) * m; } underMoved = true; nShoulderFwd++; } } } }   /* 0.22.51 not with the bow */
         if (!copied && g_ctOn) {   // 0.22.273 DRAWN/s (owner: "the player's head was properly over Jin but not during his idle / when standing still after moving" - not seen on the simulator, whose head does not move): where the body is DRAWN against your eyes' place, in the drawn body's own frame, after every step above
             static u64 drAt = 0; const u64 dn = GetTickCount64(); const int q0 = armsD[0].sh, q1 = armsD[1].sh; const float su = g_cfg.unitsPerM * 0.01f;
             if (dn - drAt >= 1000 && armsReady.load() && q0 >= 0 && q1 >= 0 && q0 < cnt && q1 < cnt && su > 0.0f) { drAt = dn; const float hrefD[3] = {H0[0] + sh[0], H0[1] + sh[1], H0[2]};
@@ -7518,7 +7526,7 @@ static void hAnimJob(u8 *job) {
         // Sprint was repeated in both directions. These are not speed thresholds.
         const u64 action=g_jinActId.load(); const int mode=g_jinMode.load();
         // 0.22.267 a Jin whose actions the lists do not know (the opening): an upright stand / an upright run read from what he does (locomotion_action.h)
-        static u64 upStillAt=0,upFastAt=0; static float upStoodCm=0; const u64 upNow=GetTickCount64(); const float upSpeed=speedMs.load();
+        static u64 upStillAt=0,upFastAt=0; static float upStoodCm=0; static u64 idleStandAct=0,idleStandAt=0; static float idleStandCm=0; static std::atomic<u64> nIdleDipHeld{0}; const u64 upNow=GetTickCount64(); const float upSpeed=speedMs.load();
         if(mode!=1 || !nativeFresh){upStillAt=upFastAt=0;} else { if(upSpeed<.1f){if(!upStillAt)upStillAt=upNow;}else upStillAt=0; if(upSpeed>=3.f){if(!upFastAt)upFastAt=upNow;}else upFastAt=0; }
         const bool knownStand=action==0x0B8C197DC0CA1831ull || action==0xE4E5E370CBBCAEDCull;
         const bool upStand=mode==1 && nativeFresh && !knownStand && !locomotion_action::running(action) && locomotion_action::uprightStanding(upSpeed,h.cm,upStillAt?upNow-upStillAt:0);
@@ -7538,8 +7546,15 @@ static void hAnimJob(u8 *job) {
         else if(upRun) h.motion=camera_height::Motion::Running;
         else if(mode==1 && speedMs.load()<.1f && knownStand) h.motion=camera_height::Motion::Standing;
         else if(upStand) h.motion=camera_height::Motion::Standing;
+        // 0.22.277 (owner, the prologue after the beach: "my camera would randomly drop down and slowly move back up"; log: still, under the standing action
+        // f493c570b1048d0b, the head joint went 162 -> 115 - 138 cm for 2 - 3 s, three times in a minute - the wounded Jin's idle bends over in pain). A dip
+        // of the same action he was standing in a moment ago, while he stands still, keeps the eye level the way a parry's dip does (camera_height Defense:
+        // the level of the tick before, let go over 0.35 s when the animation is up again, 45 cm at most). Any other action (a crouch) is followed as before.
+        else if(mode==1 && nativeFresh && action && action==idleStandAct && upNow-idleStandAt<6000 && upSpeed<.3f && h.cm<idleStandCm-4.f) { h.motion=camera_height::Motion::Defense; nIdleDipHeld++; }
         else if(mode==1 && locomotion_action::recovery(action)) h.motion=camera_height::Motion::Recovery;
         if(nativeFresh && h.motion==camera_height::Motion::Standing && h.cm>=160.f && h.cm<=185.f) upStoodCm=upStoodCm>0?upStoodCm+(h.cm-upStoodCm)*.05f:h.cm;
+        if(nativeFresh && h.motion==camera_height::Motion::Standing){idleStandAct=action;idleStandAt=upNow;idleStandCm=h.cm;}
+        { static u64 nIdleLog=0,idleLogAt=0; if(nIdleDipHeld.load()!=nIdleLog && upNow-idleLogAt>=5000){idleLogAt=upNow;nIdleLog=nIdleDipHeld.load();logf("HEIGHT: a still idle's dip (action %016llx, head joint %.0f cm, standing %.0f cm) - the eye level is kept (%llu poses so far)",(unsigned long long)action,h.cm,idleStandCm,(unsigned long long)nIdleLog);} }
         { static std::atomic<u64> nUpStand{0},nUpRun{0}; static u64 upTold=0; if(upStand)nUpStand++; if(upRun)nUpRun++; if((upStand||upRun) && upNow-upTold>=10000){upTold=upNow;logf("HEIGHT: Jin's action %016llx is not one the height rule knows - read from what he does: %s (%.1f m/s, head joint %.0f cm, standing %.0f cm; so far standing %llu, running %llu poses)",(unsigned long long)action,upRun?"an upright run":"an upright stand",upSpeed,h.cm,upStoodCm,(unsigned long long)nUpStand.load(),(unsigned long long)nUpRun.load());} }
         if(nativeFresh) {AcquireSRWLockExclusive(&nativeHeightLock);nativeHeightObservation=h;ReleaseSRWLockExclusive(&nativeHeightLock);}
     }
@@ -17609,6 +17624,12 @@ static void tick(u64 now) {
         for (int j = 0; j < pn; j++) { bool f = false; for (int i = 0; i < n; i++) if (L[i] == pe[j]) f = true; if (!f) logf("GWR WATCH: - %p slot %d", (void *)pe[j], ps[j]); }
         pn = n; for (int i = 0; i < n; i++) { pe[i] = L[i]; ps[i] = S[i]; pj[i] = *(int *)(L[i] + 0xF0); ph[i] = L[i][0x74]; }
         if (now >= until) { g_gwWatch = 0; until = 0; pn = 0; logf("GWR WATCH: off"); } }
+    {   // 0.22.277 research (owner: "why can't you just see if the sword or sheath are actually on my hip"): Jin's gadget entities (slot, joint, hidden) logged
+        // whenever that set changes - to find the one that is his katana / sheath, with the sword and without it (the wounded Jin after the beach)
+        static u64 gAt = 0, gSig = 0; const u64 gn = GetTickCount64(); if (hero && gn - gAt >= 2000) { gAt = gn; u8 *L[64]; int S[64]; const int n = gadgets(hero, L, S, 64); u64 sig = 1469598103934665603ull;
+            for (int i = 0; i < n; i++) { const u64 v = ((u64)(u32)S[i] << 40) ^ ((u64)(u32)*(int *)(L[i] + 0xF0) << 8) ^ L[i][0x74]; sig ^= v; sig *= 1099511628211ull; }
+            if (sig != gSig) { gSig = sig; char b2[1800]; int o = 0; for (int i = 0; i < n && o < 1700; i++) o += snprintf(b2 + o, sizeof b2 - (size_t)o, " [slot %d joint %d hidden %d]", S[i], *(int *)(L[i] + 0xF0), (int)L[i][0x74]);
+                logf("GADGETS: Jin's gadget entities changed - %d:%s", n, b2); } } }
     if (g_gwList.exchange(0)) { u8 *L[64]; int S[64]; const int n = gadgets(hero, L, S, 64); float hp[3] = {0, 0, 0}; const bool ho = hero && bowaim::posOf(hero, hp); const float u = g_cfg.unitsPerM * 0.01f;
         logf("GWR: %d gadgets on Jin", n);
         for (int i = 0; i < n; i++) { u8 *e = L[i]; float p[3] = {0, 0, 0}; const bool po = bowaim::posOf(e, p); const float d = ho && po ? sqrtf((p[0] - hp[0]) * (p[0] - hp[0]) + (p[1] - hp[1]) * (p[1] - hp[1]) + (p[2] - hp[2]) * (p[2] - hp[2])) / (100.0f * u) : -1.0f;
