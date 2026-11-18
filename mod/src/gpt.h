@@ -89,11 +89,13 @@ static void noteTarget(u8 *ctx, int vi, int pass, const u8 *target) {
         natSize(readable(ctx + 0x2C8, 8) ? *(u8 **)(ctx + 0x2C8) : nullptr, T.w, T.h, T.fmt); natSize(readable(ctx + 0x308, 8) ? *(u8 **)(ctx + 0x308) : nullptr, T.dw, T.dh, T.dfmt); }
     tgtLk = 0; }
 // ui::hRT, after the bind
-static void onBind(u8 *ctx, u8 *mainV, const u8 *target) {
+// 0.22.277d: also a mark at the start of every pass BODY (compute passes bind no target: their GPU time used to land in the pass before them,
+// or in the unmeasured gap before a render's first bind)
+static void onBind(u8 *ctx, u8 *mainV, const u8 *target, bool body = false) {
     if (!on.load(std::memory_order_relaxed) || g_cfg.xr != 4 || !ctx) return;
     u8 *view = *(u8 **)(ctx + 0x2A60); const int pass = *(int *)(ctx + 0x2A50); if (pass < 0 || pass >= NP) return;
     const int vi = viewIdx(view, mainV); if (vi < 0) return;
-    noteTarget(ctx, vi, pass, target);
+    if (!body) noteTarget(ctx, vi, pass, target);
     ID3D12GraphicsCommandList *gl = taa::listOf(ctx); if (!gl) { nNoList++; return; }
     if (gl->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT) { nNotDirect++; return; }
     if (!make(gl)) return;

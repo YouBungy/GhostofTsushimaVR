@@ -3386,6 +3386,7 @@ static const HistPreset kPresets[] = {
     {"9 PER-EYE CULLING + PER-EYE TAA HISTORY + VELOCITY (ghost test)", 0, 0, 0, 0, 0, 0, 3, 7},
 };
 static const int NPRESET = (int)(sizeof kPresets / sizeof kPresets[0]);
+static std::atomic<int> g_hzMode{0}; static std::atomic<u64> g_hzShownAt{0};   /* 0.22.278 Numpad 8: the haze test modes, shown as yellow squares */
 static std::atomic<int> g_preset{0}; static std::atomic<u64> g_presetShownAt{0}; static std::atomic<int> g_abStep{0}; static std::atomic<u64> g_abShownAt{0};   /* 0.19.77 the Ctrl+Alt+F8 step shown in the headset */
 static int g_presetVo = 0; static int g_presetMode[2] = {6, 6}; static int g_presetFor = -1;   // 0.22.19 the preset per stereo mode (0 alternate-eye, 1 same-frame) and the mode it was applied for
 void occ::setVoFast(bool f) { cutp::setForce(cutp::G_VO, g_presetVo | ((f && occ::fastMode.load() == 1) ? 1 : 0)); }
@@ -3786,19 +3787,23 @@ static LONG g_nativeFgTicket=0;static bool g_nativeFgStalled=false;
 // ch09 "the runtime owns the pacing"). Here both waits - for room beside the host's unconsumed pairs and for the host's next ticket - were bounded at 100 ms:
 // now native_fg_wait_ms, 20 by default (5 .. 100). A host that stops taking frames costs one short wait, then the game runs on and the unconsumed pair's
 // motion history is overwritten (OFXR drops that one generated frame). g_nativeFgWaitMs is declared with g_fgOptical
+namespace fgpace { static std::atomic<u64> blWaits{0}, blUs{0}, blTimeouts{0}, tkWaits{0}, tkUs{0}, tkTimeouts{0}, tkFree{0}, ticks{0}, bothWaited{0}; static bool blThisTick = false; }   // 0.22.279 FGPACE/5s: the two frame-generation waits per tick
 namespace nativeFgQueue {
 // Keep the two unconsumed pairs that fit beside the displayed pair. The host
 // acknowledges queued copies, not presentation completion; leases independently
 // protect every source still being read by its GPU.
 static std::atomic<int> backlog{1};static std::atomic<u64> produced{0};
 static void waitBacklog(){
-    if(!backlog.load()||!S)return;static u64 stalled=0;const u64 start=GetTickCount64();
+    fgpace::blThisTick=false;if(!backlog.load()||!S)return;static u64 stalled=0;const u64 start=GetTickCount64();LARGE_INTEGER q0,q1,fq;QueryPerformanceCounter(&q0);bool waited=false;
+    auto done=[&]{if(!waited)return;QueryPerformanceCounter(&q1);QueryPerformanceFrequency(&fq);fgpace::blWaits++;fgpace::blUs+=(u64)((q1.QuadPart-q0.QuadPart)*1000000/fq.QuadPart);fgpace::blThisTick=true;};
     while(S->nativeFgPace && hostFresh() && !g_flatRender.load()){
         const u64 ack=(u64)InterlockedCompareExchange64(&S->nativeFgAccepted,0,0);
-        if(!render_policy::nativeBacklogFull(produced.load(),ack)||ack==stalled)return;
-        if(GetTickCount64()-start>=(u64)g_nativeFgWaitMs){stalled=ack;static u64 nSt=0;const u64 k=nSt++;if(k<20||k%100==0)logf("NATIVE BACKLOG: consumer stalled; bounded wait released after %d ms (%llu so far; native_fg_wait_ms)",g_nativeFgWaitMs,(unsigned long long)k+1);return;}
+        if(!render_policy::nativeBacklogFull(produced.load(),ack)||ack==stalled){done();return;}
+        waited=true;
+        if(GetTickCount64()-start>=(u64)g_nativeFgWaitMs){stalled=ack;fgpace::blTimeouts++;done();static u64 nSt=0;const u64 k=nSt++;if(k<20||k%100==0)logf("NATIVE BACKLOG: consumer stalled; bounded wait released after %d ms (%llu so far; native_fg_wait_ms)",g_nativeFgWaitMs,(unsigned long long)k+1);return;}
         Sleep(1);
     }
+    done();
 }
 }
 #ifdef GOTVR_ISOLATED_VR_TEST
@@ -3826,18 +3831,19 @@ static void nativeFgPace() {
     LONG &last=g_nativeFgTicket;bool &stalled=g_nativeFgStalled;
     static u64 waits = 0, timeouts = 0;
     if (!S) return;
-    LONG ticket = S->poseSeq;
+    LONG ticket = S->poseSeq; fgpace::ticks++;
     int state = afwPaceStep(ticket, last, S->poseValid, stalled);
-    if (state == 0) { last = ticket; stalled = false; return; }
+    if (state == 0) { last = ticket; stalled = false; fgpace::tkFree++; return; }
     if (state == 2) return;
-    const u64 start = GetTickCount64(); ++waits;
+    const u64 start = GetTickCount64(); ++waits; LARGE_INTEGER t0, t1, tf; QueryPerformanceCounter(&t0); fgpace::tkWaits++; if (fgpace::blThisTick) fgpace::bothWaited++;
+    struct TkEnd { LARGE_INTEGER &a, &b, &f; ~TkEnd() { QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f); fgpace::tkUs += (u64)((b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart); } } tkEnd{t0, t1, tf};
     while (S->nativeFgPace && hostFresh()) {
         Sleep(1); ticket = S->poseSeq;
         state = afwPaceStep(ticket, last, S->poseValid, false);
         if (state == 0) { last = ticket; stalled = false; return; }
         if (state == 2) return;
         if (GetTickCount64() - start >= (u64)g_nativeFgWaitMs) {
-            stalled = true; last = ticket & ~1; ++timeouts;
+            stalled = true; last = ticket & ~1; ++timeouts; fgpace::tkTimeouts++;
             if (timeouts <= 5 || timeouts % 100 == 0) logf("OFXR pace: host ticket stalled; released game after %d ms (%llu waits, %llu timeouts)", g_nativeFgWaitMs, (unsigned long long)waits, (unsigned long long)timeouts);
             return;
         }
@@ -13123,6 +13129,9 @@ static void tick() {   // game thread, after the game's tick
         const u64 q = nVQ.exchange(0), h = nVQHit.exchange(0), hs2 = nVQShared.exchange(0), sf = nSafeFault.exchange(0); const u64 cw = g_capWaits.exchange(0), cu = g_capWaitUs.exchange(0); const u64 bu = g_busyUs.exchange(0), bn = g_busyN.exchange(0);
         logf("   PERF/5s: memory checks %llu kernel queries + %llu from the cache (%llu from another thread's answer), safe-copy faults %llu | game paced (cap %d pairs/s in VR now, max %d, adaptive %d: lowered %llu / raised %llu times; host %.0f fps of %.0f; %d menus): waited %llu times, %.1f ms on average | game thread busy %.2f ms per pair over %llu pairs (perf_fast_memcheck %d, perf_lod_scale %.2f, stereo_sf_prep_grass %d)", (unsigned long long)q, (unsigned long long)h, (unsigned long long)hs2, (unsigned long long)sf, g_pairCap, g_pairCapMax, (int)g_paceAdaptive,
              (unsigned long long)g_capDowns.load(), (unsigned long long)g_capUps.load(), g_hostFps.load(), g_displayHz.load(), g_menuAuto && g_displayHz.load() >= 50.0f ? (int)(g_displayHz.load() + 0.5f) : g_menuCap, (unsigned long long)cw, cw ? cu / 1000.0 / cw : 0.0, bn ? bu / 1000.0 / bn : 0.0, (unsigned long long)bn, g_memMode, g_lodScale, sfPrepGrass);
+        { const u64 tk = fgpace::ticks.exchange(0); if (tk) { const u64 bw = fgpace::blWaits.exchange(0), bu = fgpace::blUs.exchange(0), bt = fgpace::blTimeouts.exchange(0), tw = fgpace::tkWaits.exchange(0), tu = fgpace::tkUs.exchange(0), tt = fgpace::tkTimeouts.exchange(0), tf = fgpace::tkFree.exchange(0), both = fgpace::bothWaited.exchange(0);
+            logf("   FGPACE/5s: frame-generation pairs %llu | host-backlog wait: %llu pairs waited, %.1f ms each, %llu gave up at %d ms | OFXR signal wait: %llu waited (%.1f ms each, %llu gave up), %llu started at once | waited for both in one pair %llu",
+                 (unsigned long long)tk, (unsigned long long)bw, bw ? bu / 1000.0 / (double)bw : 0.0, (unsigned long long)bt, g_nativeFgWaitMs, (unsigned long long)tw, tw ? tu / 1000.0 / (double)tw : 0.0, (unsigned long long)tt, (unsigned long long)tf, (unsigned long long)both); } }
         rld::report();
         if (g_cfg.xr == 4) { const u64 t = occ::nOccTests.exchange(0), h = occ::nOccHidden.exchange(0), e = occ::nOccKeptEdge.exchange(0), k = occ::nOccKeptNear.exchange(0), gk0 = occ::nOccKeptGrow.exchange(0), sk = occ::nOccKeptSelf.exchange(0), hk2 = occ::nOccKeptHold.exchange(0), gk = gk0 + sk + hk2; const float z0 = occ::occZmin.exchange(0.0f), z1 = occ::occZmax.exchange(0.0f);
             logf("   OCCSAFE/5s: CPU occlusion box tests %llu (cull_cpu_occlusion %d) - called hidden %llu, of them kept for the border band %llu (%.0f %%) and for being near %llu (%.0f m), behind something nearer than %.1f m (Jin himself) %llu, seen when grown %llu (%.1f m + %.1f deg), seen in the last %d ms (either eye) %llu; left hidden %llu | occlusion image %dx%d | hidden boxes' nearest depth %.0f..%.0f m",
@@ -18650,7 +18659,7 @@ static void hPassBody(void *ctxp, void *split) {
             if (eye == 1) { const int d = s2::atBody(view, pass, m); if (d == -1) return; if (d != INT_MIN && pass == 45) { s2r = (int *)(view + 0x13C4 + 45 * 8); s2old = *s2r; s2new = d; *s2r = d; } } } }
     const bool mv = view == mainView(); if (mv) trans::atBody(ctx, pass, true);   // 0.22.72d the colour before pass 56 / after it (the next body)
     taa::tl_ptclPass = mv ? pass : -2;   // 0.22.177 N9 research
-    if ((gpt::on.load(std::memory_order_relaxed) || g_peCensus) && g_cfg.xr == 4) { LARGE_INTEGER a, b; QueryPerformanceCounter(&a); oPassBody(ctxp, split); QueryPerformanceCounter(&b);   // 0.22.83 P0 CPU time + items per pass
+    if ((gpt::on.load(std::memory_order_relaxed) || g_peCensus) && g_cfg.xr == 4) { LARGE_INTEGER a, b; if (gpt::on.load(std::memory_order_relaxed)) gpt::onBind(ctx, mainView(), nullptr, true); QueryPerformanceCounter(&a); oPassBody(ctxp, split); QueryPerformanceCounter(&b);   // 0.22.83 P0 CPU time + items per pass
         static LONGLONG qf = 0; if (!qf) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); qf = f.QuadPart ? f.QuadPart : 1; } gpt::onBody(ctx, mainView(), pass, (u64)((b.QuadPart - a.QuadPart) * 1000000 / qf)); }
     else oPassBody(ctxp, split);
     if (s2r && *s2r == s2new) *s2r = s2old;   // 0.22.163 pass 45's range as the game wrote it (the body copied it into its chunks at its start)
@@ -21311,6 +21320,21 @@ static void copyFrame(u32 frame) {
             D3D12_RECT r[9]; for (int i = 0; i < n; i++) r[i] = {x0 + i * (sq + gap), y0, x0 + i * (sq + gap) + sq, y0 + sq};
             cl->ClearRenderTargetView(hnd, st <= 0 ? red : cyan, n, r);
             br.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET; br.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON; cl->ResourceBarrier(1, &br);mirrorSourceState=D3D12_RESOURCE_STATE_COMMON;
+        }
+    }
+    {   // 0.22.278 the haze test mode (Numpad 8): for 3 s after a press, at the middle: mode 0 = one RED square, mode N = N YELLOW squares
+        const u64 sh = g_hzShownAt.load();
+        if (rtvOk && g_cfg.xr == 4 && sh && GetTickCount64() - sh < 3000) {
+            D3D12_RESOURCE_BARRIER br{}; br.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; br.Transition.pResource = tex[ti]; br.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            br.Transition.StateBefore = mirrorSourceState; br.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET; cl->ResourceBarrier(1, &br);
+            D3D12_CPU_DESCRIPTOR_HANDLE hnd = rtvHeap->GetCPUDescriptorHandleForHeapStart(); hnd.ptr += (SIZE_T)ti * rtvInc;
+            const int md = g_hzMode.load(), n = md <= 0 ? 1 : md > 9 ? 9 : md; const LONG sq = (LONG)(H / 36 > 8 ? H / 36 : 8), gap = sq / 2, tw = n * sq + (n - 1) * gap;
+            const LONG x0 = (LONG)W / 2 - tw / 2, y0 = (LONG)H / 2;
+            D3D12_RECT bg{x0 - gap, y0 - gap, x0 + tw + gap, y0 + sq + gap}; const float black[4] = {0, 0, 0, 1}, red[4] = {1, 0.1f, 0.1f, 1}, yel[4] = {1, 0.9f, 0.1f, 1};
+            cl->ClearRenderTargetView(hnd, black, 1, &bg);
+            D3D12_RECT r[9]; for (int i = 0; i < n; i++) r[i] = {x0 + i * (sq + gap), y0, x0 + i * (sq + gap) + sq, y0 + sq};
+            cl->ClearRenderTargetView(hnd, md <= 0 ? red : yel, n, r);
+            br.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET; br.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON; cl->ResourceBarrier(1, &br); mirrorSourceState = D3D12_RESOURCE_STATE_COMMON;
         }
     }
     // monitor = left eye only (0.9.5): under xr=4 consecutive presents alternate eyes, so the window showed both
@@ -24918,6 +24942,21 @@ static DWORD WINAPI worker(void *) {
                     logf("HOTKEY Ctrl+%s: %s hand 1 cm %s", i == 0 ? "PageDown" : i == 1 ? "PageUp" : i == 2 ? "End" : "Home", i < 2 ? "right" : "left", i % 2 == 0 ? (i < 2 ? "down the hilt (toward the pommel)" : "down the sheath") : (i < 2 ? "up the hilt (toward the guard)" : "up the sheath (toward the guard)")); }
                 pa[i] = dn; } }
         if (g_cfg.xr == 4 && g_ui.layer) ui::hostUiOk = S && S->uiOk ? 1 : 0;
+        if (g_cfg.xr == 4 && !g_playFlat) {   // 0.22.278 (owner: "give me a button to switch everything and I will test it in my headset"): Numpad 8 (NumLock on)
+            // steps through the haze test modes, one change from normal each, live (not saved); the mode shows as yellow squares for 3 s (normal = one red square)
+            static bool p8 = false, have = false; static int sFog, sPs, sChain, sOwner, sWarm, sCut; static u32 sOcc;
+            const bool d8 = (GetAsyncKeyState(VK_NUMPAD8) & 0x8000) && !(GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000);
+            if (d8 && !p8) {
+                if (!have) { have = true; sFog = g_fogPerEye; sPs = g_psPerEye.load(); sChain = g_dlssEyeChain.load(); sOwner = g_shadowOwner.load(); sWarm = g_cutWarmHold; sCut = z0::sfCutHold; sOcc = g_occExempt.load(); }
+                const int m = (g_hzMode.load() + 1) % 9; g_hzMode = m;
+                g_fogPerEye = sFog; g_hdSameEyes = 0; g_psPerEye = sPs; g_dlssEyeChain = sChain; g_shadowFreshUntil = 0; g_shadowOwner = sOwner; g_occExempt = sOcc; g_cutWarmHold = sWarm; z0::sfCutHold = sCut;
+                static const char *nm[9] = {"NORMAL (your settings)", "fog per eye OFF", "both eyes drawn from ONE camera (no depth)", "per-eye particles OFF", "DLSS / TAA eye chain OFF",
+                                            "shadow mask without history", "shadow schedule from the left render only", "occlusion culling exempt (all test sites visible)", "camera-cut holds OFF"};
+                switch (m) { case 1: g_fogPerEye = 0; break; case 2: g_hdSameEyes = 1; break; case 3: g_psPerEye = 0; break; case 4: g_dlssEyeChain = 0; break;
+                             case 5: g_shadowFreshUntil = ~0ull; break; case 6: g_shadowOwner = 1; break; case 7: g_occExempt = 0x7Fu; break; case 8: g_cutWarmHold = 0; z0::sfCutHold = 0; break; default: break; }
+                g_hzShownAt = GetTickCount64();
+                logf("HAZE TEST (Numpad 8): mode %d of 8 - %s (live, not saved)", m, nm[m]); }
+            p8 = d8; }
         if (g_cfg.hotkeys) {
             { static bool pb = false; const bool db = g_cfg.debugHotkeys && (GetAsyncKeyState(VK_BACK) & 0x8000) && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_MENU) & 0x8000); if (db && !pb) ksnd::dropLastLight(); pb = db; }   // 0.19.83
             { static bool p3 = false; const bool d3 = g_cfg.debugHotkeys && (GetAsyncKeyState(VK_NUMPAD3) & 0x8000) && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_MENU) & 0x8000); if (d3 && !p3) ksnd::katanaSoundTest(); p3 = d3; }   // 0.22.23
