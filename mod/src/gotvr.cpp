@@ -545,7 +545,7 @@ static float g_arcLowerDeg = 5.0f; static std::atomic<u64> g_nArcLowered{0};
 static inline void pitchDown(float *w, float deg) {   // rows: forward 0..2, left 4..6, up 8..10 (row vectors); turned about left so forward goes toward -up
     const float a = deg * 0.01745329f, c = cosf(a), sn = sinf(a); float f[3], u[3]; for (int k = 0; k < 3; k++) { f[k] = w[k] * c - w[8 + k] * sn; u[k] = w[8 + k] * c + w[k] * sn; } for (int k = 0; k < 3; k++) { w[k] = f[k]; w[8 + k] = u[k]; } }
 static int g_hupResearch = 0;   /* 0.22.77 hero_upgrade_research: the technique-task research scan (0.22.40-0.22.48); 0 = off */
-static int g_taaShadowsPerEye = 1;   /* 0.22.12 taa_shadows_per_eye */ static int g_fogPerEye = 0;   /* 0.22.27 t6 fog_per_eye; 0.22.31 default 0 */ static int g_fogCutDrop = 1;   /* 0.22.273 fog_cut_drop: both eyes' banked fog volumes are dropped at a camera cut */ static int g_fogPerEyeAer = 1;   /* 0.22.160 default 1 (afwcap_7-9: the eyes' far / fog mismatch 6.1-6.6 on, 10.8-17.5 off); 0.22.159 fog_per_eye_aer: the per-eye fog volumes in alternate-eye pairs too (the owner 2026-11-04: smoke / fog offset per eye in AER) */ static int g_taaEyeChainIni = 0;   /* 0.22.27 t6 taa_eye_chain (GoTVR\\taa_chain.txt sets it live) */ static int g_cpuOccKeep = 1;   /* 0.22.27 t6 cull_cpu_occlusion; 0.22.31 default 1 */ static float g_occEdgePct = 10.0f, g_occNearM = 15.0f, g_occGrowM = 0.5f, g_occGrowDeg = 2.0f, g_occSelfM = 2.0f; static int g_occHoldMs = 500;   /* 0.22.36 cull_occ_hold_ms */ static int g_occKeeps = 0; static int g_guardAnimBuilt = 0;   /* 0.22.44 enemy_guard_anim_built */ static int g_guardReplay = 0;   /* 0.22.45 enemy_guard_replay */ static int g_occPerEye = 1; static int g_occBorder = 1;   /* 0.22.42 cull_occ_border */ static unsigned long long g_techLock = 0;   /* 0.22.46 technique_test_lock */ static float g_reloadStatMul = 1.0f;   /* 0.22.38 bow_reload_stat_mul (research: 1 = untouched) */   /* 0.22.37 cull_occ_per_eye */   /* 0.22.37 cull_occ_keeps: the 0.22.31-0.22.36 keeps (border / near / Jin / grown / hold) - off now that each eye has its own occlusion (owner: "If this fix works for culling we need to put the others to default to not decrease performance") */   /* 0.22.31 cull_occ_edge_pct / cull_occ_near_m */
+static int g_taaShadowsPerEye = 1;   /* 0.22.12 taa_shadows_per_eye */ static int g_fogPerEye = 0;   /* 0.22.27 t6 fog_per_eye; 0.22.31 default 0 */ static int g_fogCutDrop = 1;   /* 0.22.273 fog_cut_drop: both eyes' banked fog volumes are dropped at a camera cut */ static int g_fogPerEyeAer = 1;   /* 0.22.160 default 1 (afwcap_7-9: the eyes' far / fog mismatch 6.1-6.6 on, 10.8-17.5 off); 0.22.159 fog_per_eye_aer: the per-eye fog volumes in alternate-eye pairs too (the owner 2026-11-04: smoke / fog offset per eye in AER) */ static int g_taaEyeChainIni = 0;   /* 0.22.27 t6 taa_eye_chain (GoTVR\\taa_chain.txt sets it live) */ static int g_cpuOccKeep = 1;   /* 0.22.27 t6 cull_cpu_occlusion; 0.22.31 default 1 */ static float g_occEdgePct = 10.0f, g_occNearM = 15.0f, g_occGrowM = 0.5f, g_occGrowDeg = 2.0f, g_occSelfM = 2.0f; static int g_occHoldMs = 500;   /* 0.22.36 cull_occ_hold_ms */ static int g_occKeeps = 0; static int g_guardAnimBuilt = 0;   /* 0.22.44 enemy_guard_anim_built */ static int g_guardReplay = 0;   /* 0.22.45 enemy_guard_replay */ static int g_occPerEye = 1; static int g_occUnion = 1;   /* 0.22.277d cull_occ_union */ static int g_occBorder = 1;   /* 0.22.42 cull_occ_border */ static unsigned long long g_techLock = 0;   /* 0.22.46 technique_test_lock */ static float g_reloadStatMul = 1.0f;   /* 0.22.38 bow_reload_stat_mul (research: 1 = untouched) */   /* 0.22.37 cull_occ_per_eye */   /* 0.22.37 cull_occ_keeps: the 0.22.31-0.22.36 keeps (border / near / Jin / grown / hold) - off now that each eye has its own occlusion (owner: "If this fix works for culling we need to put the others to default to not decrease performance") */   /* 0.22.31 cull_occ_edge_pct / cull_occ_near_m */
 static int g_dlssJitPairs = 1, g_dlssJitPhases = 18, g_dlssShadowsPerEye = 1, g_dlssPreset = 0, g_dlssSsfxPerEye = 0, g_dlssPrepassPerEye = 0, g_fovPreset = 2, g_fovPasses = 1; static float g_fovInner = 0.0f, g_fovMid = 0.0f;   /* 0.19.50 dlss::jit; 0.19.53 dlss_shadows_per_eye */
 struct Config { int xr = 0; int census = 1; int hotkeys = 1; int debugHotkeys = 0; float unitsPerM = 100.0f; int headPos = 1; int level = 1; int queueFallback = 1; int widen = 1; int histReset = 0; int histMode = 0; int histModeSf = 0; int mirrorWide = 1; int mirrorLeft = 1; int dlssMode = 0; int upscaler = 0;   /* 0.22.252 vr_aa: 0 taa, 1 dlss, 2 fsr */ };
 static float g_nativeUnitsPerM = 100.0f;
@@ -848,7 +848,7 @@ static void loadConfig() {
         GetPrivateProfileStringW(L"gotvr", L"cull_occ_grow_deg", L"2", b, 32, ini); v = (float)_wtof(b); if (std::isfinite(v) && v >= 0.0f && v <= 20.0f) g_occGrowDeg = v;
         GetPrivateProfileStringW(L"gotvr", L"cull_occ_self_m", L"2", b, 32, ini); v = (float)_wtof(b); if (std::isfinite(v) && v >= 0.0f && v <= 20.0f) g_occSelfM = v;   /* 0.22.34 */
         { const int hm = GetPrivateProfileIntW(L"gotvr", L"cull_occ_hold_ms", 500, ini); g_occHoldMs = hm < 0 ? 0 : hm > 10000 ? 10000 : hm; }
-        g_occKeeps = GetPrivateProfileIntW(L"gotvr", L"cull_occ_keeps", 0, ini) ? 1 : 0; g_occPerEye = GetPrivateProfileIntW(L"gotvr", L"cull_occ_per_eye", 1, ini) ? 1 : 0; g_occBorder = GetPrivateProfileIntW(L"gotvr", L"cull_occ_border", 1, ini) ? 1 : 0; }   /* 0.22.37 */   /* 0.22.36 */   /* 0.22.33 */   /* 0.22.31 */   /* 0.22.27 t6 (not written); 0.22.31 default 1 again: the engine's own test, as in the morning's playable state */
+        g_occKeeps = GetPrivateProfileIntW(L"gotvr", L"cull_occ_keeps", 0, ini) ? 1 : 0; g_occPerEye = GetPrivateProfileIntW(L"gotvr", L"cull_occ_per_eye", 1, ini) ? 1 : 0; g_occUnion = GetPrivateProfileIntW(L"gotvr", L"cull_occ_union", 1, ini) ? 1 : 0; g_occBorder = GetPrivateProfileIntW(L"gotvr", L"cull_occ_border", 1, ini) ? 1 : 0; }   /* 0.22.37 */   /* 0.22.36 */   /* 0.22.33 */   /* 0.22.31 */   /* 0.22.27 t6 (not written); 0.22.31 default 1 again: the engine's own test, as in the morning's playable state */
       g_dlssSsfxPerEye = GetPrivateProfileIntW(L"gotvr", L"dlss_ssfx_per_eye", 0, ini) ? 1 : 0;
       { wchar_t v[16]; GetPrivateProfileStringW(L"gotvr", L"dlss_preset", L"0", v, 16, ini); int pr = 0; if (v[0] >= L'A' && v[0] <= L'M') pr = v[0] - L'A' + 1; else if (v[0] >= L'a' && v[0] <= L'm') pr = v[0] - L'a' + 1; else pr = _wtoi(v); g_dlssPreset = pr >= 0 && pr <= 13 ? pr : 0; }   // 0.19.72
       { wchar_t q[8]; if (!GetPrivateProfileStringW(L"gotvr", L"dlss_right_eye_create_keys", L"", q, 8, ini)) WritePrivateProfileStringW(L"gotvr", L"dlss_right_eye_create_keys", L"1", ini); g_dlssCreateKeys = GetPrivateProfileIntW(L"gotvr", L"dlss_right_eye_create_keys", 1, ini) ? 1 : 0; }   // 0.19.85
@@ -1064,6 +1064,11 @@ static std::atomic<u64> c_engineCuts{0};  // camera cuts the ENGINE raised itsel
 // temporal parameters 0x63D4C0 / 0x63D960, the temporal pass 0x60C7F0, the fog's 0.95 blend, the mod's per-eye histories) went on from the shot before the
 // cut. The left render's word is kept here and put back on the camera at the start of the right render; that render's own step 47 clears it again
 static std::atomic<int> g_leftCutWord{0}; static std::atomic<u64> nRightCutWord{0};
+// 0.22.277d stereo_cut_warm_hold (owner, video of the prologue: "when the camera cuts, you can see the lighting isn't properly loaded/shadows arent there for a
+// frame or so and they pop in"; the video at 1:10.4, 1:19.6, 1:35.5: the first picture of every new shot has no screen-space reflections, no wet sheen and dim
+// fire light - the engine's temporal lighting starts over at a cut (cam+0x7D8) and is whole from its second picture on). The cut tick's pair (both eyes) is
+// rendered as ever - the engine needs it to build that history - but not handed to the headset: the eyes keep the pair before for that one frame. 0 = as before
+static int g_cutWarmHold = 1; static std::atomic<int> g_cutPairHold{0}; static std::atomic<u64> g_cutPairHoldUntil{0}, g_cutPairHeld{0};
 
 // ---------------- shared block with GoTVRHost.exe ----------------
 static GvShared *S; static HANDLE g_map, g_hostProc;
@@ -1298,6 +1303,7 @@ static void hCamT(u8 *cam) {
     if (a) { t_cutNow = false; if (g_flatCut.load() > 0) { g_flatCut--; t_cutNow = true; mvfix::warmFor(30); } }
     if (a && *(int *)(cam + 0x7D8) && g_zPhase.load(std::memory_order_relaxed) != 1) c_engineCuts++;   // 0.22.277c the right render's carried cut is not a new one
     if (a && g_cfg.xr == 4 && g_zPhase.load(std::memory_order_relaxed) == 0) g_leftCutWord = *(int *)(cam + 0x7D8);   // 0.22.277c the left render's cut word (for the right render)
+    if (a && g_cfg.xr == 4 && g_cutWarmHold && !g_playFlat && g_zPhase.load(std::memory_order_relaxed) == 0 && *(int *)(cam + 0x7D8)) { g_cutPairHoldUntil = GetTickCount64() + 150; g_cutPairHold = 3; }   // 0.22.277d this tick's pair is not shown
     if (a) { occ::noteDrawn(g_camEye.load(), cam); g_camEye = g_pairPhase; occ::noteUse(g_camEye.load()); occ::fastCheck(cam);   /* 0.22.19 BANK/s diagnostic */
         // 0.19.98 (owner: "DLSS as a whole just doesn't look great ... so noisy even on quality"; DLSS review: under per-eye DLSS only the mod's private
         // AA_Velocity run got THIS eye's previous camera - every other pass, the per-object / skinned motion included, still measured motion against the
@@ -1450,6 +1456,14 @@ static Eye eyes[2] = {};
 struct Rec { u32 seq; int eye; int par; float vp[16]; float pos[4]; bool ok; };
 static Rec rec[8] = {}; static u32 seq = 0; static u64 slotHash[2] = {0, 0}; static bool slotHashOk[2] = {false, false};
 alignas(16) static u8 fakeObj[4][0x100]; static int fakeNext = 0;
+// 0.22.277d cull_occ_union (owner: "move onto the combined occlusion, as a .ini setting"; docs/SHARED_CULLING_PLAN.md P2): beside each render's own occlusion data,
+// the OTHER eye's last depth image and the camera that drew it, in the same layout (+0x40 of the object). A box this eye's image calls hidden is tested against
+// the other eye's too and culled only if both call it hidden - an object either eye could see is drawn. Only ever keeps more (never culls anything new)
+alignas(16) static u8 otherOd[4][0xC0]; static bool otherOk[4] = {}; static std::atomic<u64> nUnionBuilt{0}, nUnionNone{0};
+static std::atomic<const void *> unionOwnBuf{nullptr}; static std::atomic<int> unionIdx{-1};   // this render's own image and its other-eye data (set per setup, game thread; the render's jobs run before the next setup)
+static const long long *otherFor(const long long *od) { const u8 *p = (const u8 *)od; for (int i = 0; i < 4; i++) if (p == fakeObj[i] + 0x40) return otherOk[i] ? (const long long *)otherOd[i] : nullptr;
+    const int k = unionIdx.load(std::memory_order_acquire); if (k < 0 || !otherOk[k]) return nullptr; const void *b = unionOwnBuf.load(std::memory_order_relaxed);   // the jobs work on a copy of the data: known by its image
+    if (!b || (const void *)od[0] != b || *(const int *)(p + 8) != *(const int *)(otherOd[k] + 8) || *(const int *)(p + 0xC) != *(const int *)(otherOd[k] + 0xC)) return nullptr; return (const long long *)otherOd[k]; }
 static u8 *curObj = nullptr; static int curMode = 0; static u32 curSeq = 0;   // game thread: 0 = the engine's object, 1 = this eye's own, 2 = none
 static std::atomic<u64> nSetups{0}, nOwn[2], nNone{0}, nPass{0}, nBanked[2], nStale{0}, nCut{0}, nNoProducer{0}, nPtrOdd{0}, nSched{0}, nAge[4];
 struct Env { int par; int eye; const float *vp; const float *pos; bool steady; bool valid; const float *slotImg; int wm1, hm1, stride; };
@@ -1493,7 +1507,14 @@ static void setupCore(u8 *v, const Env &n) {
         curMode = 2; const Eye &E = eyes[n.eye];
         if (E.cur >= 0) { const Img &I = E.img[E.cur]; const u32 age = s - I.seq;
             if (I.ok && I.wm1 == n.wm1 && I.hm1 == n.hm1 && I.stride == n.stride && age >= 1 && age <= 6) { curMode = 1; nAge[age <= 2 ? 0 : age <= 3 ? 1 : age <= 4 ? 2 : 3]++; } } }
-    u8 *f = fakeObj[fakeNext]; fakeNext = (fakeNext + 1) & 3; memcpy(f, v, 0x40);   // the scheduler reads +0x08 / +0x20 (job counts), +0x34, and hands out +0x40
+    const int fi = fakeNext; u8 *f = fakeObj[fakeNext]; fakeNext = (fakeNext + 1) & 3; memcpy(f, v, 0x40);   // the scheduler reads +0x08 / +0x20 (job counts), +0x34, and hands out +0x40
+    otherOk[fi] = false; unionIdx.store(-1, std::memory_order_release); unionOwnBuf = nullptr;
+    if (curMode == 1 && g_occUnion) { const Eye &O = eyes[1 - n.eye];   // 0.22.277d cull_occ_union: the other eye's last image beside this one
+        if (O.cur >= 0) { const Img &I = O.img[O.cur]; const u32 age = s - I.seq;
+            if (I.ok && I.buf && I.wm1 == n.wm1 && I.hm1 == n.hm1 && I.stride == n.stride && age >= 1 && age <= 6) { u8 *o = otherOd[fi]; memset(o, 0, 0xC0);
+                *(const float **)(o + 0x00) = I.buf; *(int *)(o + 0x08) = I.wm1; *(int *)(o + 0x0C) = I.hm1; *(int *)(o + 0x10) = I.stride;
+                memcpy(o + 0x20, I.rows, 64); memcpy(o + 0x60, I.pos, 16); memcpy(o + 0x70, I.vp, 64); otherOk[fi] = true; nUnionBuilt++;
+                unionOwnBuf = (const void *)eyes[n.eye].img[eyes[n.eye].cur].buf; unionIdx.store(fi, std::memory_order_release); } else nUnionNone++; } else nUnionNone++; }
     if (curMode == 1) { const Img &I = eyes[n.eye].img[eyes[n.eye].cur]; f[0x34] = 1; memset(f + 0x40, 0, 0xC0); *(const float **)(f + 0x40) = I.buf; *(int *)(f + 0x48) = I.wm1; *(int *)(f + 0x4C) = I.hm1; *(int *)(f + 0x50) = I.stride;
         memcpy(f + 0x60, I.rows, 64); memcpy(f + 0xA0, I.pos, 16); memcpy(f + 0xB0, I.vp, 64); nOwn[n.eye]++; }
     else { f[0x34] = 0; nNone++; }   // no image of this eye's own: only its frustum culls this render
@@ -1643,7 +1664,7 @@ static const float *occImage(long long *od, int W, int H) {   // the image point
 // image's edge pixels, which say nothing about it. Such a box (its rect touching the image border) is now never called hidden. Unlike 0.22.31's 10 %
 // band this keeps only what the image cannot judge. cull_occ_border (1; 0 = off)
 static bool touchesBorder(int x0, int x1, int y0, int y1, int wm1, int hm1) { return wm1 > 0 && hm1 > 0 && (x0 <= 0 || y0 <= 0 || x1 >= wm1 || y1 >= hm1); }
-static std::atomic<u64> nOccKeptBorder{0};
+static std::atomic<u64> nOccKeptBorder{0}; static StripedU64 nOccKeptUnion, nOccBothHidden;   /* 0.22.277d */
 static std::atomic<u64> nOccKeptSelf{0}, nOccKeptHold{0}; static u8 occKeepAll(void *box, void *mtx, long long *od);
 // 0.22.36 (owner: "Culling problem hasn't changed and I can't tell if it got any better"; u0235 OCCSAFE: 50-240 k boxes a 5 s still hidden after the border,
 // near, Jin and grown keeps - and the complaint is objects popping IN AND OUT): visibility now has a hold - a box the occlusion test (or the keeps) saw as
@@ -1678,6 +1699,7 @@ static u8 hOccTest(void *box, void *mtx, long long *od) {
     if (watch) { static u64 last = 0; const u64 nw = GetTickCount64(); if (nw - last >= 5000) { last = nw; char b[600]; int o = 0; for (int i = 0; i < 8; i++) o += snprintf(b + o, sizeof b - o, " %s%X:%llu/%llu", (g_occExempt.load() >> i) & 1u ? "*" : "", i < 7 ? kOccSite[i] : 0, (unsigned long long)occSiteH[i].exchange(0), (unsigned long long)occSiteN[i].exchange(0));
         logf("OCCSITE/5s: Occ_TestBox by call site (return rva: hidden/tests; * = exempt, occexempt 0x%X):%s", g_occExempt.load(), b); } }
     u8 r = oOccTest(box, mtx, od); nOccTests++;
+    if (r == 0 && g_occUnion && g_cfg.xr == 4 && !g_playFlat && od) { const long long *o2 = pe::otherFor(od); if (o2 && oOccTest(box, mtx, (long long *)o2) != 0) { nOccKeptUnion++; r = 1; } else if (o2) nOccBothHidden++; }   // 0.22.277d cull_occ_union
     if (r == 0 && (watch || occlights::on.load(std::memory_order_relaxed)) && box && mtx) { const float *b = (const float *)box, *m = (const float *)mtx; occlights::nTested++;
         // the box (min b[0..2], max b[4..6]) in its matrix: its world centre and half-size (the matrix's scale from its rows)
         const float c[3] = {(b[0] + b[4]) * 0.5f, (b[1] + b[5]) * 0.5f, (b[2] + b[6]) * 0.5f}; float wc[3]; for (int k = 0; k < 3; k++) wc[k] = c[0] * m[k] + c[1] * m[4 + k] + c[2] * m[8 + k] + m[12 + k];
@@ -2113,7 +2135,7 @@ static void hP24(u8 *aa, u8 *ctx, u8 *cam) {
 // reprojection and velocity (the pass-26 / BUG-27 way, all or nothing). The compute path (0x14339DF13 set) runs on another list - left to
 // the engine (fail closed). dlss_shadows_per_eye = 0 turns it off. Built from the decompile; not measured in the headset yet.
 typedef void (*FnP25)(u8 *, u8 *, u8 *, u8 *); static FnP25 oP25 = nullptr;
-static TexSet p25H{{}, {}, {}, nullptr, "shadow mask history"}; static TexSet p25F{{}, {}, {}, nullptr, "shadow mask partner history"}; static std::atomic<u64> p25FSaves{0}, p25FRestores{0}, p25FMissing{0};   /* 0.19.73 */ static int p25Last = -1;
+static std::atomic<u64> p25CutRuns{0}, p25CutBanked{0};   /* 0.22.277d */ static TexSet p25H{{}, {}, {}, nullptr, "shadow mask history"}; static TexSet p25F{{}, {}, {}, nullptr, "shadow mask partner history"}; static std::atomic<u64> p25FSaves{0}, p25FRestores{0}, p25FMissing{0};   /* 0.19.73 */ static int p25Last = -1;
 static std::atomic<u64> p25Mixed{0}; static std::atomic<u64> p25Runs{0}, p25Restores{0}, p25Saves{0}, p25Skip{0}, p25Compute{0}, p25VelSwaps{0}, p25EngVel{0};
 // 0.19.63 (research, v65: Ctrl+Alt+F8 changed nothing): pass 25 does not take the previous camera (+0x400..+0x42F, 0x30 bytes) from the camera it is
 // given but from the GLOBAL camera (0x1EDBCC0) into its constant block (0x230 bytes from the upload allocator 0x4F5B30 on 0x1CDF6F0, dwords
@@ -2191,7 +2213,13 @@ static void hP25Do(u8 *obj, u8 *ctx, u8 *ctx2, u8 *cam) {
 #endif
     p25Runs++;
     Rep r{}; const bool compute = *(volatile u8 *)(g_base + 0x339DF13) != 0; if (compute) p25Compute++;
-    if (compute || !g_dlssShadowsPerEye || g_cfg.xr != 4 || !perEyeShadows() || !ctx || !cam || cam != *(u8 **)(g_base + RVA_CAMA) || !repFor(cam, r)) { p25Skip++; abandonHistory(); oP25(obj, ctx, ctx2, cam); return; }
+    if (compute || !g_dlssShadowsPerEye || g_cfg.xr != 4 || !perEyeShadows() || !ctx || !cam || cam != *(u8 **)(g_base + RVA_CAMA)) { p25Skip++; abandonHistory(); oP25(obj, ctx, ctx2, cam); return; }
+    // 0.22.277d (owner: "I think shadows in the left eye might be acting up too"): a camera cut's renders (the left render's cut word, carried into the right
+    // render since 0.22.277c) were not banked - the shadow mask both renders of the cut tick made was nobody's, so the next tick's LEFT render ran on the
+    // mask the RIGHT render had just made (the engine's own history: the other eye's shadows for a frame after every cut). A cut render under same-frame
+    // stereo now runs as the engine's cut (no history) and is this eye's: the right render first banks the left's fresh mask, the next run banks its own.
+    bool cutRun = false;
+    if (!repFor(cam, r)) { const int zc = g_zPhase.load(); cutRun = *(int *)(cam + 0x7D8) && (zc == 0 || zc == 1) && !g_afw.load(); if (!cutRun) { p25Skip++; abandonHistory(); oP25(obj, ctx, ctx2, cam); return; } r.eye = zc; p25CutRuns++; }
     ID3D12GraphicsCommandList *gl = listOf(ctx); u8 *rt = p26Rt(0x1E); ID3D12Resource *n = gl ? nativeOf(rt) : nullptr;
     if (!n) { p25Skip++; abandonHistory(); static int told = 0; if (!told++) logf("dlss shadows: the shadow mask RT 0x1E was not found -> the engine's own history"); oP25(obj, ctx, ctx2, cam); return; }
     const int e = r.eye & 1; bool restored = false, swapped = false; ID3D12Resource *vnat = nullptr; u8 *vrec = g_base + RVA_AA_OBJ + 0xEA90;
@@ -2222,7 +2250,11 @@ static void hP25Do(u8 *obj, u8 *ctx, u8 *ctx2, u8 *cam) {
     }
     { static u64 rec0 = 0; static int settle = 0; const u64 rc = recreations.load(); if (rc != rec0) { rec0 = rc; settle = 30; }   // 0.19.69 new textures (a setting changed): the engine's own history for 30 runs
       if (settle > 0) { settle--; p25H.ok[0] = p25H.ok[1] = false; p25F.ok[0] = p25F.ok[1] = false; p25Last = -1; okSet = false; } }
-    if (okSet && *(int *)(cam + 0x7D8)) { p25H.ok[0] = p25H.ok[1] = false; p25F.ok[0] = p25F.ok[1] = false; }   // a camera cut: the engine clears it (and its partner), no history
+    if (okSet && cutRun && e == 1 && p25Last == 0 && nativePair && partnerReady) {   // 0.22.277d the right render of a cut tick: the left render's fresh mask (and partner) banked as the left's
+        engTrans(ctx, rt, D3D12_RESOURCE_STATE_COPY_SOURCE); shadow_history::save(gl, p25H.t[0], n); p25H.ok[0] = true; p25Saves++;
+        engTrans(ctx, partnerRecord, D3D12_RESOURCE_STATE_COPY_SOURCE); shadow_history::save(gl, p25F.t[0], partner); p25F.ok[0] = true; p25FSaves++;
+        p25H.ok[1] = p25F.ok[1] = false; const u64 k = p25CutBanked++; if (k < 12 || k % 100 == 0) logf("shadows: a camera cut - the left render's fresh shadow mask banked as the left eye's before the right render's cut (%llu so far)", (unsigned long long)k + 1); }
+    else if (okSet && *(int *)(cam + 0x7D8)) { p25H.ok[0] = p25H.ok[1] = false; p25F.ok[0] = p25F.ok[1] = false; }   // a camera cut: the engine clears it (and its partner), no history
     else if (okSet && p25Last >= 0) {
         const int prev = p25Last;   // the eye whose pass 30 wrote what 0x1E holds now
         // Native stereo must validate the replacement motion BEFORE replacing
@@ -2363,7 +2395,7 @@ static void hResIn(u8 *aa, u8 *ctx) {
 // is left to the engine; a cut (cam+0x7D8 or the engine's reset byte 0x14149AF91) drops the bank. fog_per_eye (gotvr.ini, default 1)
 typedef void (*FnFog)(u8 *, u8 *, u8 *, int, int); static FnFog oFog = nullptr;
 static TexSet fogS{{}, {}, {}, nullptr, "fog shadow volume"}, fogL{{}, {}, {}, nullptr, "fog light volume"};
-static std::atomic<u64> fogRuns{0}, fogRestores{0}, fogSaves{0}, fogSkip{0}, fogAsync{0}, fogCuts{0}, fogCutDrops{0}; static std::atomic<u64> fogRunEye[3] = {};   // 0.22.159 runs by the render's eye (2 = not known)
+static std::atomic<u64> fogRuns{0}, fogRestores{0}, fogSaves{0}, fogSkip{0}, fogAsync{0}, fogCuts{0}, fogCutDrops{0}, fogCutBanks{0}; static std::atomic<u64> fogRunEye[3] = {};   // 0.22.159 runs by the render's eye (2 = not known)
 static bool fogWanted() { return g_fogPerEye && g_cfg.xr == 4 && (sfActive() || g_afw.load(std::memory_order_relaxed) || g_fogPerEyeAer) && (dlss::active() ? dlss::ownMotion() : (on.load() & 1) != 0); }   /* 0.22.55 also in AFW (u0255 video: consecutive frames alternate dense / thin fog - each eye shows its own render, then the other eye's, every frame) */
 static u8 *fogH(u32 base, int slot) { return g_base + RVA_AA_OBJ + base + (u64)(slot & 1) * 0x20; }
 static void bankCopy(u8 *ctx, ID3D12GraphicsCommandList *gl, ID3D12Resource *mine, bool toEngine, u8 *h, ID3D12Resource *n) {   // mine <-> the engine's volume
@@ -2386,10 +2418,15 @@ static void hFog(u8 *cam, u8 *ctx, u8 *actx, int fw, int fs) {
         { static int t = 0; if (t++ < 12) logf("fog: the right render after the left render's camera cut - integrated afresh as a cut (%llu so far; fog_cut_drop 1)", (unsigned long long)fogRightCuts.load()); }
         fogForcedRight = true; hFogInner(cam, ctx, actx, fw, fs); fogForcedRight = false; if (!w0) *(int *)(cam + 0x7D8) = 0; return; }
     hFogInner(cam, ctx, actx, fw, fs); }
+static std::atomic<int> g_fogDump{0};   /* 0.22.277d research, near.txt fogdump <n>: the camera's +0x490..+0x4EF (read by the fog integration as its previous-frame data, not given per eye) at the next n fog runs */
 static void hFogInner(u8 *cam, u8 *ctx, u8 *actx, int fw, int fs) {
+    if (g_fogDump.load(std::memory_order_relaxed) > 0 && cam && cam == *(u8 **)(g_base + RVA_CAMA) && readable(cam + 0x490, 0x60)) { g_fogDump--; const float *q = (const float *)(cam + 0x490); const float *t = (const float *)(cam + 0x2C0);
+        logf("FOGDUMP: zphase %d frame %u cut %d | +490 %.5g %.5g %.5g %.5g | +4A0 %.5g %.5g %.5g %.5g | +4B0 %.5g %.5g %.5g %.5g | +4C0 %.5g %.5g %.5g %.5g | +4D0 %.5g %.5g %.5g %.5g | +4E0 %.5g %.5g %.5g %.5g | +2C0 %.4f %.4f %.4f %.4f", g_zPhase.load(), *(const u32 *)(g_base + RVA_FRAMECTR), *(int *)(cam + 0x7D8),
+            q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], q[8], q[9], q[10], q[11], q[12], q[13], q[14], q[15], q[16], q[17], q[18], q[19], q[20], q[21], q[22], q[23], t[0], t[1], t[2], t[3]); }
     fogRuns++; Rep r{}; { int ke = 2; if (cam) { EnterCriticalSection(&repcs); if (rep.ok && !memcmp(cam + 0x550, rep.pos, 16)) ke = rep.eye & 1; LeaveCriticalSection(&repcs); } fogRunEye[ke]++; }   // no stale count
     if (!fogWanted() || !cam || cam != *(u8 **)(g_base + RVA_CAMA)) { fogSkip++; oFog(cam, ctx, actx, fw, fs); return; }
-    if (!repFor(cam, r)) {   // 0.22.273 (owner, 16 Nov: "when a camera cuts in the intro cutscene the previous image stays on one of the eyes for a second"; simulator, the opening,
+    const int zcf = g_zPhase.load(std::memory_order_relaxed); const bool fogCutRun = *(int *)(cam + 0x7D8) && (zcf == 0 || zcf == 1) && !g_afw.load() && ctx;   // 0.22.277d see below
+    if (!repFor(cam, r) && !fogCutRun) {   // 0.22.273 (owner, 16 Nov: "when a camera cuts in the intro cutscene the previous image stays on one of the eyes for a second"; simulator, the opening,
         // both eyes' pictures around 38 cuts: the left eye kept a warm haze of the shot before for over 36 frames, the right eye none): a render with no camera of this eye
         // from the frame before is a cut - the engine runs its own pass there, but both eyes' banked volumes still held the shot BEFORE the cut and were put back
         // on the next frame. They are dropped here, as pass 25 drops its own (abandonHistory). fog_cut_drop 0 = as before
@@ -2400,6 +2437,9 @@ static void hFogInner(u8 *cam, u8 *ctx, u8 *actx, int fw, int fs) {
     u8 *rS = fogH(0xF070, pp), *rL = fogH(0xF0B0, pp), *wS = fogH(0xF070, 1 - pp), *wL = fogH(0xF0B0, 1 - pp);
     ID3D12Resource *nRS = nativeOf(rS), *nRL = nativeOf(rL), *nWS = nativeOf(wS), *nWL = nativeOf(wL);
     if (!nRS || !nRL || !nWS || !nWL || nRS == nWS) { fogSkip++; static int told = 0; if (!told++) logf("fog: the volumetric fog volumes were not found (%p %p %p %p) -> the engine's own history", (void *)nRS, (void *)nRL, (void *)nWS, (void *)nWL); oFog(cam, ctx, actx, fw, fs); return; }
+    // 0.22.277d (owner: "it seems like now the left eye has the fog issue?"): a cut render's own volume (integrated afresh) was never banked - the next tick's
+    // left render then blended the volume the RIGHT render had just made, as its own. A cut render under same-frame stereo is this eye's: banked after it runs.
+    if (fogCutRun) { r.eye = zcf; const u64 k = fogCutBanks++; if (k < 12 || k % 100 == 0) logf("fog: a camera cut's %s render - its fresh volume banked as that eye's (%llu so far)", zcf ? "right" : "left", (unsigned long long)k + 1); }
     const int e = r.eye & 1; bool okSets = false, restored = false;
     EnterCriticalSection(&bcs);
     okSets = ensureSet(fogS, nWS) && ensureSet(fogL, nWL) && sameShape(nRS->GetDesc(), fogS.desc) && sameShape(nRL->GetDesc(), fogL.desc);
@@ -7865,6 +7905,10 @@ static bool update(float *gm) {
     if (!on.load() || g_cfg.xr != 4) { nOff++; lastReason = 1; return false; }
     if (const int r = ui::fpBlockReason()) { nBlockedUi++; lastReason = 10 + r; relInit = false; heightPolicy={}; return false; }
     if (g_cineJin && g_cineCur.load(std::memory_order_relaxed) && !g_mythStandoff.load()) { nBlockedUi++; lastReason = 12; relInit = false; heightPolicy={}; return false; }   // 0.22.260 a cutscene that animates Jin (mode 6): the game's camera
+    // 0.22.277d (owner, video of the prologue's start, 0:48.5: four frames from inside Jin's head on his horse, then the black): the game's own camera was
+    // shown (its camera far from Jin) when his mode went 0 -> 6; mode 6 made first person allowed again (riding) while the scene switch waited for the
+    // black frame. The camera that is shown stays until the black frame: a scene starting while the game's camera is shown keeps it.
+    if (g_cineJin && !wasActive && !g_mythStandoff.load() && !g_playFlat && cineJinNow()) { nBlockedUi++; lastReason = 12; relInit = false; heightPolicy={}; return false; }
     u8 *h = heroPtr();
     if (!h) { nNoHero++; lastReason = 2; valid = false; hero = nullptr; heightReference={}; unpublish(); return false; }
     if (h == hero && valid && (*(float **)(node + 0x278) != joints || (countSrc == 1 && *(int *)(node + 0x280) - 1 != nJ))) {
@@ -13061,6 +13105,7 @@ static void tick() {   // game thread, after the game's tick
             logf("   OCCSAFE/5s: CPU occlusion box tests %llu (cull_cpu_occlusion %d) - called hidden %llu, of them kept for the border band %llu (%.0f %%) and for being near %llu (%.0f m), behind something nearer than %.1f m (Jin himself) %llu, seen when grown %llu (%.1f m + %.1f deg), seen in the last %d ms (either eye) %llu; left hidden %llu | occlusion image %dx%d | hidden boxes' nearest depth %.0f..%.0f m",
                  (unsigned long long)t, g_cpuOccKeep, (unsigned long long)h, (unsigned long long)e, g_occEdgePct, (unsigned long long)k, g_occNearM, g_occSelfM, (unsigned long long)sk, (unsigned long long)gk0, g_occGrowM, g_occGrowDeg, g_occHoldMs, (unsigned long long)hk2, (unsigned long long)(h - e - k - gk), occ::occW.load(), occ::occH.load(), z0 / g_cfg.unitsPerM, z1 / g_cfg.unitsPerM);
             { using namespace occ::pe; const u64 su = nSetups.exchange(0), o0 = nOwn[0].exchange(0), o1 = nOwn[1].exchange(0), no = nNone.exchange(0), b0 = nBanked[0].exchange(0), b1 = nBanked[1].exchange(0), st = nStale.exchange(0), ct = nCut.exchange(0), np = nNoProducer.exchange(0), po = nPtrOdd.exchange(0), pa = nPass.exchange(0), sc = nSched.exchange(0), a0 = nAge[0].exchange(0), a1 = nAge[1].exchange(0), a2 = nAge[2].exchange(0), a3 = nAge[3].exchange(0);
+              { const u64 ku = occ::nOccKeptUnion.exchange(0), kh = occ::nOccBothHidden.exchange(0), ub = occ::pe::nUnionBuilt.exchange(0), un = occ::pe::nUnionNone.exchange(0); if (g_occUnion || ku) logf("   OCCUNION/5s (cull_occ_union %d): renders given the other eye's image too %llu (none of the other eye's yet %llu) | boxes this eye's image called hidden and the other eye's saw: kept drawn %llu; hidden in both: culled %llu", g_occUnion, (unsigned long long)ub, (unsigned long long)un, (unsigned long long)ku, (unsigned long long)kh); }
               { const u64 kb = occ::nOccKeptBorder.exchange(0); if (kb) logf("   OCCBORDER/5s: boxes the eye's last depth image did not cover (rect on its border) kept drawn %llu (cull_occ_border %d)", (unsigned long long)kb, g_occBorder); }
               if (su) logf("   PEROCC/5s (cull_occ_per_eye %d, cull_occ_keeps %d): renders %llu - tested against their OWN eye's depth: left %llu, right %llu (image age 2 renders %llu, 3 %llu, 4 %llu, 5-6 %llu); no own image yet (frustum only) %llu; engine cut / occlusion off %llu; eye unknown %llu | new depth banked: left %llu, right %llu, slot unchanged %llu, writer unknown %llu, image not the slot's %llu | scheduler calls given the eye's object %llu",
                 g_occPerEye, g_occKeeps, (unsigned long long)su, (unsigned long long)o0, (unsigned long long)o1, (unsigned long long)a0, (unsigned long long)a1, (unsigned long long)a2, (unsigned long long)a3, (unsigned long long)no, (unsigned long long)ct, (unsigned long long)pa, (unsigned long long)b0, (unsigned long long)b1, (unsigned long long)st, (unsigned long long)np, (unsigned long long)po, (unsigned long long)sc); } }
@@ -19952,6 +19997,8 @@ static void activityTick() {
     static scene_transition::Game cineTr; static u32 cineSeen=0; static bool cineStable=false; static u64 cineFlipAt=0;
     { const bool raw=g_cineJin&&!g_playFlat&&cineJinNow(); if(raw==cineStable)cineFlipAt=0; else if(raw){cineStable=true;cineFlipAt=0;} else { if(!cineFlipAt)cineFlipAt=now; if(now-cineFlipAt>=250){cineStable=false;cineFlipAt=0;} } }   /* into a scene at once; out of it only after 250 ms */
     const bool cineT=cineStable;
+    // 0.22.277d a scene that starts while the game's own camera is shown (first person not drawn) needs no black: the camera does not change.
+    if(cineT&&!cineTr.wanted&&cineTr.initialized&&!fp::activeNow){cineTr.wanted=cineTr.current=true;static int nl=0;if(nl++<20)logf("SCENE FADE: a scene starts while the game's own camera is shown - no black (the camera stays the game's)");}
     const bool cineCur=cineTr.step(cineT,pubReq&&hostBlack==pubReq?cineTr.request:0,now,!g_playFlat&&S&&hostFresh());
     if(cineTr.request!=cineSeen){cineSeen=cineTr.request;if(++pubReq==0)++pubReq;
         static int nl=0; if(nl++<40)logf("SCENE FADE: %s - black asked of the headset (request %u), the camera switches on the black frame",cineT?"first person -> the scene's camera (Jin's mode 6)":"the scene's camera -> first person",pubReq);}
@@ -21172,6 +21219,8 @@ static void copyFrame(u32 frame) {
     }
     const bool st = pk.stereo && pk.valid, r2 = st && run2Frame[frame & 31] == frame;   // r2: this frame's image is the RIGHT eye
     int e = st ? (r2 ? 1 : 0) : (pk.eye < 0 ? 0 : pk.eye);
+    if (g_cfg.xr == 4 && pk.nativePair && !pk.flat && (e == 0 || e == 1) && (g_cutPairHold.load(std::memory_order_relaxed) & (1 << e))) {   /* 0.22.277d stereo_cut_warm_hold: a cut's first pair - its lighting not built yet */
+        g_cutPairHold.fetch_and(~(1 << e)); if (GetTickCount64() < g_cutPairHoldUntil.load()) { const u64 k = g_cutPairHeld++; if (k < 12 || k % 100 == 0) logf("CUT HOLD: the %s eye's first picture of a new shot is not shown - the engine's lighting history starts over at a cut and is whole from the next picture (%llu so far; stereo_cut_warm_hold 1)", e ? "right" : "left", (unsigned long long)k + 1); if (e == 1) g_sfHoldRightUntil = 0; bb->Release(); return; } }   /* the right picture the 0.22.273 hold was meant for is this one: not held twice */
     if (g_cfg.xr == 4 && pk.nativePair && e == 1 && !pk.flat) { const u64 hu = g_sfHoldRightUntil.load(std::memory_order_relaxed); if (hu) { g_sfHoldRightUntil = 0; if (GetTickCount64() < hu) { g_sfHeldRight++; bb->Release(); return; } } }   /* 0.22.273 stereo_sf_cut_hold: this right-eye picture is the old shot under the new shot's lights - not shown */
     GvWriteLease imageWrite(S); const int freeB=imageWrite.reserve(nextBuf[e],e*3,3);
     if(freeB<0) { bb->Release(); skippedLease++; skippedBusy++; return; }
@@ -23427,6 +23476,7 @@ static void fileTick(const wchar_t *dir) {   // GoTVR\near.txt (simulator A/B, n
         if (!strcmp(k, "occexempt")) { g_occExempt = (u32)strtoul(v, nullptr, 16); logf("NEAR: occexempt 0x%X - these Occ_TestBox call sites are left visible (research)", g_occExempt.load()); continue; }   /* 0.22.277 */
         if (!strcmp(k, "pslights")) { g_psPerEye = atoi(v) ? 1 : 0; logf("NEAR: pslights %d - the right eye's particle light planes %s", g_psPerEye.load(), g_psPerEye.load() ? "made for its own view" : "left as the left view's (research)"); continue; }   /* 0.22.277 */
         if (!strcmp(k, "lightdump")) { g_lrLeft = std::max(1, std::min(40, atoi(v))); g_lrReq = 1; logf("NEAR: lightdump - the particle light records after the next left and right particle steps go to flash\\lightrec-L|R.bin (research, read-only)"); continue; }   /* 0.22.277 */
+        if (!strcmp(k, "fogdump")) { taa::g_fogDump = atoi(v); logf("NEAR: fogdump %d (research, read-only)", atoi(v)); continue; }   /* 0.22.277d */
         if (!strcmp(k, "seqpics")) { pub::pic::seqReq = 1; logf("NEAR: seqpics - both eyes' images of the next 12 frames in a row (research, read-only; needs cutpics)"); continue; }   /* 0.22.277c */
         if (!strcmp(k, "fullpic")) { pub::pic::fullCut = 0; pub::pic::fullHave[0] = pub::pic::fullHave[1] = false; pub::pic::fullReq = 1; logf("NEAR: fullpic - both eyes' whole images of the next pair go to flash\\full*.bmp (research, read-only)"); continue; }   /* 0.22.274 */
         if (!strcmp(k, "cutfull")) { const int n = std::max(0, std::min(12, atoi(v))); pub::pic::fullCuts = n; logf("NEAR: cutfull %d - at each of the next %d camera cuts both eyes' whole images 30 / 60 / 90 / 120 frames after it go to flash\\full*.bmp (needs cutpics; research, read-only)", n, n); continue; }   /* 0.22.274 */
@@ -24453,7 +24503,7 @@ static void install(const wchar_t *ini) {
     if (g_cfg.xr == 4) logf("PERF: perf_lod_scale %.2f (the main camera's LOD distances, each frame); perf_fast_memcheck %d; stereo_sf_prep_grass %d", g_lodScale, (int)g_fastMem, sfPrepGrass);   // 0.22.28
     if (vrsf) {   // 0.22.14 the proxy-set evaluation probe + the right render's cut fix
         wchar_t q[8]; if (!GetPrivateProfileStringW(L"gotvr", L"stereo_sf_lod_cut_fix", L"", q, 8, ini)) WritePrivateProfileStringW(L"gotvr", L"stereo_sf_lod_cut_fix", L"1", ini);
-        sfLodCut = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_lod_cut_fix", 1, ini) ? 1 : 0; sfCutHold = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_cut_hold", 1, ini) ? 1 : 0;
+        sfLodCut = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_lod_cut_fix", 1, ini) ? 1 : 0; sfCutHold = GetPrivateProfileIntW(L"gotvr", L"stereo_sf_cut_hold", 1, ini) ? 1 : 0; g_cutWarmHold = GetPrivateProfileIntW(L"gotvr", L"stereo_cut_warm_hold", 1, ini) ? 1 : 0;
         const MH_STATUS pe = checkSig(sPE) ? MH_CreateHook(g_base + 0x785240, (void *)hPE, (void **)&oPE) : MH_ERROR_NOT_EXECUTABLE;
         if (pe != MH_OK) { oPE = nullptr; logf("SAME-FRAME LOD: the proxy-set probe is off (%s); the cut fix still runs (stereo_sf_lod_cut_fix %d)", MH_StatusToString(pe), sfLodCut); }
         else logf("SAME-FRAME LOD: proxy-set probe ON; the right render's camera cut fix %s (stereo_sf_lod_cut_fix)", sfLodCut ? "ON" : "OFF"); }
