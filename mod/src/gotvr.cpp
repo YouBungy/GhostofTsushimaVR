@@ -1058,6 +1058,12 @@ static std::atomic<u64> nMetaRecenters{0};   // 0.18.23: recentres from the head
 static u64 g_autoRecentreAt = 0;          // 0.15.5: recentre once the headset session runs
 static std::atomic<int> m_histReset{-1}; // F6: force the camera-cut flag every VR frame (TAA/DLSS history reset A/B); -1 = use ini
 static std::atomic<u64> c_engineCuts{0};  // camera cuts the ENGINE raised itself (seen at Cam_TemporalUpdate entry)
+// 0.22.277c (owner: "smoke/fog lingers in the right eye during camera shots for a second and fades away" - still there after the fog-only fix): the camera's
+// cut word +0x7D8 is set for the tick of a cut and cleared by the frame's step 47 (0x59F2B0: [cam+0x7D8] = 0) at the end of the LEFT render, so the right
+// render of the same tick never saw the cut: every reader of it there (the TAA history check, the AA history pyramid, the reprojection pass, the exposure /
+// temporal parameters 0x63D4C0 / 0x63D960, the temporal pass 0x60C7F0, the fog's 0.95 blend, the mod's per-eye histories) went on from the shot before the
+// cut. The left render's word is kept here and put back on the camera at the start of the right render; that render's own step 47 clears it again
+static std::atomic<int> g_leftCutWord{0}; static std::atomic<u64> nRightCutWord{0};
 
 // ---------------- shared block with GoTVRHost.exe ----------------
 static GvShared *S; static HANDLE g_map, g_hostProc;
@@ -1290,7 +1296,8 @@ static void hCamT(u8 *cam) {
     // 0.22.74 (docs/DLSS_STEREO_PLAN.md 3.5, audit B5): a mode switch's camera cut is counted per Cam_TemporalUpdate (one per tick = one per eye), not per
     // slot-43 call - it makes two of those per tick, so both cuts landed in the first tick and only that eye's frame was cut
     if (a) { t_cutNow = false; if (g_flatCut.load() > 0) { g_flatCut--; t_cutNow = true; mvfix::warmFor(30); } }
-    if (a && *(int *)(cam + 0x7D8)) c_engineCuts++;
+    if (a && *(int *)(cam + 0x7D8) && g_zPhase.load(std::memory_order_relaxed) != 1) c_engineCuts++;   // 0.22.277c the right render's carried cut is not a new one
+    if (a && g_cfg.xr == 4 && g_zPhase.load(std::memory_order_relaxed) == 0) g_leftCutWord = *(int *)(cam + 0x7D8);   // 0.22.277c the left render's cut word (for the right render)
     if (a) { occ::noteDrawn(g_camEye.load(), cam); g_camEye = g_pairPhase; occ::noteUse(g_camEye.load()); occ::fastCheck(cam);   /* 0.22.19 BANK/s diagnostic */
         // 0.19.98 (owner: "DLSS as a whole just doesn't look great ... so noisy even on quality"; DLSS review: under per-eye DLSS only the mod's private
         // AA_Velocity run got THIS eye's previous camera - every other pass, the per-object / skinned motion included, still measured motion against the
@@ -2806,7 +2813,7 @@ static u32 evalEye(void *cmd, void *h, void *params, void *cb, int e) {
     bool toldFixed = false, ftFixed = false; float toldWasX = 0.0f, toldWasY = 0.0f, ftWas = 0.0f;
     auto putTold = [&]() { typedef void (*FnSetF)(void *, const char *, float); if (toldFixed) { ((FnSetF)vt[6])(params, "Jitter.Offset.X", toldWasX); ((FnSetF)vt[6])(params, "Jitter.Offset.Y", toldWasY); }
         if (ftFixed) ((FnSetF)vt[6])(params, "FrameTimeDeltaInMsec", ftWas); };
-    if (got && rs) { resetPend[1 - e] = 1; nResetAsked[e]++; if (e == 0 && GetTickCount64() < g_cutPicUntil.load(std::memory_order_relaxed) && !g_cutPicF.load()) { g_cutPicWhy = 2; g_cutPicF = *(volatile u32 *)(g_base + 0x19F1A50); if (g_cutPicF.load() - g_cutVarF.load() > 6) g_cutVarF = g_cutPicF.load(); } }   // 0.22.60 counted (docs/AFW_U0257_DIAGNOSIS.md 2: is DLSS really reset every AFW tick?)
+    if (got && rs) { if (!resetPend[e].exchange(0)) resetPend[1 - e] = 1; nResetAsked[e]++;   /* 0.22.277c the right render of a cut asks for its reset itself now: that answers the left's, it is not passed back to the left */ if (e == 0 && GetTickCount64() < g_cutPicUntil.load(std::memory_order_relaxed) && !g_cutPicF.load()) { g_cutPicWhy = 2; g_cutPicF = *(volatile u32 *)(g_base + 0x19F1A50); if (g_cutPicF.load() - g_cutVarF.load() > 6) g_cutVarF = g_cutPicF.load(); } }   // 0.22.60 counted (docs/AFW_U0257_DIAGNOSIS.md 2: is DLSS really reset every AFW tick?)
     {   // 0.20.1 DLSS INPUT CHECK (the review's step 2): the jitter DLSS is told vs the offset this eye's projection used, the motion-vector scale, the
         // sharpness - every evaluate, summed per second per eye (both sign conventions; the first 12 evaluates raw)
         typedef int (*FnGetF)(void *, const char *, float *); float jx = 0, jy = 0, sx = 0, sy = 0, sh = 0; const bool gj = ((FnGetF)vt[14])(params, "Jitter.Offset.X", &jx) == 1 && ((FnGetF)vt[14])(params, "Jitter.Offset.Y", &jy) == 1;
@@ -20926,8 +20933,10 @@ static bool saveCut(int no, int k, u32 f) {
     if (!j->n) { delete j; busy = 0; logf("CUT PICS %02d: k %d engine frame %u - no image of that frame", no, k, f); return true; }   /* no image of that frame: nothing to write */
     logf("CUT PICS %02d: k %d engine frame %u - %d image(s): %s%s%s", no, k, f, j->n, j->name[0], j->n > 1 ? " + " : "", j->n > 1 ? j->name[1] : "");
     if (HANDLE h = CreateThread(nullptr, 0, writer, j, 0, nullptr)) CloseHandle(h); else { for (int q = 0; q < j->n; q++) j->pins[q]->pin = 0; delete j; busy = 0; } return true; }
+static std::atomic<int> seqReq{0};   // 0.22.277c research (near.txt seqpics, needs cutpics): both eyes' images of 12 frames in a row from now, as flash\cutNN-kp00..kp11 (the haze flicker while the head turns)
 static void cutTick(u32 c) {
-    static u32 lastCutF = 0; if (const u32 f = g_cutPicF.exchange(0)) { if (cutNo < 60 && (!lastCutF || f - lastCutF > 6)) { lastCutF = f; static const int ks[] = {-1, 0, 1, 2, 3, 4, 6, 9, 14, 22, 36}; cutNo++; cutPN = 0; for (int k : ks) cutP[cutPN++] = CutP{f + (u32)k, k, false}; if (fullCuts.load() > 0) { fullCuts--; fullCutBase = f; fullCutIdx = 0; fullCutNo = cutNo; }   /* 0.22.274 cutfull */
+    if (seqReq.exchange(0) && cutNo < 200) { cutNo++; cutPN = 0; for (int k = 0; k < 12; k++) cutP[cutPN++] = CutP{c + 1 + (u32)k, k, false}; logf("SEQ PICS %02d: both eyes' images of engine frames %u..%u go to flash\\cut%02d-kp00..kp11-*.bmp (research)", cutNo, c + 1, c + 12, cutNo); }
+    static u32 lastCutF = 0; if (const u32 f = g_cutPicF.exchange(0)) { if (cutNo < 200 && (!lastCutF || f - lastCutF > 6)) { lastCutF = f; static const int ks[] = {-1, 0, 1, 2, 3, 4, 6, 9, 14, 22, 36}; cutNo++; cutPN = 0; for (int k : ks) cutP[cutPN++] = CutP{f + (u32)k, k, false}; if (fullCuts.load() > 0) { fullCuts--; fullCutBase = f; fullCutIdx = 0; fullCutNo = cutNo; }   /* 0.22.274 cutfull */
             logf("CUT PICS %02d: a camera cut at engine frame %u (%s) - both eyes' images from one frame before to 36 after go to flash\\cut%02d-*.bmp", cutNo, f, g_cutPicWhy.load() == 2 ? "the game asked the upscaler to drop its history" : "the scripted camera jumped", cutNo); } }
     for (int i = 0; i < cutPN; i++) { CutP &q = cutP[i]; if (q.done || (int)(c - q.f) < 3) continue; if ((int)(c - q.f) > 6) { q.done = true; continue; } if (saveCut(cutNo, q.k, q.f)) q.done = true; else break; } }
 static void record(ID3D12GraphicsCommandList *c, ID3D12Resource *bb, u32 W, u32 H, DXGI_FORMAT F, int eye, u32 frame, u32 fctr) {
@@ -23418,6 +23427,7 @@ static void fileTick(const wchar_t *dir) {   // GoTVR\near.txt (simulator A/B, n
         if (!strcmp(k, "occexempt")) { g_occExempt = (u32)strtoul(v, nullptr, 16); logf("NEAR: occexempt 0x%X - these Occ_TestBox call sites are left visible (research)", g_occExempt.load()); continue; }   /* 0.22.277 */
         if (!strcmp(k, "pslights")) { g_psPerEye = atoi(v) ? 1 : 0; logf("NEAR: pslights %d - the right eye's particle light planes %s", g_psPerEye.load(), g_psPerEye.load() ? "made for its own view" : "left as the left view's (research)"); continue; }   /* 0.22.277 */
         if (!strcmp(k, "lightdump")) { g_lrLeft = std::max(1, std::min(40, atoi(v))); g_lrReq = 1; logf("NEAR: lightdump - the particle light records after the next left and right particle steps go to flash\\lightrec-L|R.bin (research, read-only)"); continue; }   /* 0.22.277 */
+        if (!strcmp(k, "seqpics")) { pub::pic::seqReq = 1; logf("NEAR: seqpics - both eyes' images of the next 12 frames in a row (research, read-only; needs cutpics)"); continue; }   /* 0.22.277c */
         if (!strcmp(k, "fullpic")) { pub::pic::fullCut = 0; pub::pic::fullHave[0] = pub::pic::fullHave[1] = false; pub::pic::fullReq = 1; logf("NEAR: fullpic - both eyes' whole images of the next pair go to flash\\full*.bmp (research, read-only)"); continue; }   /* 0.22.274 */
         if (!strcmp(k, "cutfull")) { const int n = std::max(0, std::min(12, atoi(v))); pub::pic::fullCuts = n; logf("NEAR: cutfull %d - at each of the next %d camera cuts both eyes' whole images 30 / 60 / 90 / 120 frames after it go to flash\\full*.bmp (needs cutpics; research, read-only)", n, n); continue; }   /* 0.22.274 */
         if (!strcmp(k, "cutpics")) { const int sec = std::max(0, std::min(900, atoi(v))); g_cutPicUntil = sec ? GetTickCount64() + (u64)sec * 1000ull : 0; logf("CUT PICS: %s (near.txt cutpics; research, read-only - both eyes' images around each camera cut are written to flash\\)", sec ? "on" : "off"); continue; }
@@ -24190,6 +24200,10 @@ static void secondHalf() {
     if (g_cfg.xr == 4 && g_zPhase.load() == 1 && zdiff::mode == 1) zdiff::atRightStart();   // 0.22.3 the right eye's start state
     if (g_cfg.xr == 4 && g_zPhase.load() == 1 && hdiff::sf()) hdiff::point(2);   // 0.22.10
     instScope.start();   // the tail above still belongs to the left render
+    auto rightCutWord = [&]() {   // 0.22.277c the left render's cut word on the camera for the right render (cleared again by this render's step 47)
+        if (g_cfg.xr != 4 || g_zPhase.load() != 1) return; const int w = g_leftCutWord.load(); u8 *cm = *(u8 **)(g_base + RVA_CAMA); if (!w || !cm || !readable(cm + 0x7D8, 4) || *(int *)(cm + 0x7D8)) return;
+        *(int *)(cm + 0x7D8) = w; const u64 k = nRightCutWord++; if (k < 12 || k % 50 == 0) logf("CUT: the right render of a camera cut's tick runs as a cut too (the left render's cut word %d; %llu so far)", w, (unsigned long long)k + 1); };
+    rightCutWord();
     Z0S(0, ((F1i)G(0x577920))(G(0x148A3F0), 3));
     if (done_() != 0) { aborts++; logf("Z0 abort: %d jobs still counted complete after FrameBegin - Parity, nothing else", done_()); Z0S(55, oParity(G(0x148A3F0))); goto out; }
     if (g_cfg.xr == 4 && g_zPhase.load() == 1 && sfPrep && prepOk) { g_crumb = 8900; const bool zp_ = (g_psZone.load() & 1) != 0; float *ckp = (float *)G(0x1489DF0); const float k18p = ckp[18]; if (zp_) ckp[18] = 0.0f; runPrep(); if (zp_) ckp[18] = k18p; }   // 0.22.7 the frame's render preparation, as the frozen tick runs it
@@ -24215,7 +24229,7 @@ static void secondHalf() {
     if (*(volatile float *)G(0x1489E18) != 0.0f) Z0S(32, ((F1i)G(0x59E000))(F, 0x20));
     Z0S(33, ((F1i)G(0x59F6F0))(F, 0)); Z0S(34, ((F1i)G(0x59F6F0))(F, 1));
     Z0S(35, ((F1q)G(0x632D00))(G(0x339BCE0), ctx()));
-    rightCut(); Z0S(36, ((F1)G(0x5A07F0))(F));
+    rightCutWord(); rightCut(); Z0S(36, ((F1)G(0x5A07F0))(F));
     Z0S(37, ((F1q)G(0x665F90))(G(0x33B40B0), ctx()));
     // 0.22.234 / 0.22.235 stereo_sf_particles_once / near.txt psonce (default 1 since 0.22.235, with the right render's particle preparation 0x746CD0 left out too - psOnceOn()). The particle step 0x74E4F0 writes each system's particles into a new range and into
     // "Particle Out [n]", n switching every step; the draw takes a particle's place before from the other one. Run again by the right render (time step 0) it
@@ -24248,7 +24262,7 @@ static void secondHalf() {
     { const u64 t0 = GetTickCount64(); while (done_() != alloc_() && GetTickCount64() - t0 < 3000) SwitchToThread();
       if (done_() != alloc_()) { logf("Z0: the frame-end wait would block - allocated %d, completed %d", alloc_(), done_()); logflush(); } }
     Z0S(46, ((F1)G(0x4DBCA0))(G(0x1A0AB50)));
-    Z0S(47, ((F1)G(0x59F2B0))(F)); Z0S(48, ((F1)G(0x77F340))(G(0x34A26F0))); Z0S(49, ((F1)G(0x5A0D90))(F));
+    Z0S(47, ((F1)G(0x59F2B0))(F)); if (g_zPhase.load() == 1) g_leftCutWord = 0; Z0S(48, ((F1)G(0x77F340))(G(0x34A26F0))); Z0S(49, ((F1)G(0x5A0D90))(F));
     Z0S(50, ((F1)G(0x74D290))(G(0x34873D0))); Z0S(51, ((F1)G(0x7B6600))(G(0x34BBFA0))); Z0S(52, ((F1)G(0x7B3DD0))(G(0x34BBFA0)));
     Z0S(53, ((F1)G(0x580B50))(G(0x1EBC740)));
     if (g_cfg.xr == 4 && g_zPhase.load() == 1) pub::lsnap::take(1, pub::gpuDone(pub::lsnap::leftId, 0));   // 0.22.229 the right render's light list
