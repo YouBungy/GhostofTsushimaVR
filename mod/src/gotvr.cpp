@@ -205,12 +205,19 @@ static std::atomic<u64> g_jinHurtAt{0}, g_jinDownAt{0};
 static std::atomic<u64> g_gameParryAt{0};   // 0.18.70 Jin's parry reward message seen (the game parried)
 static std::atomic<int> g_noGameDraw{0}; static std::atomic<int> g_flatForce{0}; static std::atomic<int> g_flatProbeStep{-1}, g_flatProbeJ{-1}; static int g_uiClearEng = 1;   // 0.18.97 hud_layer_clear_game_ui   // 0.18.96 sword_no_game_draw (swd)   // 0.19.0 g_flatForce: the flat SELF-DRAW test mode (dsc)
 static std::atomic<u8 *> g_flatJin{nullptr}; static std::atomic<int> g_flatKJ{591}, g_flatGB{637}; static std::atomic<float> g_flatD637{-1.0f}, g_flatParkCm{-1.0f}; static std::atomic<u64> g_flatD637At{0}; static std::atomic<int> g_jinMode{-1}; /* 0.22.257 the game's modes with Jin in the saddle: 15 (its Horse mode) and 11 (the opening's ride beside Lord Shimura - owner's new-game session of 16 Nov: mode 11 from 108055750 to 108128296, then 1 -> 15) */ static inline bool horseModeNow() { const int m = g_jinMode.load(); return m == 15 || m == 11; }   /* 0.19.21 Jin's controller mode (SetMode hook) */ static std::atomic<int> g_stanceOffReq{0}; static std::atomic<int> g_mythHoldDraw{0}, g_mythNoHits{0}, g_mythStandoff{0}; static std::atomic<float> g_soViewYaw{0.0f}; static std::atomic<int> g_soViewOk{0};   /* 0.19.29 the frozen standoff view yaw (deg) */ static std::atomic<u64> g_lastSwingAt{0}, g_lastSwingBeganAt{0}, g_drawnAt{0};   /* 0.19.20 the last recognised katana swing */ static std::atomic<u64> g_mythAnimUntil{0};   /* 0.19.16 the game's own mythic move plays (no mask, no body follow, no chest turn) */   /* 0.19.15 the mythic moves hold the draw chord / guard taps / katana cuts off */ static std::atomic<u64> g_drawFlipAt{0}; static std::atomic<int> g_drawFlipDir{0};   /* 0.19.5 when the game's sword left / came back to its park spot (1 = drawn) */   // 0.18.93 flat draw scan: Jin's model, the katana / drawn-sword joints, their distance in his own pose
-static float g_rideSeat[6] = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f}; static int g_rideSeatOk = 0;   /* 0.22.262 ride_seat: the saddle's upright line and the hips' seated place (cm, Jin's frame), saved by ride_upright */ static int g_cineJin = 1; static int g_rideOwnsView = 1;   /* 0.22.277 ride_owns_view */   /* 0.22.260 cutscene_jin_game_camera (owner, a new game's opening played twice, 16 Nov: "THEY STILL AREN'T ALWAYS FACING ME THE RIGHT WAY/THE CAMERA IS IN THE WRONG POSITION"; the opening run on the simulator: the whole ride through the camp is a cutscene - the game's mode 6, Jin driven by the scene's animation - with no bars, so nothing called it a cutscene and every shot whose camera was within 25 m of Jin was shown from inside his head: both hands on the reins, the gallop's lean, the view wherever the last shot left it): while the game's mode is 6 the game's own camera is shown, like any other cutscene, and each new shot is faced. A standoff stays first person. 0 = as before */ static inline bool cineJinNow() { static std::atomic<u64> at{0}, at11{0}; const int m = g_jinMode.load(); const u64 now = GetTickCount64(); if (m == 11 && g_sceneBarsPub.load()) at11 = now; else if (m == 1 && now - at11.load() < 120) return true;   /* the mode flips 11 -> 1 -> 11 inside 50 ms between that scene's shots */ if (m == 6 || (m == 11 && g_sceneBarsPub.load())) { at = now; return true; }   /* 0.22.273 (owner, 16 Nov: "an incorrect camera shot/rotation towards the end of the first main prologue intro cutscene and when charging on the horse i still dont start in the right rotarion"; his log and the simulator: the opening's last 7 s before the charge are the game's mode 11 with its bars up and its camera 0.3 - 0.4 m from Jin's head - a close-up - so nothing held first person off: the view sat in Jin's head 130 - 156 deg off his facing, his body drawn turned to the headset on the horse): mode 11 under the game's bars is the game's camera too */ return (m == 0 || m == 2) && now - at.load() < 400; }   /* the mode flips 6 -> 0 -> 2 -> 0 -> 6 inside 50 ms between a scene's shots: held */
+static float g_rideSeat[6] = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f}; static int g_rideSeatOk = 0;   /* 0.22.262 ride_seat: the saddle's upright line and the hips' seated place (cm, Jin's frame), saved by ride_upright */ static std::atomic<int> g_cineCur{0};   /* 0.22.277 the scene-owned camera as switched behind the host's black frame (scene_transition) */ static int g_cineJin = 1; static int g_rideOwnsView = 1;   /* 0.22.277 ride_owns_view */   /* 0.22.260 cutscene_jin_game_camera (owner, a new game's opening played twice, 16 Nov: "THEY STILL AREN'T ALWAYS FACING ME THE RIGHT WAY/THE CAMERA IS IN THE WRONG POSITION"; the opening run on the simulator: the whole ride through the camp is a cutscene - the game's mode 6, Jin driven by the scene's animation - with no bars, so nothing called it a cutscene and every shot whose camera was within 25 m of Jin was shown from inside his head: both hands on the reins, the gallop's lean, the view wherever the last shot left it): while the game's mode is 6 the game's own camera is shown, like any other cutscene, and each new shot is faced. A standoff stays first person. 0 = as before */ static inline bool cineJinNow() { static std::atomic<u64> at{0}, at11{0}; const int m = g_jinMode.load(); const u64 now = GetTickCount64(); if (m == 11 && g_sceneBarsPub.load()) at11 = now; else if (m == 1 && now - at11.load() < 120) return true;   /* the mode flips 11 -> 1 -> 11 inside 50 ms between that scene's shots */ if (m == 6 || (m == 11 && g_sceneBarsPub.load())) { at = now; return true; }   /* 0.22.273 (owner, 16 Nov: "an incorrect camera shot/rotation towards the end of the first main prologue intro cutscene and when charging on the horse i still dont start in the right rotarion"; his log and the simulator: the opening's last 7 s before the charge are the game's mode 11 with its bars up and its camera 0.3 - 0.4 m from Jin's head - a close-up - so nothing held first person off: the view sat in Jin's head 130 - 156 deg off his facing, his body drawn turned to the headset on the horse): mode 11 under the game's bars is the game's camera too */ return (m == 0 || m == 2) && now - at.load() < 400; }   /* the mode flips 6 -> 0 -> 2 -> 0 -> 6 inside 50 ms between a scene's shots: held */
 static std::atomic<u64> g_sheathedAt{0};   /* 0.19.63 your katana sheathed since (0 = not sheathed) */
 static std::atomic<u64> g_hitDiagAt{0}; static std::atomic<u64> g_nHitDiag{0}; static std::atomic<u64> g_realHitAt{0}, g_ourHitAt{0}; static std::atomic<u64> g_gameClangAt{0};   /* 0.22.128 the game posted the block clang itself (VR) */   /* 0.22.127 the hit-sound learner: a real blow of Jin's / one of ours landed */   /* 0.22.126 HITFX: the sounds the game posts after each of your landed blows (diagnostic, log only) */
 static std::atomic<u64> g_autoSheatheWin{0};   /* 0.19.91 until when the game's own put-away of its hidden sword is due / running */
 static std::atomic<u64> g_putAwayAt{0};   /* 0.19.31 the game began putting its own sword away (the timer scan) */ static std::atomic<u64> g_drawChordAt{0}, g_muteJinUntil{0}, g_nMuted{0};   // 0.18.65 g_muteJinUntil: Jin's own sounds silenced (the game's sheathe / our hidden draws)   // 0.18.63 the last draw / sheathe toggle sent to the game (it is a toggle: never twice within 2.5 s)
 static int g_researchFx = 0;   /* 0.22.31 research_fx_hooks */ static int g_researchFxVr = 0;   /* 0.22.274 research_fx_vr_scan */ static bool g_capDisplay = false; static int g_capFixed = 58; static int g_fgOptical = 0;   /* 0.22.246 vr_frame_generation = 1 (see paceAdapt) */ static int g_nativeFgWaitMs = 20;   /* 0.22.259 native_fg_wait_ms (see nativeFgQueue) */ static int g_fgTriple = 0, g_fgFixedCap = 0;   /* 0.22.254 OFXR's requested multiplier (its profile's triple_frame_gen), fg_optical_fixed_cap; 0.22.255 off by default */ static int g_pairCap = 58, g_menuCap = 60, g_pairCapMax = 58, g_pairCapMin = 36; static bool g_paceAdaptive = true, g_menuAuto = true; static std::atomic<u64> g_pairTicks{0}, g_capDowns{0}, g_capUps{0}; static std::atomic<float> g_hostFps{0}, g_displayHz{0};   // 0.18.62 the game's pace in VR (capPace)   // 0.18.61 Jin's last health loss / when he was at 1 health or less (the UI's hit flash and death fade)
+// 0.22.277 a counter many threads bump at a high rate: one cache line per thread (by its id), added up when read
+struct StripedU64 { struct alignas(64) S { std::atomic<u64> v{0}; }; S s[64];
+    static inline int slot() { return (int)((__readgsdword(0x48) >> 2) & 63); }   // TEB ClientId.UniqueThread
+    void operator++(int) { s[slot()].v.fetch_add(1, std::memory_order_relaxed); }
+    u64 load() const { u64 t = 0; for (const S &x : s) t += x.v.load(std::memory_order_relaxed); return t; }
+    u64 exchange(u64) { u64 t = 0; for (S &x : s) t += x.v.exchange(0, std::memory_order_relaxed); return t; }
+    StripedU64 &operator=(u64) { for (S &x : s) x.v.store(0, std::memory_order_relaxed); return *this; } };
 // ---------------- memory checks (perf_fast_memcheck) ----------------
 // 0.22.28 perf_fast_memcheck (default 1; research: same-frame play made ~4.4 M checks a second): a per-thread cache of the regions Windows reported,
 // the region hit last tried first, the hits counted per thread and added to the shared count every 4096. 0 = every check asks Windows' cache as before.
@@ -1234,7 +1241,7 @@ namespace trans { static void findRT(u8 *aa); }   // 0.22.72 trans.h   // 0.18.8
 // or the object that carries it (a brazier, a lantern - the light inside its box). So a box the test calls hidden that holds a light the engine's light
 // list has held (either eye, the last 3 s) is drawn: lights and what carries them are never occlusion-culled; every other object still is.
 namespace occlights { struct L { std::atomic<float> x, y, z, r; std::atomic<u32> t; }; static const int N = 1024; static L tab[N]; static std::atomic<int> on{1};
-static std::atomic<u64> nKept{0}, nTested{0};
+static StripedU64 nKept, nTested;
 // 0.22.277 research (lightwatch): the boxes the test called hidden, last ~16k, to find which hidden box a blinked light was
 struct HB { float x, y, z, half; u32 t; int site; }; static HB ring[16384]; static std::atomic<u32> ringI{0};
 static void ringPut(float x, float y, float z, float half, int site) { const u32 i = ringI.fetch_add(1, std::memory_order_relaxed) & 16383; HB &e = ring[i]; e.x = x; e.y = y; e.z = z; e.half = half; e.site = site; e.t = (u32)GetTickCount64(); }
@@ -1588,7 +1595,7 @@ static void visOccApply(bool off) {
 // image, 10) or it is nearer than cull_occ_near_m (15 m). Far, central boxes - most of the forest's savings - are still culled. VR only
 typedef u8 (*FnOccTest)(void *, void *, long long *);   /* 0.22.32 the result is AL only (the callers test a char; the rest of RAX is junk - the 0.22.32 sim log counted 0 hidden of 1.8 M) */ typedef void (*FnOccProj)(void *, void *, long long *, int *, int *, int *, int *, float *);
 static FnOccTest oOccTest = nullptr; static FnOccProj pOccProj = nullptr;
-static std::atomic<u64> nOccHidden{0}, nOccKeptEdge{0}, nOccKeptNear{0}, nOccTests{0}, nOccKeptGrow{0}; static std::atomic<int> occW{0}, occH{0}; static std::atomic<float> occZmin{0}, occZmax{0};
+static StripedU64 nOccHidden, nOccTests; static std::atomic<u64> nOccKeptEdge{0}, nOccKeptNear{0}, nOccKeptGrow{0}; static std::atomic<int> occW{0}, occH{0}; static std::atomic<float> occZmin{0}, occZmax{0};
 // 0 = leave the test's "hidden", 1 = kept for the border band, 2 = kept for being near
 static int occKeep(int x0, int x1, int y0, int y1, float z, int W, int H, float edgePct, float nearUnits) {
     if (W <= 0 || H <= 0) return 0; const int ex = (int)ceilf(W * edgePct * 0.01f), ey = (int)ceilf(H * edgePct * 0.01f);
@@ -2358,14 +2365,28 @@ static void bankCopy(u8 *ctx, ID3D12GraphicsCommandList *gl, ID3D12Resource *min
     engTrans(ctx, h, toEngine ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COPY_SOURCE);
     if (toEngine) gl->CopyResource(n, mine); else gl->CopyResource(mine, n);
     if (vol) barrier(gl, mine, toEngine ? D3D12_RESOURCE_STATE_COPY_SOURCE : D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON); }
+// 0.22.277 (owner, the prologue: "smoke/fog lingers in the right eye during camera shots for a second and fades away"): at a cut the left render's fog
+// integration starts afresh (0x63C130 blends 0 on a cut), but the right render of the same tick no longer sees the cut flag and blends 0.95 of the
+// volume the right eye made of the shot BEFORE the cut - 0.95 a frame takes about a second to fade. The right render of a tick whose left render was a
+// cut now runs the integration as a cut too (the camera's cut word +0x7D8 set for that call only, put back after).
+static std::atomic<int> fogLeftCut{0}; static std::atomic<u64> fogRightCuts{0}; static bool fogForcedRight = false;
+static void hFogInner(u8 *cam, u8 *ctx, u8 *actx, int fw, int fs);
 static void hFog(u8 *cam, u8 *ctx, u8 *actx, int fw, int fs) {
+    const int zp = g_zPhase.load(std::memory_order_relaxed);
+    if (g_cfg.xr == 4 && zp == 0 && cam && cam == *(u8 **)(g_base + RVA_CAMA)) { Rep r0{}; const bool cut0 = !repFor(cam, r0) || *(int *)(cam + 0x7D8) || *(volatile u8 *)(g_base + 0x149AF91); fogLeftCut = cut0 ? 1 : 0; }
+    if (g_cfg.xr == 4 && zp == 1 && cam && cam == *(u8 **)(g_base + RVA_CAMA) && fogLeftCut.load() && g_fogCutDrop) {
+        fogLeftCut = 0; const int w0 = *(int *)(cam + 0x7D8); if (!w0) *(int *)(cam + 0x7D8) = 1; fogRightCuts++;
+        { static int t = 0; if (t++ < 12) logf("fog: the right render after the left render's camera cut - integrated afresh as a cut (%llu so far; fog_cut_drop 1)", (unsigned long long)fogRightCuts.load()); }
+        fogForcedRight = true; hFogInner(cam, ctx, actx, fw, fs); fogForcedRight = false; if (!w0) *(int *)(cam + 0x7D8) = 0; return; }
+    hFogInner(cam, ctx, actx, fw, fs); }
+static void hFogInner(u8 *cam, u8 *ctx, u8 *actx, int fw, int fs) {
     fogRuns++; Rep r{}; { int ke = 2; if (cam) { EnterCriticalSection(&repcs); if (rep.ok && !memcmp(cam + 0x550, rep.pos, 16)) ke = rep.eye & 1; LeaveCriticalSection(&repcs); } fogRunEye[ke]++; }   // no stale count
     if (!fogWanted() || !cam || cam != *(u8 **)(g_base + RVA_CAMA)) { fogSkip++; oFog(cam, ctx, actx, fw, fs); return; }
     if (!repFor(cam, r)) {   // 0.22.273 (owner, 16 Nov: "when a camera cuts in the intro cutscene the previous image stays on one of the eyes for a second"; simulator, the opening,
         // both eyes' pictures around 38 cuts: the left eye kept a warm haze of the shot before for over 36 frames, the right eye none): a render with no camera of this eye
         // from the frame before is a cut - the engine runs its own pass there, but both eyes' banked volumes still held the shot BEFORE the cut and were put back
         // on the next frame. They are dropped here, as pass 25 drops its own (abandonHistory). fog_cut_drop 0 = as before
-        fogSkip++; if (g_fogCutDrop) { EnterCriticalSection(&bcs); if (fogS.ok[0] || fogS.ok[1] || fogL.ok[0] || fogL.ok[1]) { const u64 k = fogCutDrops++; if (k < 12 || k % 50 == 0) logf("fog: a camera cut - both eyes' banked fog volumes dropped (they held the shot before the cut; %llu so far; fog_cut_drop 1)", (unsigned long long)k + 1); } fogS.ok[0] = fogS.ok[1] = fogL.ok[0] = fogL.ok[1] = false; LeaveCriticalSection(&bcs); }
+        fogSkip++; if (g_fogCutDrop) { EnterCriticalSection(&bcs); if (fogS.ok[0] || fogS.ok[1] || fogL.ok[0] || fogL.ok[1]) { const u64 k = fogCutDrops++; if (k < 12 || k % 50 == 0) logf("fog: a camera cut - both eyes' banked fog volumes dropped (they held the shot before the cut; %llu so far; fog_cut_drop 1)", (unsigned long long)k + 1); } if (fogForcedRight) fogS.ok[1] = fogL.ok[1] = false; else fogS.ok[0] = fogS.ok[1] = fogL.ok[0] = fogL.ok[1] = false; LeaveCriticalSection(&bcs); }
         oFog(cam, ctx, actx, fw, fs); return; }
     if (!ctx) { fogAsync++; oFog(cam, ctx, actx, fw, fs); return; }   // the async-compute path: no list of ours to copy on
     ID3D12GraphicsCommandList *gl = listOf(ctx); const int pp = *(volatile int *)(g_base + 0x148A3FC); if (!gl || (pp != 0 && pp != 1)) { fogSkip++; oFog(cam, ctx, actx, fw, fs); return; }
@@ -2375,7 +2396,8 @@ static void hFog(u8 *cam, u8 *ctx, u8 *actx, int fw, int fs) {
     const int e = r.eye & 1; bool okSets = false, restored = false;
     EnterCriticalSection(&bcs);
     okSets = ensureSet(fogS, nWS) && ensureSet(fogL, nWL) && sameShape(nRS->GetDesc(), fogS.desc) && sameShape(nRL->GetDesc(), fogL.desc);
-    if (okSets && (*(int *)(cam + 0x7D8) || *(volatile u8 *)(g_base + 0x149AF91))) { fogS.ok[0] = fogS.ok[1] = fogL.ok[0] = fogL.ok[1] = false; fogCuts++; }   // a cut: no history
+    if (okSets && fogForcedRight) { fogS.ok[1] = fogL.ok[1] = false; fogCuts++; }   // 0.22.277 the right render after the left's cut: only the right eye's history goes
+    else if (okSets && (*(int *)(cam + 0x7D8) || *(volatile u8 *)(g_base + 0x149AF91))) { fogS.ok[0] = fogS.ok[1] = fogL.ok[0] = fogL.ok[1] = false; fogCuts++; }   // a cut: no history
     else if (okSets && fogS.ok[e] && fogL.ok[e]) { bankCopy(ctx, gl, fogS.t[e], true, rS, nRS); bankCopy(ctx, gl, fogL.t[e], true, rL, nRL); restored = true; fogRestores++; }
     LeaveCriticalSection(&bcs);
     oFog(restored ? fakeCam(cam, r) : cam, ctx, actx, fw, fs);
@@ -4339,7 +4361,7 @@ static UnderTarget readUnder() {
 // 0.22.18: 0.22.15's "offset brought up to the head now" (fp_body_under_now) removed at the owner's request
 static std::atomic<u32> underPubFrame{0}; static std::atomic<float> underPubHead[3]; static std::atomic<u64> nUnderAge[3] = {}, underMoveUm{0}, nUnderMove{0}, underAgeSum{0}, underMoveMaxUm{0}; static std::atomic<u32> underAgeMax{0};
 static std::atomic<int> underHold{0}; static std::atomic<u64> nUnderHeld{0}; static std::atomic<float> underFwdCm{0}, underLeftCm{0}, underJumpCm{0};   // 0.18.31
-static float hzS[2] = {0, 0}; static std::atomic<float> hzOut[2], hzT[2]; static std::atomic<int> hzOk{0};   // 0.18.25 head offset in Jin's own axes (model units), the drawn-body move
+static float hzS[2] = {0, 0}; static std::atomic<float> hzOut[2], hzT[2]; static std::atomic<int> hzOk{0}; static std::atomic<u64> nHzSnap{0};   // 0.18.25 head offset in Jin's own axes (model units), the drawn-body move
 static std::atomic<float> vertMs{0}; static std::atomic<u64> airAt{0}, nJumpHeld{0};   // 0.18.23
 static std::atomic<float> rsCons[2], rsApplied{0}; static std::atomic<u64> nRsBlocked{0};   // 0.18.24 room-scale: distance Jin walked for you (world units, running total)
 static std::atomic<u64> stabResets[8], stabFiltered{0}; static int stabLost[2] = {0, 0}; static std::atomic<float> stabSpeed[2];   // 0.18.24 hand stabilisation
@@ -5833,13 +5855,24 @@ static void analyseArms(u8 *job, u8 *nd, const float *pose, int cnt) {   // job 
         else return;
     }
     if (parState.load() != 1 || armsReady.load()) return;
+    // 0.22.277 (owner, the prologue after the beach battle: "I didn't have VR control of his body despite being in first person"; log 260424703: the same rig
+    // 000002141d2f2840 and parent table as the beach, but the chains were looked for in the first gameplay pose after the load, whose joints sat metres off
+    // their bones - the right arm and both legs were not found, and that was final for the session). The chains belong to the skeleton, not to a pose:
+    // the same rig and joint count take the chains found before, and a search that finds less than both arms is tried again (every 3 s, up to 10 times).
+    struct Good { u8 *rig = nullptr; int cnt = 0; fbik::Arm arms[2]; fbik::Leg legs[2]; int legsOk = 0; fing::Hand fing[2]; int fingSt = 0; int16_t par[JOINT_CAP]; };
+    static Good good; static int failsInRow = 0;
+    u8 *anim2 = *(u8 **)(job + 0x48); u8 *rig2 = anim2 && readable(anim2 + 0x18, 8) ? *(u8 **)(anim2 + 0x18) : nullptr;
+    if (good.rig && rig2 == good.rig && cnt == good.cnt && !memcmp(good.par, parents, (size_t)cnt * 2)) {
+        armsD[0] = good.arms[0]; armsD[1] = good.arms[1]; legsD[0] = good.legs[0]; legsD[1] = good.legs[1]; fingD[0] = good.fing[0]; fingD[1] = good.fing[1]; fingState = good.fingSt;
+        legsReady = good.legsOk; armsReady = 1; failsInRow = 0;
+        logf("arms: the same skeleton as before (rig %p, %d joints, the same parent table) -> its arm, leg and finger chains are used again; Jin's arms follow your controllers", (void *)rig2, cnt); return; }
     static uint8_t skip[JOINT_CAP]; memset(skip, 0, sizeof skip);
     HidePub hcopy_k{}; const int k = hideSnapshot(hcopy_k) ? 0 : -1; float headZ = 160.0f;
     if (k >= 0) { const HidePub &hp = hcopy_k; for (int i = 0; i < hp.n; i++) if (hp.idx[i] < JOINT_CAP && hp.idx[i] != hp.target) skip[hp.idx[i]] = 1; if (hp.head >= 0 && hp.head < cnt) headZ = pose[(size_t)hp.head * 16 + 14]; }
     char why[400]; const int f = fbik::findArms(parents, cnt, pose, headZ, skip, armsD, why, sizeof why);
     logf("arms: %s", why);
     { char lw[300]; const int nl = fbik::findLegs(parents, cnt, pose, headZ, skip, legsD, lw, sizeof lw); logf("legs: %s -> %s", lw, nl == 2 ? "stand tall available" : "stand tall off (legs not found)"); if (nl == 2) legsReady = 1; }
-    if (f == 2) { armsReady = 1; logf("arms: both arm chains found -> Jin's arms follow your controllers (fp_arms = 1, Shift+F10 toggles)");
+    if (f == 2) { armsReady = 1; failsInRow = 0; logf("arms: both arm chains found -> Jin's arms follow your controllers (fp_arms = 1, Shift+F10 toggles)");
         for (int sd = 0; sd < 2; sd++) { char tb[160]; int o = 0; tb[0] = 0; for (int i = 0; i < armsD[sd].nTw && o < 150; i++) o += snprintf(tb + o, sizeof tb - (size_t)o, " %d (%.0f %%)", armsD[sd].tw[i], armsD[sd].twT[i] * 100.0f);
             logf("arms: %s forearm twist joints:%s -> the wrist's roll is shared along the forearm (fp_forearm_twist %.2f)", sd ? "right" : "left", armsD[sd].nTw ? tb : " none", g_fp.forearmTwist); }
         {   // 0.18.18 fingers: the bind pose from the skinning palette's inverse-bind matrices (node+0x2F8 -> +0x660 -> +0xA8, 3x4 each)
@@ -5868,7 +5901,10 @@ static void analyseArms(u8 *job, u8 *nd, const float *pose, int cnt) {   // job 
                 }
             }
         }
+        good.rig = rig2; good.cnt = cnt; good.arms[0] = armsD[0]; good.arms[1] = armsD[1]; good.legs[0] = legsD[0]; good.legs[1] = legsD[1]; good.legsOk = legsReady.load();
+        good.fing[0] = fingD[0]; good.fing[1] = fingD[1]; good.fingSt = fingState.load(); memcpy(good.par, parents, (size_t)cnt * 2);   // 0.22.277 kept for the same skeleton later
     }
+    else if (++failsInRow < 10) { legsReady = 0; logf("arms: only %d arm chain(s) found in this pose (try %d of 10) - looked for again in 3 s", f, failsInRow); }
     else {
         parState = -2; logf("arms: only %d arm chain(s) found -> the arms stay animated (please send this log); the skeleton follows (joint parent fwd left up cm, model space, * = hidden)", f);
         for (int j = 0; j < cnt; j++) { const float *m = pose + (size_t)j * 16; logf("   arms joint %3d parent %3d %7.1f %7.1f %7.1f%s%s", j, (int)parents[j], m[12], m[13], m[14], fbik::shownJ(pose, j) ? "" : " *", skip[j] ? " [head]" : ""); }
@@ -6626,7 +6662,11 @@ static void hideInPose(u8 *nd, float *pose) {
             static float T[2] = {0, 0}; static body_policy::DeltaClock hzClock;
             if (!copied) {
                 const float dz2 = poseDelta(hzClock);
-                if (!hzOk.load() || !std::isfinite(hzS[0])) { hzS[0] = H0[0]; hzS[1] = H0[1]; }
+                // 0.22.277 (owner, the prologue after the beach battle: "the camera sort of glided onto Jin from far away over a few seconds"; log 260424671 -
+                // 260430687: the view 471 cm left of Jin's root while his head joint was 5 cm left, then 184, 66, 24, 8, 2, 0 a second apart). This smoothing
+                // was never started afresh: it carried the head offset of the cutscene's pose into first person. A head is never half a metre off its root
+                // in play - an offset that far is a new place, taken at once.
+                if (!hzOk.load() || !std::isfinite(hzS[0]) || std::hypot(H0[0] - hzS[0], H0[1] - hzS[1]) > 50.0f * s) { if (hzOk.load() && std::isfinite(hzS[0])) { nHzSnap++; static int t = 0; if (t++ < 20) logf("FP: the head offset jumped %.0f cm from its smoothed place (a new scene / Jin placed anew) - taken at once, no glide", std::hypot(H0[0] - hzS[0], H0[1] - hzS[1]) / s); } hzS[0] = H0[0]; hzS[1] = H0[1]; }
                 else { const float k = g_fp.horizTau > 0.0f ? 1.0f - expf(-dz2 / g_fp.horizTau) : 1.0f; hzS[0] += (H0[0] - hzS[0]) * k; hzS[1] += (H0[1] - hzS[1]) * k; }
                 hzOut[0] = hzS[0]; hzOut[1] = hzS[1]; hzOk = 1;
                 T[0] = T[1] = 0.0f;
@@ -7482,7 +7522,16 @@ static void hAnimJob(u8 *job) {
         if(mode!=1 || !nativeFresh){upStillAt=upFastAt=0;} else { if(upSpeed<.1f){if(!upStillAt)upStillAt=upNow;}else upStillAt=0; if(upSpeed>=3.f){if(!upFastAt)upFastAt=upNow;}else upFastAt=0; }
         const bool knownStand=action==0x0B8C197DC0CA1831ull || action==0xE4E5E370CBBCAEDCull;
         const bool upStand=mode==1 && nativeFresh && !knownStand && !locomotion_action::running(action) && locomotion_action::uprightStanding(upSpeed,h.cm,upStillAt?upNow-upStillAt:0);
-        const bool upRun=mode==1 && nativeFresh && !locomotion_action::running(action) && locomotion_action::uprightRunning(upSpeed,h.cm,upStoodCm,upFastAt?upNow-upFastAt:0);
+        bool upRun=mode==1 && nativeFresh && !locomotion_action::running(action) && locomotion_action::uprightRunning(upSpeed,h.cm,upStoodCm,upFastAt?upNow-upFastAt:0);
+        // 0.22.277 (owner's prologue run: "did the run headset drop not work this session?"; log: of 30 running seconds under 82c9ecb17be316f9 (4.0 - 4.9 m/s)
+        // 10 were taken as recovery with no lift - the run's speed dips under 3 m/s between strides restart the 0.4 s count, and the run itself is on the
+        // recovery list). Once an upright run is seen it holds while he keeps moving: it ends when he is under 2 m/s for 0.25 s or the head leaves the band.
+        { static bool upRunOn=false; static u64 upSlowAt=0;
+          const bool band=upStoodCm>=160.f && h.cm>=upStoodCm-30.f && h.cm<=upStoodCm+3.f;
+          if(upRun){upRunOn=true;upSlowAt=0;}
+          else if(upRunOn){ if(mode!=1 || !nativeFresh || locomotion_action::running(action) || !band)upRunOn=false;
+              else if(upSpeed<2.f){if(!upSlowAt)upSlowAt=upNow; if(upNow-upSlowAt>=250)upRunOn=false;} else upSlowAt=0; }
+          if(upRunOn)upRun=true; }
         if(g_fp.parryHold && !nativeRollActive(heroPtr(),mode) && camera_height::defenseActive(GetTickCount64(),heightDefenseAt.load(),heightDefenseKind.load(),(uint32_t)g_fp.parryHoldMs)) h.motion=camera_height::Motion::Defense; // 0.22.226 a contact you blocked / parried: the eye level is kept
         else if(mode==1 && locomotion_action::running(action)) h.motion=camera_height::Motion::Running;
         else if(nativeRollActive(heroPtr(),mode)) h.motion=camera_height::Motion::Rolling; // Confirmed double-dodge roll; ordinary dodge stays native.
@@ -7777,7 +7826,7 @@ static bool update(float *gm) {
     lastFrame = f; activeNow = false; recompute = false;
     if (!on.load() || g_cfg.xr != 4) { nOff++; lastReason = 1; return false; }
     if (const int r = ui::fpBlockReason()) { nBlockedUi++; lastReason = 10 + r; relInit = false; heightPolicy={}; return false; }
-    if (g_cineJin && cineJinNow() && !g_mythStandoff.load()) { nBlockedUi++; lastReason = 12; relInit = false; heightPolicy={}; return false; }   // 0.22.260 a cutscene that animates Jin (mode 6): the game's camera
+    if (g_cineJin && g_cineCur.load(std::memory_order_relaxed) && !g_mythStandoff.load()) { nBlockedUi++; lastReason = 12; relInit = false; heightPolicy={}; return false; }   // 0.22.260 a cutscene that animates Jin (mode 6): the game's camera
     u8 *h = heroPtr();
     if (!h) { nNoHero++; lastReason = 2; valid = false; hero = nullptr; heightReference={}; unpublish(); return false; }
     if (h == hero && valid && (*(float **)(node + 0x278) != joints || (countSrc == 1 && *(int *)(node + 0x280) - 1 != nJ))) {
@@ -14860,7 +14909,8 @@ static void frame(fp::ArmPub &ap) {
                 if (fa && fa == cbt::ppAtt.load() && tf - cbt::ppAt.load() < 1500 && !ft.locked(tf)) noTurn("perfect-parried");   /* 0.19.78 */
                 if (fa && ft.ever && ft.turning && !ft.live(tf)) { static int nu = 0; if (nu++ < 30) logf("katana: face-turn ran out before reaching the enemy (%llu ms after the parry)", (unsigned long long)(tf - pt)); }   // 0.22.49 logged
                 if (fa && !ft.live(tf)) noTurn("the window ended");
-                if (fa && (g_mythStandoff.load() || tf - vrin::turnAt.load() < 300 || !cbt::alive(fa) || !vrin::headYawOk.load())) noTurn("a standoff / your own turn / the enemy died / no head yaw");
+                if (fa && (g_mythStandoff.load() || tf - vrin::turnAt.load() < 300 || !cbt::alive(fa) || !vrin::headYawOk.load()))   // 0.22.277 which one (owner: "one of my parries didn't turn me"; his log said only all four)
+                    noTurn(g_mythStandoff.load() ? "a standoff" : tf - vrin::turnAt.load() < 300 ? "your own turn (stick) in the last 300 ms" : !cbt::alive(fa) ? "the enemy died" : "no head yaw");
                 if (fa && !cbt::parFaceOn) noTurn("disabled");
                 if (fa && !hbOk) noTurn("hero position unavailable");
                 if (fa) {
@@ -19832,9 +19882,18 @@ static void activityTick() {
     const u32 mountReq=g_mountReq.load();if(mountReq!=mountSeen){mountSeen=mountReq;if(++pubReq==0)++pubReq;}
     const u32 crawlReq=g_crawlReq.load();if(crawlReq!=crawlSeen){crawlSeen=crawlReq;if(++pubReq==0)++pubReq;}
     if(pubReq&&hostBlack==pubReq){g_mountBlack=mountReq;g_crawlBlack=crawlReq;}
+    // 0.22.277 (owner, the prologue: "when I first loaded back into Jin after the beach battle, the camera sort of glided onto Jin ... that's why I said to have
+    // this fade in and out of black when switching from cutscene to gameplay"; his log: SCRIPT ACTIVITY stayed 0 through every prologue scene, so the
+    // handshake above never ran - those scenes are the game's mode 6 (cineJinNow), which switched the camera at once). The mode-6 switch now goes through
+    // the same black frame: first person <-> the scene's camera changes on the frame the headset shows black, and the picture fades back in after it.
+    static scene_transition::Game cineTr; static u32 cineSeen=0; const bool cineT=g_cineJin&&!g_playFlat&&cineJinNow();
+    const bool cineCur=cineTr.step(cineT,pubReq&&hostBlack==pubReq?cineTr.request:0,now,!g_playFlat&&S&&hostFresh());
+    if(cineTr.request!=cineSeen){cineSeen=cineTr.request;if(++pubReq==0)++pubReq;
+        static int nl=0; if(nl++<40)logf("SCENE FADE: %s - black asked of the headset (request %u), the camera switches on the black frame",cineT?"first person -> the scene's camera (Jin's mode 6)":"the scene's camera -> first person",pubReq);}
+    if(cineCur!=(g_cineCur.load()!=0)){g_cineCur=cineCur?1:0;}
     const auto effective=cut?scripted_activity::Cutscene:(kind==scripted_activity::Cutscene?scripted_activity::None:kind);
     if(S&&!g_playFlat){InterlockedExchange(&S->sceneFadeRequest,(LONG)pubReq);
-        if(cut==(kind==scripted_activity::Cutscene)&&g_mountReleased.load()==mountReq&&g_crawlReleased.load()==crawlReq)InterlockedExchange(&S->sceneFadeApplied,(LONG)pubReq);}
+        if(cut==(kind==scripted_activity::Cutscene)&&cineCur==cineT&&g_mountReleased.load()==mountReq&&g_crawlReleased.load()==crawlReq)InterlockedExchange(&S->sceneFadeApplied,(LONG)pubReq);}
     if(!g_playFlat&&g_activityMode.load()==scripted_activity::Cutscene&&effective!=scripted_activity::Cutscene)vrin::sceneFacingPending=true;
     g_activityMode=g_playFlat?scripted_activity::None:effective;
 }
@@ -23975,7 +24034,10 @@ static u8 grassSnap[0x40]; static bool grassSnapOk = false;
 // render's views (after the prep - its frozen-branch camera-director calls 0x7264B0 / 0x7265D0 can reach Cam_SetCut 0x806910 - and again before FrameView).
 typedef void (*FnPE)(u8 *, u64 *); static FnPE oPE = nullptr;
 static const Sig sPE = {"ProxySet_Evaluate (per-set LOD / fade; reads the camera cut byte +0x7DC)", 0x785240, "4C 8B DC 56 57 48 81 EC A8 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 D0 00 00 00 F6 81 E0 00 00 00 04"};
-static int sfLodCut = 1; static std::atomic<u64> peCalls[2] = {}, peCut[2] = {}, nCutCleared{0}, nCutBoth{0};
+// 0.22.277 (owner's prologue session with modprof: 82 % of all the mod's samples sat on ONE instruction - the shared atomic counter below, bumped by
+// every visibility worker for every proxy evaluation, about 1.5 million a second: the cache line bounced between a dozen cores). Now each thread
+// counts on its own cache line (by its thread id) and the log adds them up; the counts are the same.
+static int sfLodCut = 1; static StripedU64 peCalls[2], peCut[2]; static std::atomic<u64> nCutCleared{0}, nCutBoth{0};
 // 0.22.16 (owner: "work on the LOD"; 0.22.14 log: the cut byte is never set - not the cause). EXPERIMENT (Ctrl+Alt+Insert cycles, same-frame only):
 // 0 normal; 1 the right render gets the left render's fade step X (0x1434A2BB0, set by FrameBegin's 0x7879F0 from the frozen clock: 1 instead of the
 // left's round(dt x 126)); 2 DIAGNOSTIC - the right render skips the proxy-set evaluation (its eye has no trees / rocks while on): if the LEFT eye's
@@ -24031,14 +24093,15 @@ static void hPEInner(u8 *set, u64 *view);
 static int snapInstantMs = 400; static std::atomic<u64> nSnapInstant{0};
 static int fadeStepFor(int x, u64 now, u64 until) { return until && now < until ? 126 : x; }
 static void hPE(u8 *set, u64 *view) {
-    { static u64 seen = ~0ull, until = 0; const u64 ns = vrin::nSnaps.load(), tn = GetTickCount64(); if (ns != seen) { if (seen != ~0ull && snapInstantMs > 0) until = tn + (u64)snapInstantMs; seen = ns; }
+    { static u64 seen = ~0ull, until = 0; const u64 ns = vrin::nSnaps.load(std::memory_order_relaxed); if (ns != seen) { const u64 t0 = GetTickCount64(); if (seen != ~0ull && snapInstantMs > 0) until = t0 + (u64)snapInstantMs; seen = ns; }
+      const u64 tn = until ? GetTickCount64() : 0; if (until && tn >= until) until = 0;   // 0.22.277 the clock only while a snap's window is open (1.5 M calls a second)
       if (until && tn < until) { volatile int *xp = (volatile int *)(g_base + 0x34A2BB0); const int x0 = *xp; *xp = fadeStepFor(x0, tn, until); nSnapInstant++;
           hPEInner(set, view); *xp = x0; return; } }
     hPEInner(set, view); }
 static void hPEInner(u8 *set, u64 *view) {
     if (view && readable(view, 8)) { u8 *vc = (u8 *)view[0];
         if (vc && readable(vc + 0x6E8, 8)) { u8 *cam = *(u8 **)(vc + 0x6E8);
-            if (cam && cam == *(u8 **)(g_base + RVA_CAMA) && readable(cam + 0x7DC, 1)) { const int e = peEye(); peCalls[e]++; if (cam[0x7DC]) { peCut[e]++; if (e == 0) cutSeenLeft = 1; } } } }
+            if (cam && cam == *(u8 **)(g_base + RVA_CAMA) && readable(cam + 0x7DC, 1)) { const int e = peEye(); peCalls[e]++; if (cam[0x7DC]) { peCut[e]++; if (e == 0 && !cutSeenLeft.load(std::memory_order_relaxed)) cutSeenLeft = 1; } } } }
     if (lodExp == 2 && g_cfg.xr == 4 && g_zPhase.load() == 1) { nLodSkip++; return; }   // 0.22.16 diagnostic
     oPE(set, view); }
 static int clearRightCut(u8 *cam, bool leftSaw, bool on) {   // 1 cleared, 2 kept (the left render had a cut too), 0 nothing set
