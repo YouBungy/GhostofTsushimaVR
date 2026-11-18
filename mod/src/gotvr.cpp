@@ -24970,11 +24970,13 @@ static DWORD WINAPI worker(void *) {
             const bool d8 = (GetAsyncKeyState(VK_NUMPAD8) & 0x8000) && !(GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000);
             if (d8 && !p8) {   // 0.22.279d (owner: the haze differs per eye when still and flickers when looking around - "almost like culling")
                 if (!have) { have = true; sEx = g_occExempt.load(); }
-                const int m = (g_hzMode.load() + 1) % 3; g_hzMode = m;
-                g_occExempt = sEx; cullw::k = 1.0f; taa::g_fogTest = m;   // 0.22.279h the fog itself (the culling set 0.22.279g changed nothing, owner 17:52)
-                static const char *nm[3] = {"NORMAL (your settings)", "volumetric fog WITHOUT history (every fog run integrated afresh, both eyes)", "volumetric fog history reprojected with the engine's camera (not this eye's)"};
+                const int m = (g_hzMode.load() + 1) % 4; g_hzMode = m;
+                g_occExempt = sEx; cullw::k = 1.0f; taa::g_fogTest = 0;   // 0.22.279i (owner's video 2:40-2:48: the haze builds up over ~0.3 s while the head is still and is gone within
+                // one frame when it turns): the engine's round-robin light-list / shadow-view update (List2_Build 0x6319C0) and its lighting accumulations, rebuilt every render
+                { const HistPreset &hp = kPresets[g_preset.load()]; cutp::setForce(cutp::G_L, (m & 1) ? 1 : hp.l); cutp::setForce(cutp::G_T2, (m & 2) ? 1 : hp.t2); }
+                static const char *nm[4] = {"NORMAL (your settings)", "light lists / shadow views REBUILT every render (no round-robin)", "lighting accumulations RESET every render (fog, exposure, temporal params, temporal pass)", "both"};
                 g_hzShownAt = GetTickCount64();
-                logf("HAZE TEST (Numpad 8): mode %d of 2 - %s (live, not saved; fog runs changed so far %llu)", m, nm[m], (unsigned long long)taa::g_fogTestRuns.load()); }
+                logf("HAZE TEST (Numpad 8): mode %d of 3 - %s (live, not saved)", m, nm[m]); }
             p8 = d8; }
         if (g_cfg.hotkeys) {
             { static bool pb = false; const bool db = g_cfg.debugHotkeys && (GetAsyncKeyState(VK_BACK) & 0x8000) && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_MENU) & 0x8000); if (db && !pb) ksnd::dropLastLight(); pb = db; }   // 0.19.83
