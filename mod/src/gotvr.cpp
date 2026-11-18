@@ -15048,7 +15048,7 @@ static void frame(fp::ArmPub &ap) {
             // while it is held the katana is left alone (the sheath and the hilt are not taken)
             const bool bowOk = fp::activeNow && shade::gameplayNow() && sys.state == sword::S_SHEATHED && !sys.onHilt && !g_mythStandoff.load() && !g_playFlat && !g_ghOn.load(); vrin::bowAllowed = bowOk ? 1 : 0;
             if (vrin::bowHeld.load()) { in.leftBusy = true; in.noGrab = true; }
-            if (g_katanaOnHip.load() == 0) in.noGrab = true;   // 0.22.277 no sword on Jin's hip (KATANA ON HIP)
+            if (g_katanaOnHip.load() == 0) { in.noGrab = true; in.noSword = true; }   // 0.22.277 no sword on Jin's hip (KATANA ON HIP): no grab, no hover ticks
             // 0.22.57 throwables: allowed in first-person gameplay, not riding or in a standoff; a hand takes one only when it is free (0.22.58 either
             // hand). A hand that holds a throwable leaves the katana alone (the right does not take the hilt, the left not the sheath or the hilt)
             vrin::thrAllowed = fp::activeNow && shade::gameplayNow() && !g_mythStandoff.load() && !g_playFlat && !fp::ridingNow.load() && !g_ghOn.load() /* 0.22.64 Ghost Stance */ ? 1 : 0;
@@ -17654,6 +17654,11 @@ static void tick(u64 now) {
                 // gadgets rides 591 / 592 / 637; without one the hilt cannot be grabbed. No gadget list read (no hero yet) = not known = grabbing allowed
                 int on = 0; for (int i = 0; i < n; i++) { const int jj = *(int *)(L[i] + 0xF0); if (jj == 591 || jj == 592 || jj == 637) on++; }
                 const int was = g_katanaOnHip.load(); const int now2 = n > 0 ? (on > 0 ? 1 : 0) : -1;
+                {   // 0.22.277 (owner: "no haptics for the bow region when I don't have a bow"): the bow is one of Jin's gadgets - slot 10 (the half bow, on joint 5
+                    // in his main save), slot 13 on the same joint beside it; the prologue's Jin has neither. Without one the bow is not taken from the shoulder (no take,
+                    // no tick). No gadget list read = as before (allowed)
+                    bool bw = false; for (int i = 0; i < n; i++) bw |= S[i] == 10 || S[i] == 13; const int bwNow = n > 0 ? (bw ? 1 : 0) : 1;
+                    if (vrin::bowUnlocked.load() != bwNow) { vrin::bowUnlocked = bwNow; logf("BOW ON BACK: %s", bwNow ? "yes - the bow can be taken from the shoulder" : "NO - Jin has no bow now: nothing is taken from the shoulder, no haptics there"); } }
                 if (now2 != was) { g_katanaOnHip = now2; logf("KATANA ON HIP: %s (%d of Jin's %d gadgets on the sword bones 591 / 592 / 637)", now2 == 1 ? "yes - the hilt can be grabbed" : now2 == 0 ? "NO - Jin has no sword now: the hilt cannot be grabbed" : "not known (no gadget list) - grabbing allowed", on, n); } }
             if (sig != gSig) { gSig = sig; char b2[1800]; int o = 0; for (int i = 0; i < n && o < 1700; i++) o += snprintf(b2 + o, sizeof b2 - (size_t)o, " [slot %d joint %d hidden %d]", S[i], *(int *)(L[i] + 0xF0), (int)L[i][0x74]);
                 logf("GADGETS: Jin's gadget entities changed - %d:%s", n, b2); } } }
@@ -19934,7 +19939,12 @@ static void activityTick() {
     // this fade in and out of black when switching from cutscene to gameplay"; his log: SCRIPT ACTIVITY stayed 0 through every prologue scene, so the
     // handshake above never ran - those scenes are the game's mode 6 (cineJinNow), which switched the camera at once). The mode-6 switch now goes through
     // the same black frame: first person <-> the scene's camera changes on the frame the headset shows black, and the picture fades back in after it.
-    static scene_transition::Game cineTr; static u32 cineSeen=0; const bool cineT=g_cineJin&&!g_playFlat&&cineJinNow();
+    // (0.22.277b, his next session: "it faded in/out of black in the middle of one of the prologue cutscene shots" - Jin's mode went 6 -> 0 -> 1 -> 11
+    // inside 30 ms in the middle of a scene, one tick not a scene: black asked twice 63 ms apart.) Leaving a scene must hold 250 ms before it counts
+    // (entering one counts at once).
+    static scene_transition::Game cineTr; static u32 cineSeen=0; static bool cineStable=false; static u64 cineFlipAt=0;
+    { const bool raw=g_cineJin&&!g_playFlat&&cineJinNow(); if(raw==cineStable)cineFlipAt=0; else if(raw){cineStable=true;cineFlipAt=0;} else { if(!cineFlipAt)cineFlipAt=now; if(now-cineFlipAt>=250){cineStable=false;cineFlipAt=0;} } }   /* into a scene at once; out of it only after 250 ms */
+    const bool cineT=cineStable;
     const bool cineCur=cineTr.step(cineT,pubReq&&hostBlack==pubReq?cineTr.request:0,now,!g_playFlat&&S&&hostFresh());
     if(cineTr.request!=cineSeen){cineSeen=cineTr.request;if(++pubReq==0)++pubReq;
         static int nl=0; if(nl++<40)logf("SCENE FADE: %s - black asked of the headset (request %u), the camera switches on the black frame",cineT?"first person -> the scene's camera (Jin's mode 6)":"the scene's camera -> first person",pubReq);}

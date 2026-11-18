@@ -56,7 +56,7 @@ struct Cfg {
     float sheathInSpeedCmS = 12.0f;
     float gain() const { return drawCm > 1.0f ? drawnFrac * bladeCm / drawCm : 1.0f; }
 };
-struct In { bool noDraw = false;   /* 0.19.57 on a beam / log / rope (Jin's mode 4 / 18): the blade does not come out */ bool noGrab = false;   /* 0.19.30 after the crouch drop: the hilt is not taken again until the grip is let go */ bool noSheath = false;   /* 0.19.28 Jin knocked down / thrown (mode 17): his pose swings the sheath onto the blade - no sheathing */ bool keepInHand = false;   /* 0.19.22 a standoff after your strike: letting go never puts the katana back */ bool leftBusy = false;   /* 0.18.92: the left hand holds the hilt with the right (two hands) - it never takes the sheath then */
+struct In { bool noSword = false;   /* 0.22.277 no sword on Jin's hip: no hover ticks, no grab of the sheath or the hilt */ bool noDraw = false;   /* 0.19.57 on a beam / log / rope (Jin's mode 4 / 18): the blade does not come out */ bool noGrab = false;   /* 0.19.30 after the crouch drop: the hilt is not taken again until the grip is let go */ bool noSheath = false;   /* 0.19.28 Jin knocked down / thrown (mode 17): his pose swings the sheath onto the blade - no sheathing */ bool keepInHand = false;   /* 0.19.22 a standoff after your strike: letting go never puts the katana back */ bool leftBusy = false;   /* 0.18.92: the left hand holds the hilt with the right (two hands) - it never takes the sheath then */
     float hand[2][3]; float grip[2]; bool valid[2]; float mouth[3], axis[3]; float dt, unitsPerCm; float armExt = 0.0f;   // armExt: the right arm's reach used (0..1+), from the job's IK
             bool bladeOk; float tip[3], dir[3];
             float outDir[3] = {0, 0, 0}; bool outOk = false; };   // 0.22.68 outDir: unit, from Jin's body out through the sheath mouth (his left, level) - the catch is wider that way   // dir: the blade's unit direction tip -> pommel (= the rail axis when it is in the sheath)
@@ -109,13 +109,13 @@ struct Sys {
                 float q[3]; for (int k = 0; k < 3; k++) q[k] = in.mouth[k] + in.axis[k] * (t + s) * u; dHilt = dist(in.hand[1], q) / u; }
         }
         // ---- the left hand on the sheath ----
-        const bool hs = dSheath < c.grabCm; if (hs && !hoverSheath && !onSheath) pulse(0, 0.12f, 10); hoverSheath = hs;
-        if (!onSheath && !in.leftBusy && in.valid[0] && in.grip[0] > c.gripOn && dSheath < c.grabCm) { onSheath = true; pulse(0, 0.45f, 25); ev("left hand took the sheath"); }
+        const bool hs = !in.noSword && dSheath < c.grabCm; if (hs && !hoverSheath && !onSheath) pulse(0, 0.12f, 10); hoverSheath = hs;
+        if (!onSheath && !in.leftBusy && !in.noSword && in.valid[0] && in.grip[0] > c.gripOn && dSheath < c.grabCm) { onSheath = true; pulse(0, 0.45f, 25); ev("left hand took the sheath"); }
         else if (onSheath && (!in.valid[0] || in.grip[0] < c.gripOff || dSheath > c.grabCm * c.leaveMul)) { onSheath = false; ev("left hand let go of the sheath"); }
         const float s1 = s;
         // ---- the right hand on the hilt (sheathed / being drawn) ----
         if (state == S_SHEATHED || state == S_DRAWING) {
-            const bool hh = dHilt < c.hiltGrabCm; if (hh && !hoverHilt && !onHilt) pulse(1, 0.12f, 10); hoverHilt = hh;
+            const bool hh = !in.noSword && dHilt < c.hiltGrabCm; if (hh && !hoverHilt && !onHilt) pulse(1, 0.12f, 10); hoverHilt = hh;
             if (!onHilt && !in.noGrab && in.valid[1] && in.grip[1] > c.gripOn && dHilt < c.hiltGrabCm) {
                 onHilt = true; homing = false; a0 = hAx; s0 = s; hiltT = rightT(c);   // 0.18.38: always rightCm below the guard (the fist clear of the guard and the pommel)
                 pulse(1, 0.6f, 30); ev("right hand took the hilt");
