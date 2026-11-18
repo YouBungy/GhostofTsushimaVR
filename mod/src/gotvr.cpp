@@ -2433,7 +2433,9 @@ static void bankCopy(u8 *ctx, ID3D12GraphicsCommandList *gl, ID3D12Resource *min
 // cut now runs the integration as a cut too (the camera's cut word +0x7D8 set for that call only, put back after).
 static std::atomic<int> fogLeftCut{0}; static std::atomic<u64> fogRightCuts{0}; static bool fogForcedRight = false;
 static void hFogInner(u8 *cam, u8 *ctx, u8 *actx, int fw, int fs);
+static std::atomic<int> g_fogTest{0}; static std::atomic<u64> g_fogTestRuns{0};   /* 0.22.279h Numpad 8 (owner: "fog on the sea looks weird depending on where I look"): 1 = every fog run integrated afresh (no temporal history, as at a camera cut); 2 = the history reprojected with the engine's camera, not this eye's */
 static void hFog(u8 *cam, u8 *ctx, u8 *actx, int fw, int fs) {
+    if (g_fogTest.load(std::memory_order_relaxed) == 1 && cam && cam == *(u8 **)(g_base + RVA_CAMA)) { const int w0 = *(int *)(cam + 0x7D8); if (!w0) *(int *)(cam + 0x7D8) = 1; g_fogTestRuns++; hFogInner(cam, ctx, actx, fw, fs); if (!w0) *(int *)(cam + 0x7D8) = 0; return; }
     const int zp = g_zPhase.load(std::memory_order_relaxed);
     if (g_cfg.xr == 4 && zp == 0 && cam && cam == *(u8 **)(g_base + RVA_CAMA)) { Rep r0{}; const bool cut0 = !repFor(cam, r0) || *(int *)(cam + 0x7D8) || *(volatile u8 *)(g_base + 0x149AF91); fogLeftCut = cut0 ? 1 : 0; }
     if (g_cfg.xr == 4 && zp == 1 && cam && cam == *(u8 **)(g_base + RVA_CAMA) && fogLeftCut.load() && g_fogCutDrop) {
@@ -2470,7 +2472,8 @@ static void hFogInner(u8 *cam, u8 *ctx, u8 *actx, int fw, int fs) {
     else if (okSets && (*(int *)(cam + 0x7D8) || *(volatile u8 *)(g_base + 0x149AF91))) { fogS.ok[0] = fogS.ok[1] = fogL.ok[0] = fogL.ok[1] = false; fogCuts++; }   // a cut: no history
     else if (okSets && fogS.ok[e] && fogL.ok[e]) { bankCopy(ctx, gl, fogS.t[e], true, rS, nRS); bankCopy(ctx, gl, fogL.t[e], true, rL, nRL); restored = true; fogRestores++; }
     LeaveCriticalSection(&bcs);
-    oFog(restored ? fakeCam(cam, r) : cam, ctx, actx, fw, fs);
+    if (restored && g_fogTest.load(std::memory_order_relaxed) == 2) g_fogTestRuns++;
+    oFog(restored && g_fogTest.load(std::memory_order_relaxed) != 2 ? fakeCam(cam, r) : cam, ctx, actx, fw, fs);
     EnterCriticalSection(&bcs);
     if (okSets) { bankCopy(ctx, gl, fogS.t[e], false, wS, nWS); bankCopy(ctx, gl, fogL.t[e], false, wL, nWL); fogS.ok[e] = fogL.ok[e] = true; fogSaves++; }
     LeaveCriticalSection(&bcs); }
@@ -24967,12 +24970,11 @@ static DWORD WINAPI worker(void *) {
             const bool d8 = (GetAsyncKeyState(VK_NUMPAD8) & 0x8000) && !(GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000);
             if (d8 && !p8) {   // 0.22.279d (owner: the haze differs per eye when still and flickers when looking around - "almost like culling")
                 if (!have) { have = true; sEx = g_occExempt.load(); }
-                const int m = (g_hzMode.load() + 1) % 4; g_hzMode = m;
-                g_occExempt = sEx; cullw::k = 1.0f;
-                static const char *nm[4] = {"NORMAL (your settings)", "occlusion culling OFF (every Occ_TestBox call: visible)", "view culling WIDER in both eyes (cull planes 1.6x)", "both: occlusion OFF and view culling 1.6x"};
-                switch (m) { case 1: g_occExempt = 0xFFu; break; case 2: cullw::k = 1.6f; break; case 3: g_occExempt = 0xFFu; cullw::k = 1.6f; break; default: break; }
+                const int m = (g_hzMode.load() + 1) % 3; g_hzMode = m;
+                g_occExempt = sEx; cullw::k = 1.0f; taa::g_fogTest = m;   // 0.22.279h the fog itself (the culling set 0.22.279g changed nothing, owner 17:52)
+                static const char *nm[3] = {"NORMAL (your settings)", "volumetric fog WITHOUT history (every fog run integrated afresh, both eyes)", "volumetric fog history reprojected with the engine's camera (not this eye's)"};
                 g_hzShownAt = GetTickCount64();
-                logf("HAZE TEST (Numpad 8): mode %d of 3 - %s (live, not saved; cull-plane builds widened so far %llu)", m, nm[m], (unsigned long long)cullw::n.load()); }
+                logf("HAZE TEST (Numpad 8): mode %d of 2 - %s (live, not saved; fog runs changed so far %llu)", m, nm[m], (unsigned long long)taa::g_fogTestRuns.load()); }
             p8 = d8; }
         if (g_cfg.hotkeys) {
             { static bool pb = false; const bool db = g_cfg.debugHotkeys && (GetAsyncKeyState(VK_BACK) & 0x8000) && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_MENU) & 0x8000); if (db && !pb) ksnd::dropLastLight(); pb = db; }   // 0.19.83
