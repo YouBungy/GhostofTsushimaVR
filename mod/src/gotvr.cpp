@@ -24955,19 +24955,17 @@ static DWORD WINAPI worker(void *) {
         if (g_cfg.xr == 4 && g_ui.layer) ui::hostUiOk = S && S->uiOk ? 1 : 0;
         if (g_cfg.xr == 4 && !g_playFlat) {   // 0.22.278 (owner: "give me a button to switch everything and I will test it in my headset"): Numpad 8 (NumLock on)
             // steps through the haze test modes, one change from normal each, live (not saved); the mode shows as yellow squares for 3 s (normal = one red square)
-            static bool p8 = false, have = false; static int sClk, sPsVar, sWind, sLight, sView, sPsOnce, sPsDt, sPsEye;
+            static bool p8 = false, have = false; static int sCheeky, sUnjit, sSolo; static u64 sSkip;
             const bool d8 = (GetAsyncKeyState(VK_NUMPAD8) & 0x8000) && !(GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000);
-            if (d8 && !p8) {   // 0.22.279 (owner: none of the first eight was it; it is the mod's own second render): what the right render does differently from the left
-                if (!have) { have = true; sClk = g_sfClockKeep.load(); sPsVar = g_psVar.load(); sWind = g_windFix.load(); sLight = g_sfLightEyeBuffers.load(); sView = g_viewStep.load(); sPsOnce = g_psOnce.load(); sPsDt = g_psDt.load(); sPsEye = g_psPerEye.load(); }
-                const int m = (g_hzMode.load() + 1) % 8; g_hzMode = m;
-                g_sfClockKeep = sClk; g_psVar = sPsVar; g_windFix = sWind; g_sfLightEyeBuffers = sLight; g_viewStep = sView; g_psOnce = sPsOnce; g_psDt = sPsDt; g_psPerEye = sPsEye;
-                static const char *nm[8] = {"NORMAL (your settings)", "right render keeps the effects clock (not frozen)", "right render runs the whole particle step",
-                                            "right render runs the particle step without its preparation", "right render's particle time step = the tick's own",
-                                            "wind fix OFF", "right render's own light records OFF", "right render's view step OFF"};
-                switch (m) { case 1: g_sfClockKeep = 0x1F; break; case 2: g_psVar = 1; break; case 3: g_psVar = 3; break; case 4: g_psDt = 1; break;
-                             case 5: g_windFix = 0; break; case 6: g_sfLightEyeBuffers = 0; break; case 7: g_viewStep = 0; break; default: break; }
+            if (d8 && !p8) {   // 0.22.279c (owner: none of the right render's own differences either): what the mod does to the picture in both eyes - foveated shading, the foveated DLSS centre, DLSS jitter
+                if (!have) { have = true; sCheeky = g_cheekyNative; sUnjit = g_jitUnjit; sSolo = fov::soloOff.load(); sSkip = g_fovSkip; }
+                const int m = (g_hzMode.load() + 1) % 5; g_hzMode = m;
+                g_cheekyNative = sCheeky; g_jitUnjit = sUnjit; fov::soloOff = sSolo; g_fovSkip = sSkip;
+                static const char *nm[5] = {"NORMAL (your settings)", "foveated rendering (coarse shading at the edges) OFF", "foveated rendering OFF for the smoke / fire / transparent passes 43-58 only",
+                                            "foveated DLSS sharp zone at the image centre (not each eye's lens centre)", "DLSS unjittered-pass fix OFF"};
+                switch (m) { case 1: fov::soloOff = 1; break; case 2: g_fovSkip = sSkip | (((1ull << 16) - 1) << 43); break; case 3: g_cheekyNative = 0; break; case 4: g_jitUnjit = 0; break; default: break; }
                 g_hzShownAt = GetTickCount64();
-                logf("HAZE TEST (Numpad 8): mode %d of 7 - %s (live, not saved)", m, nm[m]); }
+                logf("HAZE TEST (Numpad 8): mode %d of 4 - %s (live, not saved)", m, nm[m]); }
             p8 = d8; }
         if (g_cfg.hotkeys) {
             { static bool pb = false; const bool db = g_cfg.debugHotkeys && (GetAsyncKeyState(VK_BACK) & 0x8000) && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_MENU) & 0x8000); if (db && !pb) ksnd::dropLastLight(); pb = db; }   // 0.19.83
