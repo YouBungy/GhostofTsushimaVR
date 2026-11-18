@@ -3386,7 +3386,14 @@ static const HistPreset kPresets[] = {
     {"9 PER-EYE CULLING + PER-EYE TAA HISTORY + VELOCITY (ghost test)", 0, 0, 0, 0, 0, 0, 3, 7},
 };
 static const int NPRESET = (int)(sizeof kPresets / sizeof kPresets[0]);
-static std::atomic<int> g_hzMode{0}; static std::atomic<u64> g_hzShownAt{0};   /* 0.22.278 Numpad 8: the haze test modes, shown as yellow squares */
+static std::atomic<int> g_hzMode{0}; static std::atomic<u64> g_hzShownAt{0};
+// 0.22.279d (owner: the orange haze "is different in each eye" while still, flickers while looking around, in directions the cutscene never looks -
+// "almost like culling"): the main camera's cull planes (+0x4F0) are built by 0x803BD0(cam, rect min, rect max, 6, out) from each eye's own projection and
+// the off-center rect +0x6A4 (the letterbox in a cutscene). Research: g_cullWiden > 1 builds them from the rect scaled by that factor - both eyes cull wider.
+namespace cullw { typedef void (*Fn)(void *, const float *, const float *, int, float *); static Fn o = nullptr; static std::atomic<float> k{1.0f}; static std::atomic<u64> n{0};
+static void h(void *cam, const float *a, const float *b, int np, float *out) { const float f = k.load(std::memory_order_relaxed);
+    if (f > 1.0f && a && b && cam && (u64)cam == *(volatile u64 *)(g_base + RVA_CAMA) && out == (float *)((u8 *)cam + 0x4F0)) { alignas(16) float A[4], B[4]; memcpy(A, a, 16); memcpy(B, b, 16); A[0] *= f; A[1] *= f; B[0] *= f; B[1] *= f; n++; o(cam, A, B, np, out); return; }
+    o(cam, a, b, np, out); } }   /* 0.22.278 Numpad 8: the haze test modes, shown as yellow squares */
 static std::atomic<int> g_preset{0}; static std::atomic<u64> g_presetShownAt{0}; static std::atomic<int> g_abStep{0}; static std::atomic<u64> g_abShownAt{0};   /* 0.19.77 the Ctrl+Alt+F8 step shown in the headset */
 static int g_presetVo = 0; static int g_presetMode[2] = {6, 6}; static int g_presetFor = -1;   // 0.22.19 the preset per stereo mode (0 alternate-eye, 1 same-frame) and the mode it was applied for
 void occ::setVoFast(bool f) { cutp::setForce(cutp::G_VO, g_presetVo | ((f && occ::fastMode.load() == 1) ? 1 : 0)); }
@@ -24795,6 +24802,7 @@ static DWORD WINAPI worker(void *) {
         if (checkSig(so) && checkSig(sp)) { occ::pOccProj = (occ::FnOccProj)(void *)(g_base + 0xB029D0); const MH_STATUS st = MH_CreateHook(g_base + 0xB01C60, (void *)occ::hOccTest, (void **)&occ::oOccTest);
             logf("culling: CPU occlusion kept for boxes within %.0f %% of the frame's border, nearer than %.0f m, or seen when grown by %.1f m + %.1f deg of their distance (cull_occ_edge_pct / cull_occ_near_m / cull_occ_grow_m / cull_occ_grow_deg) -> %s", g_occEdgePct, g_occNearM, g_occGrowM, g_occGrowDeg, MH_StatusToString(st)); }
         else logf("culling: the occlusion box test is not the expected code - the engine's own test unchanged"); }
+    { const MH_STATUS st = MH_CreateHook(g_base + 0x803BD0, (void *)cullw::h, (void **)&cullw::o); logf("culling: cull-plane builder hook (research, Numpad 8 modes; off until chosen) -> %s", MH_StatusToString(st)); }   // 0.22.279d
     if (g_cfg.xr == 4) {   // 0.22.37 per-eye CPU occlusion: the visibility scheduler gets each eye's own occlusion object
         static const Sig ss{"RV_9E5E40 (visibility scheduler of an eye view)", 0x9E5E40, "48 89 5C 24 18 55 56 57 41 54 41 55 41 56 41 57 48 83 EC 60 48 8B 05"};
         if (checkSig(ss)) { const MH_STATUS st = MH_CreateHook(g_base + 0x9E5E40, (void *)occ::pe::hSched, (void **)&occ::pe::oSched);
@@ -24955,17 +24963,16 @@ static DWORD WINAPI worker(void *) {
         if (g_cfg.xr == 4 && g_ui.layer) ui::hostUiOk = S && S->uiOk ? 1 : 0;
         if (g_cfg.xr == 4 && !g_playFlat) {   // 0.22.278 (owner: "give me a button to switch everything and I will test it in my headset"): Numpad 8 (NumLock on)
             // steps through the haze test modes, one change from normal each, live (not saved); the mode shows as yellow squares for 3 s (normal = one red square)
-            static bool p8 = false, have = false; static int sCheeky, sUnjit, sSolo; static u64 sSkip;
+            static bool p8 = false, have = false; static u32 sEx;
             const bool d8 = (GetAsyncKeyState(VK_NUMPAD8) & 0x8000) && !(GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000);
-            if (d8 && !p8) {   // 0.22.279c (owner: none of the right render's own differences either): what the mod does to the picture in both eyes - foveated shading, the foveated DLSS centre, DLSS jitter
-                if (!have) { have = true; sCheeky = g_cheekyNative; sUnjit = g_jitUnjit; sSolo = fov::soloOff.load(); sSkip = g_fovSkip; }
-                const int m = (g_hzMode.load() + 1) % 5; g_hzMode = m;
-                g_cheekyNative = sCheeky; g_jitUnjit = sUnjit; fov::soloOff = sSolo; g_fovSkip = sSkip;
-                static const char *nm[5] = {"NORMAL (your settings)", "foveated rendering (coarse shading at the edges) OFF", "foveated rendering OFF for the smoke / fire / transparent passes 43-58 only",
-                                            "foveated DLSS sharp zone at the image centre (not each eye's lens centre)", "DLSS unjittered-pass fix OFF"};
-                switch (m) { case 1: fov::soloOff = 1; break; case 2: g_fovSkip = sSkip | (((1ull << 16) - 1) << 43); break; case 3: g_cheekyNative = 0; break; case 4: g_jitUnjit = 0; break; default: break; }
+            if (d8 && !p8) {   // 0.22.279d (owner: the haze differs per eye when still and flickers when looking around - "almost like culling")
+                if (!have) { have = true; sEx = g_occExempt.load(); }
+                const int m = (g_hzMode.load() + 1) % 4; g_hzMode = m;
+                g_occExempt = sEx; cullw::k = 1.0f;
+                static const char *nm[4] = {"NORMAL (your settings)", "occlusion culling OFF (every Occ_TestBox call: visible)", "view culling WIDER in both eyes (cull planes 1.6x)", "both: occlusion OFF and view culling 1.6x"};
+                switch (m) { case 1: g_occExempt = 0xFFu; break; case 2: cullw::k = 1.6f; break; case 3: g_occExempt = 0xFFu; cullw::k = 1.6f; break; default: break; }
                 g_hzShownAt = GetTickCount64();
-                logf("HAZE TEST (Numpad 8): mode %d of 4 - %s (live, not saved)", m, nm[m]); }
+                logf("HAZE TEST (Numpad 8): mode %d of 3 - %s (live, not saved; cull-plane builds widened so far %llu)", m, nm[m], (unsigned long long)cullw::n.load()); }
             p8 = d8; }
         if (g_cfg.hotkeys) {
             { static bool pb = false; const bool db = g_cfg.debugHotkeys && (GetAsyncKeyState(VK_BACK) & 0x8000) && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_MENU) & 0x8000); if (db && !pb) ksnd::dropLastLight(); pb = db; }   // 0.19.83
