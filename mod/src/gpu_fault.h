@@ -138,6 +138,7 @@ static void capture(ID3D12Device* dev,HRESULT reason,const char* where){
         const auto first=serial>31?serial-31:1;
         for(auto i=first;i<=serial;++i)if(recent[i%32].serial==i)describe(recent[i%32],"GPU SUBMIT RECENT");
         ReleaseSRWLockExclusive(&guard);}
+#if defined(__ID3D12DeviceRemovedExtendedData1_INTERFACE_DEFINED__)
     ID3D12DeviceRemovedExtendedData1* dred=nullptr;
     const HRESULT qi=dev->QueryInterface(IID_PPV_ARGS(&dred));
     if(FAILED(qi)||!dred){report("GPU DRED: unavailable 0x%08lx",(unsigned long)qi);return;}
@@ -159,5 +160,11 @@ static void capture(ID3D12Device* dev,HRESULT reason,const char* where){
         for(auto* p=kind?fault.pHeadRecentFreedAllocationNode:fault.pHeadExistingAllocationNode;p&&count<16;p=p->pNext,++count)
             report("GPU DRED ALLOCATION: freed=%d type=%u object=%p name=%.120s",kind,(unsigned)p->AllocationType,p->pObject,p->ObjectNameA?p->ObjectNameA:"(unnamed)");}
     dred->Release();
+#else
+    // Older MinGW SDKs expose the DRED settings but not the output interfaces.
+    // Keep the bounded submission trace (the useful evidence in the tester's
+    // report) and the actual queue repair independent of optional SDK metadata.
+    report("GPU DRED: extended output unavailable in this build SDK; submission trace retained");
+#endif
 }
 } // namespace gpu_fault
