@@ -58,7 +58,7 @@ common = ['-std=c++17', '-O2', '-static', '-D_WIN32_WINNT=0x0A00', '-DWINVER=0x0
           '-DNTDDI_VERSION=0x0A000002', *includes,
           f'-DGOTVR_RELEASE_TAG="{args.release_tag}"', f'-DGOTVR_RELEASE_COMMIT="{args.release_commit}"']
 libs = ['-lole32', '-loleaut32', '-lshell32', '-luuid', '-ldwmapi', '-lbcrypt', '-ldxgi',
-        '-ladvapi32', '-luser32', '-lgdi32', '-lwinhttp', '-lsetupapi']
+        '-ladvapi32', '-luser32', '-lgdi32', '-lwinhttp', '-lsetupapi', '-lwintrust', '-lcrypt32']
 run(cxx, *common, '-municode', '-mwindows', 'src/main.cpp', *objects,
     obj / 'launcher.res', '-o', out / 'GoTVRLauncher.exe', *libs)
 loader = src / 'third_party/webview2/x64/WebView2Loader.dll'
@@ -131,7 +131,7 @@ if args.tests:
     tests = Path(tempfile.mkdtemp(prefix='tests-', dir=obj))
     shutil.copytree(ui / 'defaults', tests / 'ui/launcher/defaults')
     run(sys.executable, 'tests/make_test_zips.py', tests / 'zips')
-    for name in ('ini_test', 'svc_test', 'gamegfx_test', 'companions_test', 'update_test', 'update_order_test', 'report_test'):
+    for name in ('ini_test', 'svc_test', 'gamegfx_test', 'companions_test', 'update_test', 'update_order_test', 'report_test', 'webview_setup_test'):
         exe = tests / (name + '.exe')
         unicode = [] if name in ('ini_test', 'update_order_test') else ['-municode']
         run(cxx, *common, '-DGOTVR_TEST_STATE', *unicode, f'tests/{name}.cpp', *objects, '-o', exe, *libs)

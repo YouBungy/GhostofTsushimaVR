@@ -37,6 +37,43 @@ A version label alone does not identify a build: use its commit and binary hashe
 
 ## Build and installation
 
+Desktop back-buffer writes must use the queue passed to **native DXGI** creation,
+including the per-buffer queues supplied by native ResizeBuffers1. GetDevice and
+the engine's queue zero do not establish present ownership. Streamline replaces
+entries in DXGI's own factory vtable; unwrapping a factory alone can still hook
+the outer wrapper and incorrectly label the application queue as the present queue.
+The tester's 073106 report shows thousands of successful Streamline/overlay writes
+on another queue, followed immediately by device removal 0x887A002B on GoTVR's first
+mirror write. Both recorded sessions show this pattern. Earlier queue-zero and
+Windowed candidates did not repair it; the old trace's `wrongQueue` label compared
+against the incorrect outer-wrapper tag and must not be read as a native violation.
+
+`swapchain_queue.h` resolves the factory's native method RVAs from the matching
+DXGI module's file, checks module/header and executable-section provenance, then
+hooks the actual methods without replacing wrapper vtable entries. Never execute
+a second DXGI image or certify a wrapper's incoming queue. If provenance cannot
+be established, withhold mirror writes. Store ownership on actual buffers without
+retaining the swapchain. If capture runs on a separate present queue, GPU fences
+order game writes before capture and capture completion before game resource reuse.
+Preserve per-buffer queue changes, allocator ordering and the shared host fence.
+The isolated GPU fixture reproduces the exact error with a substituted internal
+present queue and the old outer hook, and passes with native capture, normal and
+heterogeneous resizing. A separate GPU test checks both cross-queue dependencies.
+These are local GPU results; tester headset acceptance remains pending.
+
+Serialize injected copying with native Present and reject a buffer that advanced
+while recording. After an access-denied failure, gpu_fault.h also requests DRED
+and arms a bounded back-buffer submission trace for the next launch. DRED settings
+only affect devices created afterwards; unsupported output must remain explicit.
+The CPU submission trace still identified the queue, command list and caller in
+the tester's report. Normal clean launches do not arm it; no hotkeys, INI edits,
+or Windows development settings are required.
+References: [NVIDIA's overlay contract](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuide.md#52-sl-and-third-party-overlays),
+[its vtable interception](https://github.com/NVIDIA-RTX/Streamline/blob/main/source/core/sl.interposer/hook.cpp),
+and [D3D12 swapchain rules](https://learn.microsoft.com/en-us/windows/win32/direct3d12/swap-chains).
+Failed command reset/close/signal and a removed-device fence must never publish a
+successful image. Keep these guards independent of research diagnostics.
+
 The owner runs all in-game combat tests. General permission to use the computer
 does not authorize automated combat or combat input. Offline fixtures are allowed.
 While the owner is testing, do not launch a game/simulator or install a replacement.

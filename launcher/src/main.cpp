@@ -13,6 +13,7 @@
 #include "bundle.h"
 #include "update.h"
 #include "report.h"
+#include "webview_setup.h"
 #include <thread>
 #include <atomic>
 #include <objbase.h>
@@ -72,6 +73,8 @@ template <class I, class... A, class F> I *make(F f) { return new Handler<I, A..
 static const UINT WM_APP_POST = WM_APP + 1; // lParam = new std::string (JSON) to post to the UI from any thread
 static const UINT WM_APP_RESTART = WM_APP + 2; // an update took this exe's place: start it and close
 static const UINT WM_APP_CRASH = WM_APP + 3;   // GoTVRHost saw the game end badly and started the launcher again ("--crash-report"): show the Report page
+static const UINT WM_APP_WEBVIEW_PHASE = WM_APP + 4;
+static const UINT WM_APP_WEBVIEW_READY = WM_APP + 5;
 static bool g_startOnReport = false;           // this instance was started that way
 static std::wstring g_lastReport;              // the report ZIP this launcher wrote last (the only path "revealReport" opens)
 
@@ -299,8 +302,7 @@ typedef HRESULT(STDAPICALLTYPE *CreateEnvFn)(PCWSTR, PCWSTR, ICoreWebView2Enviro
 static void fail(const wchar_t *what, HRESULT hr) {
     wchar_t b[1024];
     swprintf(b, 1024,
-             L"%ls (0x%08lX).\n\nThe launcher needs the Microsoft Edge WebView2 Runtime. It is part of current Windows 10/11; "
-             L"if it is missing, install the Evergreen WebView2 Runtime from Microsoft and start the launcher again.",
+             L"%ls (0x%08lX).\n\nTry reopening the launcher. If this continues, repair Microsoft Edge WebView2 Runtime in Windows Settings.",
              what, (unsigned long)hr);
     MessageBoxW(g_hwnd, b, kTitle, MB_ICONERROR);
 }
@@ -313,10 +315,47 @@ static void resize() {
 
 static bool isOurs(LPCWSTR uri) { return uri && wcsncmp(uri, kOrigin, wcslen(kOrigin)) == 0; }
 
+static HMODULE g_webviewLoader = nullptr;
+static bool g_webviewSetupBusy = false;
+static std::atomic<bool> g_webviewSetupClosed{false};
+static std::wstring g_startupMessage = L"Opening GoTVR...";
+
+static void startupPhase(websetup::Phase phase) {
+    switch (phase) {
+    case websetup::Phase::Checking: g_startupMessage = L"Opening GoTVR..."; break;
+    case websetup::Phase::Downloading:
+        g_startupMessage = L"First-time setup\n\nDownloading Microsoft WebView2 for the launcher.\nAn internet connection is needed for this step."; break;
+    case websetup::Phase::Verifying: g_startupMessage = L"First-time setup\n\nVerifying Microsoft's WebView2 installer..."; break;
+    case websetup::Phase::Installing:
+        g_startupMessage = L"First-time setup\n\nInstalling Microsoft WebView2. This may take a few minutes.\nGoTVR will open automatically when it is ready."; break;
+    case websetup::Phase::Opening: g_startupMessage = L"Opening GoTVR..."; break;
+    }
+    InvalidateRect(g_hwnd, nullptr, TRUE);
+}
+
+static void prepareWebView() {
+    if (g_webviewSetupBusy) return;
+    if (!g_webviewLoader) g_webviewLoader = LoadLibraryW(win::join(win::resDir(), L"WebView2Loader.dll").c_str());
+    if (!g_webviewLoader) { fail(L"WebView2Loader.dll is missing from the launcher package", HRESULT_FROM_WIN32(GetLastError())); PostQuitMessage(1); return; }
+    const auto version = (websetup::VersionFn)(void *)GetProcAddress(g_webviewLoader, "GetAvailableCoreWebView2BrowserVersionString");
+    g_webviewSetupBusy = true;
+    startupPhase(websetup::Phase::Checking);
+    const HWND window = g_hwnd;
+    const auto state = svc::stateDir();
+    // No WebView exists yet. Keep the native window responsive throughout download/setup.
+    std::thread([window, state, version]() {
+        auto result = new websetup::Result(websetup::ensure(
+            [version]() { return websetup::detect(version); },
+            [window, &state](std::wstring &error) {
+                return websetup::install(state, g_webviewSetupClosed,
+                    [window](websetup::Phase phase) { PostMessageW(window, WM_APP_WEBVIEW_PHASE, (WPARAM)phase, 0); }, error);
+            }));
+        if (g_webviewSetupClosed || !PostMessageW(window, WM_APP_WEBVIEW_READY, 0, (LPARAM)result)) delete result;
+    }).detach();
+}
+
 static void startWebView() {
-    HMODULE loader = LoadLibraryW(win::join(win::resDir(), L"WebView2Loader.dll").c_str());
-    if (!loader) { fail(L"WebView2Loader.dll is missing from the launcher folder", HRESULT_FROM_WIN32(GetLastError())); PostQuitMessage(1); return; }
-    auto create = (CreateEnvFn)(void *)GetProcAddress(loader, "CreateCoreWebView2EnvironmentWithOptions");
+    auto create = (CreateEnvFn)(void *)GetProcAddress(g_webviewLoader, "CreateCoreWebView2EnvironmentWithOptions");
     if (!create) { fail(L"WebView2Loader.dll is not usable", E_NOINTERFACE); PostQuitMessage(1); return; }
     std::wstring data = win::join(svc::stateDir(), L"WebView2");
     win::makeDirs(data);
@@ -403,6 +442,41 @@ static void raise(HWND h) {
 static LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_SIZE: resize(); return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
+        if (!g_controller) {
+            RECT rect; GetClientRect(h, &rect);
+            UINT dpi = GetDpiForWindow(h); if (!dpi) dpi = 96;
+            const int pad = MulDiv(40, dpi, 96);
+            rect.left += pad; rect.right -= pad;
+            HFONT font = CreateFontW(-MulDiv(18, dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+            HGDIOBJ old = SelectObject(dc, font);
+            SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(0xe8, 0xe3, 0xd7));
+            RECT measured = rect;
+            DrawTextW(dc, g_startupMessage.c_str(), -1, &measured, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+            rect.top = std::max<LONG>(pad, (rect.bottom - (measured.bottom - measured.top)) / 2);
+            DrawTextW(dc, g_startupMessage.c_str(), -1, &rect, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+            SelectObject(dc, old); DeleteObject(font);
+        }
+        EndPaint(h, &ps); return 0;
+    }
+    case WM_APP_WEBVIEW_PHASE: startupPhase((websetup::Phase)w); return 0;
+    case WM_APP_WEBVIEW_READY: {
+        auto *result = (websetup::Result *)l;
+        g_webviewSetupBusy = false;
+        const bool ready = result->ready;
+        const auto error = result->error;
+        delete result;
+        if (ready) { startupPhase(websetup::Phase::Opening); startWebView(); }
+        else {
+            const auto message = L"GoTVR could not set up Microsoft WebView2.\n\n" + error +
+                L"\n\nConnect to the internet, then choose Retry. You can also install WebView2 from Microsoft's website and reopen GoTVR.";
+            if (MessageBoxW(h, message.c_str(), kTitle, MB_ICONERROR | MB_RETRYCANCEL) == IDRETRY) prepareWebView();
+            else DestroyWindow(h);
+        }
+        return 0;
+    }
     case WM_APP_RESTART:
         if (g_single) { ReleaseMutex(g_single); CloseHandle(g_single); g_single = nullptr; }
         if (!update::startNew()) MessageBoxW(h, L"The launcher was updated. Start GoTVRLauncher.exe again.", L"GoTVR Launcher", MB_ICONINFORMATION | MB_OK);
@@ -420,6 +494,7 @@ static LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_DESTROY:
+        g_webviewSetupClosed = true;
         if (g_controller) { g_controller->Close(); g_controller->Release(); g_controller = nullptr; }
         if (g_webview) { g_webview->Release(); g_webview = nullptr; }
         PostQuitMessage(0);
@@ -500,7 +575,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     ShowWindow(g_hwnd, g_startOnReport ? SW_SHOWNORMAL : show);
     UpdateWindow(g_hwnd);
     if (g_startOnReport) raise(g_hwnd);
-    startWebView();
+    prepareWebView();
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }

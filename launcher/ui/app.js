@@ -490,7 +490,7 @@
     const gx=iniData.game,gNote=`<p class="note">The game's own graphics settings, read from where the game saves them (${esc(gx?.path||'the registry')}). These are your current values; only what you change is written, when you press Save, with the game closed. The previous values are backed up first.${inst?.gameRunning?' <b>The game is running: close it before saving, or it writes its own values back when it exits.</b>':''}${gx&&!gx.exists?' <b>Not found: start the game once and open its Graphics menu.</b>':''}</p>`;
     const panel=!q&&category==='System'?headsetPanel()+runtimePanel():'';
     if(!q&&category==='Graphics')return gNote+rowsHtml(rows);
-    if(!rows.length)return panel+'<p class="empty">No matching settings. Try “DLSS”, “stance”, or “runtime”.</p>';
+    if(!rows.length)return panel+'<p class="empty">No matching settings. Try “DLSS”, “hands”, or “runtime”.</p>';
     return rowsHtml(rows)+panel;
   }
   function settings(){
@@ -515,9 +515,8 @@
   function fill(text,sc){return esc(text).replace(/\{([A-Z]+)\}/g,(m,k)=>sc.labels[k]?`<kbd>${esc(sc.labels[k])}</kbd>`:m);}
   function controls(){
     const h=headset(),sc=scheme(),hostOld=sc.needsNewHost&&inst?.installation&&!inst.installation.hostFrameLayout;
-    const stanceOn=(draft.stance_special||'0')==='1';
     const jobs=Object.entries(window.GOTVR_BUTTON_JOBS).map(([k,j])=>`<div class="control-row"><p><kbd>${esc(sc.labels[k])}</kbd></p><p>${esc(j)}</p></div>`).join('')+`<div class="control-row"><p><kbd>${esc(sc.labels.LSC)}</kbd> + <kbd>${esc(sc.labels.RSC)}</kbd></p><p>Ghost Stance (when the meter is full)</p></div>`;
-    const sections=window.GOTVR_CONTROLS.map(sec=>`<details class="addons guide" ${sec.id==='basics'?'open':''}><summary>${esc(sec.title)} <small>${sec.items.length} ${sec.items.length===1?'move':'moves'}</small></summary>${sec.intro?`<p class="guide-intro">${esc(sec.intro)}</p>`:''}${sec.items.map(([t,d])=>{const st=/^Stance specials/.test(t)?` <span class="badge">${stanceOn?'ON IN YOUR INI':'OFF'}</span>`:/^Pause menu by button hold/.test(t)?` <span class="badge">${(draft.menu_gesture||'0')==='1'?'ON IN YOUR INI':'OFF'}</span>`:'';return `<div class="control-row guide-row"><p><b>${esc(t)}</b>${st}</p><p>${fill(d,sc)}</p></div>`;}).join('')}</details>`).join('');
+    const sections=window.GOTVR_CONTROLS.map(sec=>`<details class="addons guide" ${sec.id==='basics'?'open':''}><summary>${esc(sec.title)} <small>${sec.items.length} ${sec.items.length===1?'move':'moves'}</small></summary>${sec.intro?`<p class="guide-intro">${esc(sec.intro)}</p>`:''}${sec.items.map(([t,d])=>{const st=/^Pause menu by button hold/.test(t)?` <span class="badge">${(draft.menu_gesture||'0')==='1'?'ON IN YOUR INI':'OFF'}</span>`:'';return `<div class="control-row guide-row"><p><b>${esc(t)}</b>${st}</p><p>${fill(d,sc)}</p></div>`;}).join('')}</details>`).join('');
     return header('LEARN THE WAY','Let instinct become movement.','Every control in GoTVR, shown with the buttons of your own headset.')+`<div class="page-body"><div class="toolbar">${headsetField('')}<span class="badge">${esc(sc.name.toUpperCase())}</span>${headsetChoice()==='auto'&&det?`<span class="badge" title="${esc(det.evidence)}">DETECTED</span>`:''}</div>
       ${h?'':'<p class="note">No headset detected yet. Showing the Meta Touch layout; choose your headset above.</p>'}
       <p class="note">${esc(sc.note)}</p>${hostOld?'<p class="note warn">Your installed GoTVRHost predates this layout. Until the next mod build is installed, SteamVR\'s own mapping applies: the Index trackpad press does not open the menu yet, and the Steam Frame controller works through SteamVR\'s Touch emulation.</p>':''}

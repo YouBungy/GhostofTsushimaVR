@@ -17,7 +17,7 @@ done
 $CXX -std=c++17 -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -DNTDDI_VERSION=0x0A000002 -O2 -municode -mwindows -static -static-libgcc -static-libstdc++ \
   -Ithird_party/webview2/include -Ithird_party/miniz -Ithird_party/openxr/include -Wall -Wno-unknown-pragmas \
   src/main.cpp build/miniz.o build/miniz_tdef.o build/miniz_tinfl.o build/miniz_zip.o build/launcher.res -o "$OUT/GoTVRLauncher.exe" \
-  -lole32 -loleaut32 -lshell32 -luuid -ldwmapi -lbcrypt -ladvapi32 -luser32 -lgdi32 -lwinhttp -lsetupapi
+  -lole32 -loleaut32 -lshell32 -luuid -ldwmapi -lbcrypt -ladvapi32 -luser32 -lgdi32 -lwinhttp -lsetupapi -lwintrust -lcrypt32
 x86_64-w64-mingw32-strip "$OUT/GoTVRLauncher.exe" 2>/dev/null || true
 cp third_party/webview2/x64/WebView2Loader.dll "$OUT/"
 cp third_party/webview2/LICENSE.txt "$OUT/WebView2-LICENSE.txt"

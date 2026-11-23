@@ -31,6 +31,8 @@ Tested with Quest 3 through Virtual Desktop. **Single-player only; do not use th
 
 Download **GoTVRLauncher.exe** from [Releases](https://github.com/YouBungy/GhostofTsushimaVR/releases), open it, select the game folder, and install. It includes the mod and keeps existing settings when updating. Optional companions can be downloaded through the launcher.
 
+If Microsoft WebView2 is missing, the launcher downloads and installs it automatically on first start. That first-time setup needs internet access.
+
 For a manual installation, use a complete release package or follow the [build instructions](docs/BUILDING.md):
 
 1. Close the game and back up any existing mod files and settings.

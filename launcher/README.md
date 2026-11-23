@@ -8,6 +8,14 @@ To run it, open `dist\GoTVRLauncher\GoTVRLauncher.exe`. The whole `dist\GoTVRLau
 
 ## What works now
 
+Before opening its UI, the launcher checks for WebView2. If missing, it downloads
+Microsoft's Evergreen bootstrapper over HTTPS, verifies its Authenticode signature
+and Microsoft publisher, and runs `/silent /install` in the current user's context.
+It checks again before opening the UI. Existing runtimes are left alone. A native
+setup message stays responsive; offline or blocked installs offer Retry/Cancel.
+This first-time setup requires internet and never changes game settings.
+See [Microsoft's deployment guidance](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution).
+
 | Area | Behaviour |
 |---|---|
 | **First start** | Looks for Ghost of Tsushima DIRECTOR'S CUT in four places: the folder the launcher remembered, your Steam libraries (`libraryfolders.vdf` and the game's app manifest, app 2215430), and the Steam uninstall entry in Windows. If GoTVR is already installed in a found folder, it opens on **Play**. Otherwise it opens on **Setup**: *Where does your Tsushima lie?* |
@@ -79,13 +87,14 @@ PAYLOAD=/path/to/matched/build sh build.sh     # also packages the mod files
 - Always package a **matched** DLL + host pair.
 - Without a payload, **Install** is disabled and the page says the package has no mod files.
 - WebView2 headers are in `third_party/webview2`; fetch the untracked loader with `python tools/fetch_webview2.py` from the repository root. See its README and license.
-- Players need the Evergreen WebView2 Runtime, which is built into current Windows 10/11. If it is missing, the launcher says so.
+- Players need the Evergreen WebView2 Runtime. If missing, the launcher automatically downloads Microsoft's signed bootstrapper and installs it before opening the UI; first-time setup requires internet access.
 
 Sources:
 
 | Path | What it is |
 |---|---|
 | `src/main.cpp` | Window, WebView2 and the message bridge |
+| `src/webview_setup.h` | WebView2 detection, verified Microsoft download and first-time setup |
 | `src/services.h` | Detection, install, config, launch |
 | `src/ini.h` | INI reader/patcher (no Win32; tested on Linux) |
 | `src/runtime.h`, `src/probe.h` | OpenXR runtime scan, last session, headset check |

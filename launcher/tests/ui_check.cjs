@@ -70,8 +70,7 @@ const writes = pg => pg.evaluate(() => window.__calls.filter(c => c.action === '
   log('tabs:', (await pg.$$eval('[data-category]', b => b.map(x => x.textContent))).join(' | '));
   await pg.screenshot({path: `${out}/settings-picture.png`, fullPage: true});
   await pg.click('[data-category="VRIK / World"]'); await pg.waitForTimeout(120); await pg.screenshot({path: `${out}/settings-vrik.png`, fullPage: true});
-  await pg.click('[data-category="Combat"]'); await pg.waitForTimeout(120); await pg.screenshot({path: `${out}/settings-combat.png`});
-  log('stance toggle checked:', await pg.evaluate(() => document.querySelector('#f-stance_special').checked));
+  log('legacy stance option absent:', await pg.evaluate(() => !document.querySelector('#f-stance_special')));
   // Graphics: the game's own settings; locked ones disabled; nothing written by viewing
   await pg.click('[data-category="Graphics"]'); await pg.waitForTimeout(120); await pg.screenshot({path: `${out}/settings-graphics.png`, fullPage: true});
   log('graphics rows:', await pg.$$eval('.setting-row', r => r.length), '| locked:', await pg.$$eval('.setting-row', r => r.filter(x => x.querySelector('select:disabled,input:disabled')).map(x => x.querySelector('label').textContent).join(', ')));
@@ -81,7 +80,7 @@ const writes = pg => pg.evaluate(() => window.__calls.filter(c => c.action === '
   await pg.selectOption('#f-g_TextureQuality', '2'); await pg.waitForTimeout(60);
   await pg.click('[data-category="Comfort"]'); await pg.waitForTimeout(80);
   log('comfort rows:', (await pg.$$eval('.setting-row label', l => l.map(x => x.textContent))).join(' | '));
-  // edit: OFXR 3x, Cheeky width, world scale, stance on -> one save per file
+  // edit: OFXR 3x, Cheeky width, world scale -> one save per file
   await pg.click('[data-category="Picture"]'); await pg.waitForTimeout(80);
   const fgState = () => pg.evaluate(() => ['vr_frame_generation', 'ofxr_multiplier'].map(id => { const e = document.querySelector('#f-' + id); return `${id}: ${e.disabled ? 'locked' : 'open'} shows ${e.value}`; }).join(' · '));
   log('Picture in AFW:', await fgState(), '| cheeky FG row present:', !!(await pg.$('#f-cheeky_fg')));
@@ -105,8 +104,6 @@ const writes = pg => pg.evaluate(() => window.__calls.filter(c => c.action === '
   await pg.selectOption('#f-ofxr_multiplier', '1'); await pg.selectOption('#f-cheeky_width', '0.45');
   await pg.click('[data-category="VRIK / World"]'); await pg.waitForTimeout(80);
   await pg.fill('#f-world_scale', '1.1'); await pg.press('#f-world_scale', 'Tab');
-  await pg.click('[data-category="Combat"]'); await pg.waitForTimeout(80);
-  await pg.check('#f-stance_special');
   await pg.evaluate(() => document.querySelector('[data-action=review]').click()); await pg.waitForTimeout(100);
   await pg.screenshot({path: `${out}/review.png`});
   await pg.evaluate(() => document.querySelector('#dialog').close());

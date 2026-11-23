@@ -140,9 +140,8 @@ window.GOTVR_SETTINGS = [
   G('horse_view_follow', {id: 'horse_view_follow', group: 'Horse', label: 'Turn the view with the horse', category: 'VRIK / World', type: 'toggle', fallback: '1', help: 'On: while you ride unarmed, your view turns to follow the horse once it faces far enough away from where you look. Off: the view never turns by itself on a horse; turn with the stick or your body.'}),
   G('horse_view_follow_keep_look', {id: 'horse_view_follow_keep_look', group: 'Horse', label: 'Keep my look while the horse turns', category: 'VRIK / World', type: 'toggle', fallback: '1', help: 'On: when the view follows the horse it turns by exactly what the horse turned, so your look keeps its angle to the horse and looking around never turns the view. Off: the view never turns your head past the horse\'s forward, and what is left is turned when you look back.', locked: s => s.horse_view_follow === '0' ? 'Turn on "Turn the view with the horse" first.' : ''}),
   G('horse_view_follow_deg', {id: 'horse_view_follow_deg', group: 'Horse', label: 'Horse turn angle', unit: '°', category: 'VRIK / World', type: 'number', min: 5, max: 170, step: 5, fallback: '40', help: 'How far the horse must face away from your view before the view starts to follow it. 40 is the default; a larger angle lets you look around more before the view turns.', locked: s => s.horse_view_follow === '0' ? 'Turn on "Turn the view with the horse" first.' : ''}),
-  // Combat
-  G('stance_special', {id: 'stance_special', label: 'Stance specials (Y button)', category: 'Combat', type: 'toggle', fallback: '0',
-    help: 'Off by default. On: with the katana in your right hand only, hold Y for the current stance\'s heavy special, press Y again soon after for its extension. Off: Y stays quick attack / assassinate.'}),
+  // Preserve existing profiles without offering the legacy stance switch in the launcher.
+  G('stance_special', {id: 'stance_special', hidden: true, label: 'Stance specials', category: 'Hidden', type: 'toggle', fallback: '0', help: ''}),
   // Hand placement per headset (kept by the launcher; never shown as rows): which headset the live fp_hand_* values belong to, and each headset's own six
   // values "pitch yaw roll back up side". See syncHandSet in app.js.
   G('fp_hand_headset', {id: 'fp_hand_headset', hidden: true, label: 'Hand values belong to', category: 'Hidden', type: 'text', fallback: '', help: ''}),
@@ -235,7 +234,7 @@ window.GOTVR_SETTINGS = [
 // values are then kept separately (changed only by you: F1-F3 position / F4-F6 rotation, or these rows).
 window.GOTVR_HAND_KEYS = ['fp_hand_pitch_deg', 'fp_hand_yaw_deg', 'fp_hand_roll_deg', 'fp_hand_back_cm', 'fp_hand_up_cm', 'fp_hand_side_cm'];
 window.GOTVR_HAND_DELTA = {touch: [0, 0, 0, 0, 0, 0], sense: [0, 0, 0, 0, 0, 0], frame: [0, 0, 0, 0, 0, 0], index: [28, 0, 0, 0, 0, 0], pimax: [28, 0, 0, 0, 0, 0]};
-window.GOTVR_CATEGORIES = ['Picture', 'Graphics', 'Comfort', 'VRIK / World', 'Combat', 'Controls', 'System', 'Recordings'];
+window.GOTVR_CATEGORIES = ['Picture', 'Graphics', 'Comfort', 'VRIK / World', 'Controls', 'System', 'Recordings'];
 
 // ---------------------------------------------------------------- the controls guide
 // {X} placeholders are canonical controls, shown with the selected headset's own button names.
@@ -274,7 +273,6 @@ window.GOTVR_CONTROLS = [
     ['Heavenly Strike', 'Once unlocked: with the katana sheathed, hold {RT} as you draw. Jin dashes to the enemy you face with an unblockable strike. Costs 1 resolve.'],
     ['Dance of Wrath', 'Once unlocked: with the katana sheathed, hold {LT} and {RT} together as you draw. Jin strikes the first enemy; each new swing dashes to the next, up to three. Costs 3 resolve.'],
     ['Ghost Stance', 'When the game\'s meter is full: click {LSC} and {RSC} together. Every katana blow kills, and the katana stays in your hand until it ends.'],
-    ['Stance specials · off by default', 'Turn on under Settings → Combat. Then, with the katana in your right hand only, hold {LY} for the current stance\'s heavy special and press {LY} again soon after for its extension.'],
   ]},
   {id: 'bow', title: 'Bow and blowgun', items: [
     ['Take the bow', 'Reach over your left shoulder with your left hand and hold {LG}. The katana must be sheathed.'],

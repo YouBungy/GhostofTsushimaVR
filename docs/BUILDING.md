@@ -49,6 +49,9 @@ built and published by the workflow on every push to `main`: see `docs/RELEASES.
 This packages `launcher/ui/`, the current production UI. The older `ui-kit/` copy
 is not the launcher build input. Tests use fake game folders, isolated launcher
 state and a temporary test registry key; they do not change game settings.
+The WebView2 setup fixture checks detection, failed installs, signature rejection
+and timeout handling without installing the runtime. The launcher downloads and
+installs Microsoft's signed Evergreen bootstrapper only when the runtime is missing.
 
 Install Python 3 and MinGW-w64 (or set `CXX`/`WINDRES` to llvm-mingw equivalents).
 Fetch the pinned WebView2 loader, verified against its package SHA-256:

@@ -22578,6 +22578,8 @@ static bool copyInto(void *ctx, u32 idx, const D3D12_TEXTURE_COPY_LOCATION &dst)
     return true;
 }
 } // namespace bbmap
+#include "swapchain_queue.h"
+#include "gpu_fault.h"
 namespace meter { static void onNative(IDXGISwapChain *self); static void *nsc; static IDXGISwapChain3 *sc; }
 namespace wui { static void publish(int k, u32 frame); }   // 0.19.49 below
 namespace pub {
@@ -22588,6 +22590,7 @@ typedef int (*PFN_slGetNativeInterface)(void *proxy, void **base);
 static bool tried = false, ready = false;
 static IDXGISwapChain3 *sc;              // native swapchain
 static ID3D12CommandQueue *q;            // the queue the swapchain presents on (native)
+static bool queueVerified = false;      // captured at creation / ResizeBuffers1, never inferred from queue0
 static ID3D12CommandQueue *queue() { return q; }   // 0.22.83 gpt.h's timestamp frequency
 static ID3D12Device *dev;                // its device
 static uint32_t slotDep[GV_TEXCOUNT][4];   // 0.22.73 (v28) per image: depth w, h, frame tag, near (float bits) - published inside each GvSlot (slotDepTo)
@@ -22670,6 +22673,7 @@ static bool makeTextures(u32 w, u32 h, DXGI_FORMAT f) {
     logf("pub: shared eye textures %ux%u format %d x%d, generation %ld", w, h, (int)f, GV_TEXCOUNT, S->texGen);
     return true;
 }
+static swapchain_queue::ProducerOrder producerOrder;
 static bool init(void *self) {
     tried = true;
     if (fence && fenceH && sc && q && cl) {   // core objects exist (retry after a texture rebuild failure): textures only
@@ -22692,21 +22696,25 @@ static bool init(void *self) {
     // game's old swapchain alive when it re-created it -> CreateSwapChain failed. The mod never owns the swapchain: the
     // reference is given back at once and SC_Recreate (hooked) drops the pointer before the game destroys it.
     sc->Release();
-    HRESULT hr = sc->GetDevice(IID_PPV_ARGS(&q));
-    if (FAILED(hr) || !q) {
-        logf("pub: native swapchain GetDevice(ID3D12CommandQueue) failed 0x%08lx", (unsigned long)hr); q = nullptr;
+    ID3D12CommandQueue* capturedQueue=swapchain_queue::get(sc);
+    queueVerified=capturedQueue!=nullptr;
+    if(q)q->Release();q=capturedQueue;
+    if (!q) {
         if (g_cfg.queueFallback) {
             q = (ID3D12CommandQueue *)native(gni, g_queue);
-            logf("pub: FALLBACK to the nx-layer queue0 %p (native %p, vtable in %s): present queue NOT verified", (void *)g_queue, (void *)q, vtMod(q, m1, 64));
+            logf("pub: FALLBACK to the nx-layer queue0 %p (native %p, vtable in %s): present queue NOT verified; desktop mirror writes withheld", (void *)g_queue, (void *)q, vtMod(q, m1, 64));
             q->AddRef();
         } else return false;
-    } else logf("pub: present queue %p (vtable in %s); nx queue0 %p native %p", (void *)q, vtMod(q, m1, 64), (void *)g_queue, native(gni, g_queue));
+    } else logf("pub: VERIFIED creation/present queue %p (vtable in %s); nx queue0 %p native %p", (void *)q, vtMod(q, m1, 64), (void *)g_queue, native(gni, g_queue));
     D3D12_COMMAND_QUEUE_DESC qd = q->GetDesc(); if (qd.Type != D3D12_COMMAND_LIST_TYPE_DIRECT) { logf("pub: present queue type %d not DIRECT", (int)qd.Type); return false; }
     if (FAILED(q->GetDevice(IID_PPV_ARGS(&dev))) || !dev) { logf("pub: queue GetDevice failed"); return false; }
+    if(!producerOrder.configure((IUnknown*)g_queue,dev)){logf("pub: game/present queue dependency unavailable");return false;}
     logf("pub: device %p (vtable in %s); nx device %p native %p", (void *)dev, vtMod(dev, m1, 64), (void *)g_dev, native(gni, g_dev));
     for (auto &a : alloc) if (FAILED(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&a)))) return false;
     if (FAILED(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc[0], nullptr, IID_PPV_ARGS(&cl)))) return false;
     cl->Close();
+    cl->SetName(L"GoTVR eye copy, guides and desktop mirror");
+    gpu_fault::install(q,cl);gpu_fault::bind(sc,cl);
     wchar_t nm[96]; gvName(nm, 96, GetCurrentProcessId(), L"_fence");
     if (!fence && FAILED(dev->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&fence)))) { fence = nullptr; logf("pub: shared fence create failed"); return false; }
     if (!fenceH && FAILED(dev->CreateSharedHandle(fence, nullptr, GENERIC_ALL, nm, &fenceH))) { fenceH = nullptr; fence->Release(); fence = nullptr; logf("pub: shared fence name failed"); return false; }
@@ -23348,6 +23356,29 @@ static int gpuDone(u32 f, int ms) {   // 1 done, 0 timed out, -1 not published (
         if (GetTickCount64() - t0 >= (u64)ms) return fvId[f & 31].load() == f ? 0 : -1; SwitchToThread(); } }
 static std::atomic<u64> g_capHoldUntil{0};   // 0.22.165 near.txt "caphold MS": no new eye image published for MS ms (an AFW capture taken meanwhile reads images no later frame overwrites - the host's captures were all flagged torn)
 #include "desktop_mirror.h"
+static void stopPublishing(const char* operation,HRESULT hr) {
+    ready=false;tried=true;
+    logf("pub: %s failed 0x%08lx (device 0x%08lx); no failed GPU work published",operation,
+         (unsigned long)hr,(unsigned long)(dev?dev->GetDeviceRemovedReason():E_FAIL));
+    if(dev)gpu_fault::capture(dev,dev->GetDeviceRemovedReason(),operation);
+}
+static bool bindBufferQueue(ID3D12Resource* bb) {
+    ID3D12CommandQueue* known=swapchain_queue::get(bb);
+    queueVerified=known!=nullptr;
+    if(!known)return true; // Legacy capture remains read-only on the desktop buffer.
+    if(swapchain_queue::sameObject(known,q)){known->Release();return true;}
+    ID3D12Device* owner=nullptr;
+    HRESULT hr=known->GetDevice(IID_PPV_ARGS(&owner));
+    const bool same=SUCCEEDED(hr)&&swapchain_queue::sameObject(owner,dev);
+    if(owner)owner->Release();
+    if(!same){known->Release();stopPublishing("present queue changed device",E_INVALIDARG);return false;}
+    // ResizeBuffers1 may select a different queue for each back buffer. Preserve
+    // the ordering of our shared fence and allocator ring when that queue changes.
+    if(fenceVal && FAILED(hr=known->Wait(fence,fenceVal))){known->Release();stopPublishing("present queue handover",hr);return false;}
+    if(q)q->Release();q=known;
+    logf("pub: using verified queue %p for the current back buffer",(void*)q);
+    return true;
+}
 static void copyFrame(u32 frame) {
     struct HeroClearOnExit {u32 frame;~HeroClearOnExit(){nh::clearSkipped(dev,q,frame);}} heroClearOnExit{frame};
     uidump::poll(fence); nh::dumpPoll(fence);   // 0.22.166 nhdump research
@@ -23368,9 +23399,12 @@ static void copyFrame(u32 frame) {
     const bool pairedReservation=pk.nativePair && !pk.flat && (S->nativeFgPace || S->opticalFgMultiplier);
     nativePairWrite.boundary(S,pairedReservation,pk.phase,pk.epoch,frame);
     int k = (ai + 1) % 3;
-    if (fence->GetCompletedValue() < allocVal[k]) { skippedAllocator++; skippedBusy++; return; }   // never block the game
+    const u64 completed=fence->GetCompletedValue();
+    if(completed==UINT64_MAX){stopPublishing("fence reports removed device",DXGI_ERROR_DEVICE_REMOVED);return;}
+    if (completed < allocVal[k]) { skippedAllocator++; skippedBusy++; return; }   // never block the game
     ID3D12Resource *bb = nullptr; const u32 curIdx = sc->GetCurrentBackBufferIndex();
     if (FAILED(sc->GetBuffer(curIdx, IID_PPV_ARGS(&bb)))) return;
+    if(!bindBufferQueue(bb)){bb->Release();return;}
     D3D12_RESOURCE_DESC d = bb->GetDesc();
     if (d.Width != W || d.Height != H || d.Format != F) {
         bb->Release(); logf("pub: back buffer changed to %llux%u fmt %d -> new textures", (unsigned long long)d.Width, d.Height, (int)d.Format);
@@ -23392,7 +23426,10 @@ static void copyFrame(u32 frame) {
 #endif
     gvInvalidateImage(S,ti);
     S->mvFrame[ti] = 0;
-    ai = k; alloc[k]->Reset(); cl->Reset(alloc[k], nullptr);
+    HRESULT reset=alloc[k]->Reset();
+    if(SUCCEEDED(reset))reset=cl->Reset(alloc[k],nullptr);
+    if(FAILED(reset)){bb->Release();stopPublishing("command reset",reset);return;}
+    ai = k;
     D3D12_TEXTURE_COPY_LOCATION dst{tex[ti], D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}}, src{bb, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
     cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);   // bb is PRESENT(=COMMON): promoted to COPY_SOURCE, decays back
 #ifdef GOTVR_ISOLATED_VR_TEST
@@ -23477,7 +23514,7 @@ static void copyFrame(u32 frame) {
     // views flickering at the refresh rate ("two frames overlapped"). On a right-eye present the back buffer is
     // overwritten with this pair's left image after it has been captured for the headset.
     bool wideDone=false;
-    if(g_cfg.mirrorWide && pk.valid && !pk.flat && !st) {
+    if(queueVerified && g_cfg.mirrorWide && pk.valid && !pk.flat && !st) {
         const bool previous=g_cfg.mirrorLeft&&pk.phase==1&&lastLeftTi<GV_TEXCOUNT&&tex[lastLeftTi]&&lastLeftFrame==frame-1;
         ID3D12Resource *mirror=previous?tex[lastLeftTi]:tex[ti];DXGI_SWAP_CHAIN_DESC sw{};RECT wr{};float aspect=16.f/9.f;
         if(SUCCEEDED(sc->GetDesc(&sw))&&GetClientRect(sw.OutputWindow,&wr)&&wr.bottom>0)aspect=(float)wr.right/wr.bottom;
@@ -23485,7 +23522,7 @@ static void copyFrame(u32 frame) {
         const float crop=fh>0?fminf(1.f,fw/fh/(16.f/9.f)):9.f/16.f;
         wideDone=desktop_mirror::draw(dev,cl,mirror,bb,k,crop,aspect,previous?D3D12_RESOURCE_STATE_COMMON:mirrorSourceState);
     }
-    if (!wideDone && g_cfg.xr == 4 && g_cfg.mirrorLeft && !st && pk.phase == 1 && lastLeftTi < GV_TEXCOUNT && tex[lastLeftTi] && lastLeftFrame == frame - 1) {
+    if (!wideDone && queueVerified && g_cfg.xr == 4 && g_cfg.mirrorLeft && !st && pk.phase == 1 && lastLeftTi < GV_TEXCOUNT && tex[lastLeftTi] && lastLeftFrame == frame - 1) {
         D3D12_RESOURCE_BARRIER br{}; br.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; br.Transition.pResource = bb; br.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
         br.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE; br.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST; cl->ResourceBarrier(1, &br);
         cl->CopyResource(bb, tex[lastLeftTi]);
@@ -23503,8 +23540,23 @@ static void copyFrame(u32 frame) {
     if (g_cfg.xr == 4 && ui::layerWant.load()) ensureUiTex();
     { ui::Pend &pp = ui::pend[frame & 31]; if (pp.frame == frame && pp.k >= 0) { uiK = pp.k; pp.k = -1; } }
     if (uiK >= 0 && uidump::req.load()) uidump::record(dev, cl, ui::sh[uiK].load());
-    const HRESULT publishClosed=cl->Close(); ID3D12CommandList *l[] = {cl}; q->ExecuteCommandLists(1, l);
-    u64 v = ++fenceVal; const HRESULT publishSignal=q->Signal(fence, v); allocVal[k] = v; if (uidump::val == ~0ull) uidump::val = v;
+    const HRESULT publishClosed=cl->Close();
+    if(FAILED(publishClosed)){bb->Release();stopPublishing("command close",publishClosed);return;}
+    // Present may advance while optional mirror shaders are compiled or another
+    // presenter runs. Never submit writes to an acquired-but-no-longer-current
+    // buffer; DXGI removes the device for that exact operation (0x887A002B).
+    const UINT submitIndex=sc->GetCurrentBackBufferIndex();
+    if(submitIndex!=curIdx){static unsigned drops=0;
+        if(drops++<8)logf("pub: back buffer advanced %u -> %u while recording frame %u; stale command list discarded",curIdx,submitIndex,frame);
+        lastLeftTi=0xFFFFFFFF;lastLeftFrame=0;bb->Release();return;}
+    const HRESULT producerReady=producerOrder.before(q);
+    if(FAILED(producerReady)){bb->Release();stopPublishing("game-to-present queue ordering",producerReady);return;}
+    ID3D12CommandList *l[] = {cl}; q->ExecuteCommandLists(1, l);
+    const u64 v=fenceVal+1; const HRESULT publishSignal=q->Signal(fence,v);
+    if(FAILED(publishSignal)){bb->Release();stopPublishing("command signal",publishSignal);return;}
+    const HRESULT producerResume=producerOrder.after(q,fence,v);
+    if(FAILED(producerResume)){bb->Release();stopPublishing("present-to-game queue ordering",producerResume);return;}
+    fenceVal=v;allocVal[k]=v;if(uidump::val==~0ull)uidump::val=v;
 #ifdef GOTVR_ISOLATED_VR_TEST
     if(SUCCEEDED(publishClosed)&&SUCCEEDED(publishSignal))taa::haze::submitted(fence,v,e,frame);
 #endif
@@ -23590,11 +23642,15 @@ static void atNative(IDXGISwapChain *self) {
 static std::atomic<u64> testCalls{0};
 static HRESULT STDMETHODCALLTYPE hNatPresent(IDXGISwapChain *self, UINT a, UINT b) {
     if (b & DXGI_PRESENT_TEST) { testCalls++; return oNatPresent(self, a, b); }
-    natDepth++; atNative(self); afwt::natSync = (int)a; afwt::natFlags = (int)b; const u64 q0 = afwt::us(); HRESULT r = oNatPresent(self, a, b); { const u64 d = afwt::us() - q0; afwt::natUs += d; afwt::mx(afwt::natMax, d); afwt::nNat++; } natDepth--; return r;   // 0.22.77 the sync interval and the call
+    swapchain_queue::PresentScope serial(cs,natDepth==0&&((void*)self==(void*)sc||(void*)self==nscRaw));
+    natDepth++; atNative(self); afwt::natSync = (int)a; afwt::natFlags = (int)b; const u64 q0 = afwt::us(); HRESULT r = oNatPresent(self, a, b); { const u64 d = afwt::us() - q0; afwt::natUs += d; afwt::mx(afwt::natMax, d); afwt::nNat++; } natDepth--;
+    if(FAILED(r)&&dev)gpu_fault::capture(dev,dev->GetDeviceRemovedReason(),"native Present");return r;
 }
 static HRESULT STDMETHODCALLTYPE hNatPresent1(IDXGISwapChain1 *self, UINT a, UINT b, const DXGI_PRESENT_PARAMETERS *p) {
     if (b & DXGI_PRESENT_TEST) { testCalls++; return oNatPresent1(self, a, b, p); }
-    natDepth++; atNative((IDXGISwapChain *)self); afwt::natSync = (int)a; afwt::natFlags = (int)b; const u64 q0 = afwt::us(); HRESULT r = oNatPresent1(self, a, b, p); { const u64 d = afwt::us() - q0; afwt::natUs += d; afwt::mx(afwt::natMax, d); afwt::nNat++; } natDepth--; return r;
+    swapchain_queue::PresentScope serial(cs,natDepth==0&&((void*)self==(void*)sc||(void*)self==nscRaw));
+    natDepth++; atNative((IDXGISwapChain *)self); afwt::natSync = (int)a; afwt::natFlags = (int)b; const u64 q0 = afwt::us(); HRESULT r = oNatPresent1(self, a, b, p); { const u64 d = afwt::us() - q0; afwt::natUs += d; afwt::mx(afwt::natMax, d); afwt::nNat++; } natDepth--;
+    if(FAILED(r)&&dev)gpu_fault::capture(dev,dev->GetDeviceRemovedReason(),"native Present1");return r;
 }
 // BUG-64b: the native ResizeBuffers / ResizeBuffers1 (the engine's SC_Resize 0x435510 calls vt+0x68 on the swapchain):
 // everything that points at the old back buffers or at the engine's old UI texture is dropped first, under cs, so no capture,
@@ -23604,18 +23660,23 @@ typedef HRESULT(STDMETHODCALLTYPE *FnResize1)(IDXGISwapChain3 *, UINT, UINT, UIN
 static FnResize oResize; static FnResize1 oResize1; static std::atomic<u64> resizes{0};
 static bool oursSc(void *self) { return self && (self == (void *)sc || self == nscRaw || self == meter::nsc); }
 static void beforeResize() {
+    gpu_fault::clear();
     bbmap::invalidate(); pending = 0;
     ui::probeNat = nullptr; ui::probeRec = nullptr; ui::probeLogged = 0;
 }
 static HRESULT STDMETHODCALLTYPE hResize(IDXGISwapChain *self, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT fl) {
     if (!oursSc(self)) return oResize(self, n, w, h, f, fl);
-    EnterCriticalSection(&cs); beforeResize(); const HRESULT r = oResize(self, n, w, h, f, fl); LeaveCriticalSection(&cs);
+    EnterCriticalSection(&cs); beforeResize(); const HRESULT r = oResize(self, n, w, h, f, fl);
+    if(SUCCEEDED(r)){swapchain_queue::resized(self);gpu_fault::bind(sc,cl);}
+    LeaveCriticalSection(&cs);
     resizes++; logf("pub: swapchain ResizeBuffers %ux%u (%u buffers) -> 0x%08lx; back-buffer map and UI probe dropped", w, h, n, (unsigned long)r);
     return r;
 }
 static HRESULT STDMETHODCALLTYPE hResize1(IDXGISwapChain3 *self, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT fl, const UINT *nm, IUnknown *const *qs) {
     if (!oursSc(self)) return oResize1(self, n, w, h, f, fl, nm, qs);
-    EnterCriticalSection(&cs); beforeResize(); const HRESULT r = oResize1(self, n, w, h, f, fl, nm, qs); LeaveCriticalSection(&cs);
+    EnterCriticalSection(&cs); beforeResize(); const HRESULT r = oResize1(self, n, w, h, f, fl, nm, qs);
+    if(SUCCEEDED(r)){swapchain_queue::resized(self,qs);gpu_fault::bind(sc,cl);}
+    LeaveCriticalSection(&cs);
     resizes++; logf("pub: swapchain ResizeBuffers1 %ux%u (%u buffers) -> 0x%08lx; back-buffer map and UI probe dropped", w, h, n, (unsigned long)r);
     return r;
 }
@@ -26982,6 +27043,7 @@ static DWORD WINAPI worker(void *) {
               lkKeep, lkG.kept, lkG.moved ? lkG.name : L"nothing", lkG.moved ? "" : " - no older log to move", lkG.removed, lkH.kept, lkH.moved ? lkH.name : L"nothing", lkH.removed, lkKeep);
 #endif
     loadConfig();
+    if(g_cfg.xr && !g_playFlat){wchar_t previous[MAX_PATH];swprintf(previous,MAX_PATH,L"%ls\\gotvr.prev.log",g_dir);gpu_fault::fromPrevious(previous,logf);}
 #ifdef GOTVR_SCRIPTED_OBSERVER
     if (!g_playFlat || g_cfg.xr) return 0;
     scripted_observer::enabled = true;
@@ -27015,6 +27077,7 @@ static DWORD WINAPI worker(void *) {
     logf("render sync (xr=4): %s", g_renderSync == 1 ? "the right-eye tick waits for the left-eye frame to be presented" : g_renderSync == 2 ? "every stereo tick waits for the previous frame to be presented" : "off");
     crash::start(); if (g_cfg.xr == 4 && g_skinRescueMs > 0) { skinr::rescueMs = g_skinRescueMs; skinr::start(); }
     if (MH_Initialize() != MH_OK) { logf("MinHook init failed"); return 0; }
+    if(g_cfg.xr && !g_playFlat)swapchain_queue::install(logf);
     headwear::install();
     // Install a production query hook only for requested collision settings.
     // The isolated observer below shares that hook rather than detouring twice.
@@ -27524,7 +27587,7 @@ static DWORD WINAPI worker(void *) {
             fov::soloFileTick();
             gpt::log10s();
             ascan::tick();
-            if (pub::dev) { HRESULT rr = pub::dev->GetDeviceRemovedReason(); static bool told = false; if (rr != S_OK && !told) { told = true; logf("D3D12 DEVICE REMOVED: reason 0x%08lx", (unsigned long)rr); } }
+            if (pub::dev) { HRESULT rr = pub::dev->GetDeviceRemovedReason(); static bool told = false; if (rr != S_OK && !told) { told = true; logf("D3D12 DEVICE REMOVED: reason 0x%08lx", (unsigned long)rr); gpu_fault::capture(pub::dev,rr,"device health check"); } }
             if (g_peCensus) {
                 const u64 i0 = r1::peItems[0][0].exchange(0), i1 = r1::peItems[1][0].exchange(0), a0 = r1::peItems[0][1].exchange(0), a1 = r1::peItems[1][1].exchange(0), b0 = r1::peBodies[0].exchange(0), b1 = r1::peBodies[1].exchange(0);
                 static u64 tl = 0; if (now - tl >= 10000) { tl = now; r1::peDetailLog(); r1::peAllLog(); if (g_s2Lv.load()) r1::s2::log10s(); }
