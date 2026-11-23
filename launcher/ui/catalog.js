@@ -92,20 +92,20 @@ window.GOTVR_SETTINGS = [
   G('dlss_quality', {id: 'dlss_quality', label: 'DLSS quality', category: 'Picture', type: 'select', options: [['game', 'Use game setting'], ['quality', 'Quality'], ['balanced', 'Balanced'], ['performance', 'Performance'], ['ultra_performance', 'Ultra performance'], ['dlaa', 'DLAA · native resolution']],
     help: 'Quality keeps detail; Performance renders less. Applies at next launch.', locked: s => s.vr_aa !== 'DLSS' ? 'Choose NVIDIA DLSS first.' : ''}),
   G('render_size_dynamic', {id: 'render_size_dynamic', label: 'Adaptive resolution', category: 'Picture', type: 'toggle', help: 'Let the mod lower the render size under sustained load. The selected resolution is its ceiling.'}),
+  G('cutscene_bars_scale', {id: 'cutscene_bars_scale', label: 'Letterbox bar multiplier', category: 'Picture', type: 'number', unit: '×', min: 1, max: 4, step: 0.1, fallback: '1.5', source: 'mod/src/gotvr.cpp / camlb', restart: true,
+    help: 'Size of the game’s cutscene bars. 1× is the original size; 1.5× is the default. Applies at next launch.'}),
   G('foveated_rendering', {id: 'foveated_rendering', label: 'Fixed foveated shading', category: 'Picture', type: 'select', options: [['0', 'Off'], ['1', 'Light'], ['2', 'Medium'], ['3', 'Strong']], help: 'Shades less near the edges of each eye. Separate from Cheeky foveated DLSS.'}),
   G('vr_lod_fov_fix', {id: 'vr_lod_fov_fix', label: 'Distant detail in VR', category: 'Picture', type: 'select', fallback: '1',
     options: [['1', 'Full · the flat game’s distances'], ['0.75', 'High · three quarters of the way'], ['0.5', 'Medium · half way'], ['0.25', 'Low · a quarter of the way'], ['0', 'Off · the game’s own cut for a wide view (fastest)']],
     help: 'The game draws distant things in less detail - or not at all - the wider the picture is, and the headset’s picture is very wide: far objects vanish or turn into rough shapes. Full gives them the distances of the flat game. Lower settings are faster.'}),
-  G('cull_occ_union', {id: 'cull_occ_union', label: 'Combined occlusion', category: 'Picture', type: 'toggle', fallback: '0',
-    help: 'Hide an object only when it is hidden from both eyes. Each eye judges what is behind walls and hills from its own last picture; with this on, an object the other eye could still see is drawn too, so nothing goes missing in one eye. A fix for objects missing in one eye, not a speed-up: it draws slightly more. Applies at next launch.'}),
   // Picture · frame generation and foveated DLSS
-  G('vr_frame_generation', {id: 'vr_frame_generation', group: 'Frame generation', label: 'Frame generation (OFXR)', category: 'Picture', type: 'select', options: [['0', 'Off'], ['1', 'OFXR optical flow'], ['2', 'OFXR DLSSG · compatible GPU']],
+  G('vr_frame_generation', {id: 'vr_frame_generation', group: 'Frame generation', label: 'Frame generation (OFXR)', category: 'Picture', type: 'select', options: [['0', 'Off'], ['1', 'OFXR optical flow'], ['2', 'OFXR DLSSG · compatible GPU'], ['3', 'FidelityFX interpolation · experimental']],
     help: 'Generated frames between the game\'s frames, inside the VR host. Native same-frame stereo only; the host turns it off in AER, AFW and menus.',
     showsWhenLocked: s => s.$ofxr && !sameFrame(s) ? '0' : null,
     locked: s => !s.$ofxr ? 'OFXR is not installed (Updates page).' : !sameFrame(s) ? SAME_FRAME_ONLY : ''}),
   {id: 'ofxr_multiplier', group: 'Frame generation', label: 'OFXR multiplier', category: 'Picture', type: 'select', options: [['0', '2× · one generated frame'], ['1', '3× · two generated frames']], composite: 'ofxr_triple',
-    help: 'OFXR\'s triple_frame_gen, written to GoTVR\'s OFXR settings (ofxr_bridge.ini, its profile and every route of the GoTVRHost profile). Pick a headset refresh rate near 2× or 3× your game\'s frame rate.',
-    locked: s => !s.$ofxr ? 'OFXR is not installed (Updates page).' : !sameFrame(s) ? SAME_FRAME_ONLY : ''},
+    help: 'Choose 2× or 3× for optical flow. FidelityFX interpolation always uses 2×. Your saved multiplier is kept when another method is selected.',
+    locked: s => !s.$ofxr ? 'OFXR is not installed (Updates page).' : !sameFrame(s) ? SAME_FRAME_ONLY : s.vr_frame_generation === '3' ? 'FidelityFX interpolation uses 2×.' : ''},
   G('foveated_dlss', {id: 'foveated_dlss', group: 'Foveated DLSS (Cheeky)', label: 'Cheeky foveated DLSS', category: 'Picture', type: 'toggle', help: 'Full DLSS where you look, lighter processing at the edges.',
     locked: s => !s.$cheeky ? 'Cheeky is not installed (Updates page).' : s.vr_aa !== 'DLSS' ? 'Needs NVIDIA DLSS.' : ''}),
   {id: 'cheeky_width', group: 'Foveated DLSS (Cheeky)', file: 'cheeky', section: 'CheekyFoveatedDLSS', key: 'Width', label: 'Fovea width', category: 'Picture', type: 'select', options: [['0.35', '35%'], ['0.45', '45%'], ['0.55', '55% · Cheeky default'], ['0.65', '65%'], ['0.75', '75%']],
@@ -118,6 +118,10 @@ window.GOTVR_SETTINGS = [
   G('fx_vignette', {id: 'fx_vignette', label: 'Combat vignette', category: 'Comfort', type: 'toggle', help: 'The mod\'s combat edge effects (damage, block and parry flashes).'}),
   G('fx_low_health', {id: 'fx_low_health', label: 'Low-health warning', category: 'Comfort', type: 'toggle', help: 'The heartbeat vignette at low health.'}),
   // VRIK / World
+  G('fp_hat_visible', {id: 'fp_hat_visible', group: 'Body', label: 'Show equipped hat', category: 'VRIK / World', type: 'toggle', fallback: '0', help: 'Show your equipped hat in first person while keeping Jin’s face hidden. Restart the game after changing this setting.'}),
+  G('fp_hat_offset_y_cm', {id: 'fp_hat_offset_y_cm', group: 'Body', label: 'Hat height adjustment', category: 'VRIK / World', type: 'number', min: -50, max: 50, step: 0.5, unit: 'cm', fallback: '0', help: 'Raise or lower the visible hat. Positive values raise it. Requires Show equipped hat; restart after changing this setting.'}),
+  G('hand_collisions', {id: 'hand_collisions', group: 'Body', label: 'Hand collisions', category: 'VRIK / World', type: 'toggle', fallback: '0', help: 'Stop empty hands or sword-holding hands at solid surfaces, with vibration based on impact strength. Inactive while holding a bow or throwable. Enemy weapons remain unaffected. Restart required.'}),
+  G('weapon_collisions', {id: 'weapon_collisions', group: 'Body', label: 'Sword collisions', category: 'VRIK / World', type: 'toggle', fallback: '0', help: 'Stop the katana or training sword against the world and Jin’s body, with impact vibration. Swords still pass through living targets and enemy weapons. Restart required.'}),
   G('fp_hand_side_cm', {id: 'fp_hand_side_cm', group: 'Hands (unarmed)', label: 'Hand position · side', unit: 'cm', category: 'VRIK / World', type: 'number', min: -15, max: 15, step: 0.5, calibration: true, help: 'Where Jin\'s hand sits on your controller, left / right.'}),
   G('fp_hand_up_cm', {id: 'fp_hand_up_cm', group: 'Hands (unarmed)', label: 'Hand position · up', unit: 'cm', category: 'VRIK / World', type: 'number', min: -15, max: 15, step: 0.5, calibration: true, help: 'Up / down.'}),
   G('fp_hand_back_cm', {id: 'fp_hand_back_cm', group: 'Hands (unarmed)', label: 'Hand position · back', unit: 'cm', category: 'VRIK / World', type: 'number', min: -15, max: 15, step: 0.5, calibration: true, help: 'Back toward your wrist / forward.'}),
@@ -150,8 +154,12 @@ window.GOTVR_SETTINGS = [
     help: 'How far one snap turn turns the view.', locked: s => (s.turn || 'snap') !== 'snap' ? 'Choose Snap turn first.' : ''}),
   G('smooth_turn_speed', {id: 'smooth_turn_speed', section: 'controls', group: 'Turning and moving', label: 'Smooth turn speed', category: 'Controls', type: 'number', min: 0.1, max: 1, step: 0.1, fallback: '1',
     help: '1 = 150 degrees a second with the stick fully over; lower is slower.', locked: s => (s.turn || 'snap') !== 'smooth' ? 'Choose Smooth turn first.' : ''}),
+  G('move_direction', {id: 'move_direction', section: 'controls', group: 'Turning and moving', label: 'Walking direction', category: 'Controls', type: 'select', fallback: 'head',
+    options: [['head', 'Head · forward is where you look'], ['controller', 'Controller · forward is where the left controller points']],
+    help: 'Which way pushing the left stick forward walks. Head: where your headset faces, as before. Controller: where your left controller points, so you can look around while walking straight on.'}),
   G('move_follows_head', {id: 'move_follows_head', section: 'controls', group: 'Turning and moving', label: 'Walk where you look', category: 'Controls', type: 'toggle', fallback: '1',
-    help: 'On: pushing the left stick forward walks where your head faces. Off: forward stays where the view was last turned to, whichever way you look.'}),
+    help: 'On: pushing the left stick forward walks where your head faces. Off: forward stays where the view was last turned to, whichever way you look.',
+    locked: s => (s.move_direction || 'head') === 'controller' ? 'Walking direction is set to Controller.' : ''}),
   G('stick_deadzone', {id: 'stick_deadzone', section: 'controls', group: 'Turning and moving', label: 'Stick dead zone', category: 'Controls', type: 'number', min: 0, max: 0.6, step: 0.05, fallback: '0.2',
     help: 'How far a stick must move before it counts. Raise it if Jin walks or turns by himself (a drifting stick).'}),
   G('rumble_strength', {id: 'rumble_strength', section: 'controls', group: 'Turning and moving', label: 'Vibration strength', category: 'Controls', type: 'number', min: 0, max: 1, step: 0.1, fallback: '1',
@@ -212,6 +220,10 @@ window.GOTVR_SETTINGS = [
       g('UpscaleQuality', 'Upscaling quality (game)', 'Set by GoTVR · locked', L('Ultra Performance', 'Performance', 'Balanced', 'Quality', 'Ultra Quality', 'Ultra Quality Plus'), 'The game\'s upscaler quality.', {locked: () => byGotvr}),
     ];
   })(),
+  // Recordings (owner, 22 Nov 2026: "add a capture to the settings under a new tab Recordings"). GoTVRHost reads it when it starts
+  // (mod/src/host.cpp recorderLayer): 0 keeps the VRCapture recorder out of the game's VR session, 1 leaves it in.
+  G('vrcapture_layer', {id: 'vrcapture_layer', label: 'VRCapture', category: 'Recordings', type: 'toggle', fallback: '0',
+    help: 'Let the VRCapture recorder into the game\'s VR session. Turn it on before a session you want to record and off again afterwards: while it is on, the recorder takes part in every frame, recording or not. Takes effect the next time the game starts. Needs VRCapture installed.'}),
 ];
 // ---------------------------------------------------------------- hand placement per headset
 // The six hand values (where Jin's wrist sits from the controller's grip pose, and its angle) are a calibration made on Quest 3 Touch Plus controllers.
@@ -220,10 +232,10 @@ window.GOTVR_SETTINGS = [
 // files describe (OpenComposite's Index profile applies exactly that 28 degree correction about the side axis; its Touch, Vive wand and Reverb G2 profiles
 // apply none). Pimax's own controllers are presented to games as Index controllers. A positive fp_hand_pitch_deg turns the hand down, so those two start
 // 28 degrees above the Quest value. These are STARTING values for a headset that has none of its own yet - not verified on the hardware; each headset's
-// values are then kept separately (changed only by you: the in-headset F1-F3 / Ctrl+F1-F3 keys, or these rows).
+// values are then kept separately (changed only by you: F1-F3 position / F4-F6 rotation, or these rows).
 window.GOTVR_HAND_KEYS = ['fp_hand_pitch_deg', 'fp_hand_yaw_deg', 'fp_hand_roll_deg', 'fp_hand_back_cm', 'fp_hand_up_cm', 'fp_hand_side_cm'];
 window.GOTVR_HAND_DELTA = {touch: [0, 0, 0, 0, 0, 0], sense: [0, 0, 0, 0, 0, 0], frame: [0, 0, 0, 0, 0, 0], index: [28, 0, 0, 0, 0, 0], pimax: [28, 0, 0, 0, 0, 0]};
-window.GOTVR_CATEGORIES = ['Picture', 'Graphics', 'Comfort', 'VRIK / World', 'Combat', 'Controls', 'System'];
+window.GOTVR_CATEGORIES = ['Picture', 'Graphics', 'Comfort', 'VRIK / World', 'Combat', 'Controls', 'System', 'Recordings'];
 
 // ---------------------------------------------------------------- the controls guide
 // {X} placeholders are canonical controls, shown with the selected headset's own button names.

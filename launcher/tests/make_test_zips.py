@@ -11,6 +11,7 @@ ofxr += [('OFXR-BRIDGE-0.3.3-v800/OFXRBridgeTray.exe', b'tray'), ('OFXR-BRIDGE-0
 sums = ''.join(f'{hashlib.sha256(d).hexdigest()}  {n.split("/",1)[1]}\n' for n, d in ofxr)
 z('ofxr.zip', ofxr + [('OFXR-BRIDGE-0.3.3-v800/SHA256SUMS.txt', sums.encode())])
 z('ofxr_badsum.zip', ofxr + [('OFXR-BRIDGE-0.3.3-v800/SHA256SUMS.txt', sums.replace(sums[:8], '00000000', 1).encode())])
+z('ofxr_incomplete.zip', ofxr[:1])
 z('evil.zip', [('ok.txt', b'x'), ('../evil.dll', b'bad')])
 z('cheeky.zip', [('dxgi.dll', b'Cheeky loader NEW'), ('version.dll', b'Cheeky version loader'),
                  ('CheekyFoveatedDLSS/CheekyFoveatedDLSSHost.dll', b'host NEW'), ('CheekyFoveatedDLSS/CheekyFoveatedDLSSRuntime.dll', b'runtime NEW 0.7.0'),

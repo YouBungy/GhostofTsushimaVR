@@ -15,6 +15,39 @@ int main() {
     check(!defendedTouch(1400,1000,1000,10,1350,1390,300,40),"ordinary parry: fresh follow-up still lands");
     check(!defendedTouch(1125,1000,1100,11,1050,1100,300,40),"perfect parry: deliberate fresh counter uses separate timing");
     check(!defendedTouch(2000,1000,1000,10,900,950,300,40),"expired defense does not indefinitely suppress damage");
+    using combat_policy::adultDefendedTouch;
+    // Captured ordinary-enemy timeline: parry at 125, same stroke recognized
+    // at -188, queued contact at 296, delivery at 328 killed a 70-health enemy.
+    check(adultDefendedTouch(1328,1125,1312,10,800,812,300,40,2500,true),
+          "early-windup exception cannot turn the parrying stroke into damage at 203ms");
+    check(adultDefendedTouch(1900,1125,1890,10,800,812,300,40,2500,false),
+          "stumbling enemy cannot take damage from the original stroke beyond 600ms");
+    check(!adultDefendedTouch(1500,1125,1490,10,1400,1480,300,40,2500,false),
+          "fresh follow-up after 300ms lands despite repeating parry queries");
+    check(!adultDefendedTouch(1500,1000,1490,9,1400,1480,300,40,2500,true),
+          "new offensive swing in verified early wind-up remains possible");
+    check(adultDefendedTouch(1500,1000,1490,9,900,1480,300,40,2500,true),
+          "late recognition of the block stroke cannot use the wind-up exception");
+    check(adultDefendedTouch(1328,1125,1312,10,1300,1320,300,40,2500,false),
+          "actual strike or recovery always retains the first 300ms");
+    check(!adultDefendedTouch(4000,1125,1500,10,800,812,300,40,2500,false),
+          "stumble protection expires without permanent invulnerability");
+    check(!adultDefendedTouch(1125,1000,1100,11,1050,1100,300,40,2500,false),
+          "adult perfect counter retains its shorter independent window");
+    {
+        gdg::ProtIn p; p.imminentOnly=true; p.melee=true; p.combo=true;
+        p.phase=1; p.reachMs=900; p.wuMs=779;
+        check(gdg::protect(p)==gdg::P_NONE,"Khotun early combo wind-up stays open");
+        p.wuMs=780; check(gdg::protect(p)==gdg::P_LANDING,"Khotun final 120ms protected");
+        p.wuMs=1020; check(gdg::protect(p)==gdg::P_NONE,"stale learned wind-up cannot protect forever");
+        p.phase=2; p.strikeAgeMs=0; check(gdg::protect(p)==gdg::P_STRIKE,"strike transition keeps immediate block approach protected");
+        p.strikeAgeMs=120; check(gdg::protect(p)==gdg::P_NONE,"Khotun later combo strike open");
+        p.phase=0; check(gdg::protect(p)==gdg::P_NONE,"Khotun combo recovery open");
+        p.phase=2; p.strikeAgeMs=0; p.parriedOpen=true;
+        check(gdg::protect(p)==gdg::P_NONE,"already-parried attack keeps its follow-up opening");
+        p.parriedOpen=false; p.melee=false;
+        check(gdg::protect(p)==gdg::P_NONE,"ranged attacks cannot receive melee impact protection");
+    }
     {
         atk::Intent intent; atk::Cfg cfg; atk::V3 hands[2]{};
         intent.step(900,{0,0,0},hands,false,0,cfg);
@@ -76,6 +109,10 @@ int main() {
     check(!movingPhysicalDraw(1200,1050,1200,1050,.438f), "stale moving input");
     check(!movingPhysicalDraw(1200,1050,1200,1199,0), "standing draw is not a moving draw");
     check(physicalDraw(1200,1050,1200), "physical draw retains input ownership before movement begins");
+    check(physicalSheath(1200,1050,1200,true,true), "physical adult sheath retains later mutable movement");
+    check(!physicalSheath(1200,1050,1200,false,true) && !physicalSheath(1200,1050,1200,true,false)
+          && !physicalSheath(1200,0,1200,true,true) && !physicalSheath(1500,1050,1500,true,true),
+          "child, scene, native-only and expired sheaths keep native movement ownership");
     check(!physicalDraw(1200,0,1200) && !physicalDraw(1200,1190,1180)
           && !physicalDraw(1200,800,1200) && !physicalDraw(1200,1050,1100),
           "nonphysical, misordered, expired requests and old launches cannot retain movement");
@@ -145,6 +182,11 @@ int main() {
     for (uint64_t at = 1300; at < 6000; at += 100) gdg::parNote(opening, &enemy, 77, at, 2);
     check(opening.at == 1200 && !gdg::parOpen(opening, &enemy, 6000, 4000, 2), "continuous duplicate contacts cannot extend opening forever");
     check(gdg::selfTestGate() && gdg::selfTestTelegraph() && gdg::selfTestVerdict(), "existing guard policies");
+    // 23 Nov: the after-defence rule in an enemy's wind-up - only its last third
+    check(combat_policy::windupOpen(1000,1000,900) && combat_policy::windupOpen(1599,1000,900), "wind-up: the first two thirds are open (0 .. 599 ms of 900)");
+    check(!combat_policy::windupOpen(1600,1000,900) && !combat_policy::windupOpen(1899,1000,900), "wind-up: the last third counts as defended (600 ms on)");
+    check(!combat_policy::windupOpen(1100,0,900) && !combat_policy::windupOpen(900,1000,900) && !combat_policy::windupOpen(1100,1000,0), "wind-up: no ask / a clock ahead / no length - not open");
+    check(combat_policy::windupOpen(1180,1000,281) && !combat_policy::windupOpen(1190,1000,281), "wind-up: a short attack (281 ms) is open for its first 187 ms only");
     std::printf("combat policy: %d failures\n", failures);
     return failures ? 1 : 0;
 }

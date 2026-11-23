@@ -259,6 +259,26 @@ static void solveArm(float *pose, const Arm &A, int side, const Target &T, float
 
 // ---------- 0.18.9 legs: stand tall while the game crouches into its sword stance (owner: "I don't want him to bend his knees") ----------
 struct Leg { int hip = -1, knee = -1, foot = -1; uint16_t sub[3][MAXSUB]; int nSub[3] = {0, 0, 0}; float thigh = 0, shin = 0; };
+// Authored chain on a positively identified rig. Do not infer the ankle from a
+// low helper: young Jin has 50 cm foot-direction helpers beneath both ankles.
+static bool legFromChain(const int16_t *par,int n,const float *pose,const int ids[3],Leg &out) {
+    out=Leg{};
+    if(!par || !pose || !ids || n<=0 || n>MAXJ || !parentsOk(par,n))return false;
+    for(int k=0;k<3;k++)if(ids[k]<0 || ids[k]>=n || !shownJ(pose,ids[k]))return false;
+    if(par[ids[1]]!=ids[0] || par[ids[2]]!=ids[1])return false;
+    Leg value;value.hip=ids[0];value.knee=ids[1];value.foot=ids[2];
+    for(int k=0;k<3;k++) {
+        value.nSub[k]=subtree(par,n,ids[k],value.sub[k],MAXSUB);
+        if(value.nSub[k]<=0)return false;
+    }
+    float length[2];
+    for(int k=0;k<2;k++) {
+        const float *a=P(pose,ids[k]),*b=P(pose,ids[k+1]);
+        const float d[3]={a[0]-b[0],a[1]-b[1],a[2]-b[2]};length[k]=len3f(d);
+        if(!std::isfinite(length[k]) || length[k]<=1e-4f)return false;
+    }
+    value.thigh=length[0];value.shin=length[1];out=value;return true;
+}
 // legs: the same chain search, low instead of high (the "shoulder" of a leg chain is the hip: 0.25..0.75 of the head height)
 static int findLegs(const int16_t *par, int n, const float *pose, float headZ, const uint8_t *skip, Leg legs[2], char *why, int whyN) {
     static int ce[MAXJ], cs[MAXJ];

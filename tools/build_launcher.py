@@ -25,6 +25,10 @@ if args.cheeky_runtime:
     if digest != '29e3a9e733cde730290d3056bc05fd6fe21e53965cd75e81476ec2c9dcc9d39c':
         parser.error('--cheeky-runtime does not match the verified patched runtime')
 src = root / 'launcher'
+import re
+expected_defaults = re.search(r'kOwnerDefaultsSha = "([a-f0-9]{64})"', (src / 'src/services.h').read_text())
+if not expected_defaults or hashlib.sha256((src / 'ui/defaults/owner-defaults.ini').read_bytes()).hexdigest() != expected_defaults.group(1):
+    parser.error('Owner defaults do not match their declared checksum; preserve the original bytes before packaging.')
 out = args.output.resolve()
 obj = root / 'build/launcher-native'
 out.mkdir(parents=True, exist_ok=True)
@@ -64,6 +68,9 @@ shutil.copy2(loader, out / loader.name)
 shutil.copy2(src / 'third_party/webview2/LICENSE.txt', out / 'WebView2-LICENSE.txt')
 shutil.copy2(src / 'third_party/miniz/LICENSE', out / 'miniz-LICENSE.txt')
 shutil.copy2(src / 'third_party/openxr/LICENSE.txt', out / 'OpenXR-LICENSE.txt')
+# The embedded mod statically links MinHook and ships the Khronos loader/fonts.
+# Keep their distribution notices with the single-executable package too.
+shutil.copytree(root / 'mod/licenses', out / 'mod-licenses', dirs_exist_ok=True)
 ui = out / 'ui/launcher'
 ui.mkdir(parents=True, exist_ok=True)
 for name in ('index.html', 'app.js', 'native.js', 'launcher.css', 'theme.css', 'catalog.js', 'crash-report.js'):
@@ -124,9 +131,9 @@ if args.tests:
     tests = Path(tempfile.mkdtemp(prefix='tests-', dir=obj))
     shutil.copytree(ui / 'defaults', tests / 'ui/launcher/defaults')
     run(sys.executable, 'tests/make_test_zips.py', tests / 'zips')
-    for name in ('ini_test', 'svc_test', 'gamegfx_test', 'companions_test', 'update_test', 'report_test'):
+    for name in ('ini_test', 'svc_test', 'gamegfx_test', 'companions_test', 'update_test', 'update_order_test', 'report_test'):
         exe = tests / (name + '.exe')
-        unicode = [] if name == 'ini_test' else ['-municode']
+        unicode = [] if name in ('ini_test', 'update_order_test') else ['-municode']
         run(cxx, *common, '-DGOTVR_TEST_STATE', *unicode, f'tests/{name}.cpp', *objects, '-o', exe, *libs)
         run(*runner, exe)
 print(f'Launcher built at {out}; not installed or launched.')

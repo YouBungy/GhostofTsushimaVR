@@ -1,4 +1,4 @@
-// Read-only, bounded native-stereo VC tiled-record diagnostics. "LIGHT TILES"
+// Scoped main-view light-plane correction and read-only VC diagnostics. "LIGHT TILES"
 // is the historical log label, NOT a verified classification as local lamps.
 // Archived 0x218-stride consumers include projected material/normal-map data;
 // full-record hashes include unused fields. Neither equal counts nor unequal
@@ -10,9 +10,28 @@
 namespace lightTileScan {
 // Actual SLightParams producer: 57F6A0 writes the plane descriptors at
 // +48/+58 consumed by tiled-light shader 14a916b24c29. This is separate
-// from the historical VC census below. Observe only; never alter culling.
+// from the historical VC census below. Only its nested plane builder is repaired.
 using LightParams = u8 *(*)(u8 *,u8 *);
 static LightParams nativeParams=nullptr;
+static std::atomic<int> repairPlanes{1};
+static thread_local u8 *planeCamera=nullptr;
+using PlaneGrid=void (*)(u8 *,const int *,int,int *,int,float *,int,float *,int *,int *);
+static PlaneGrid nativePlanes=nullptr;
+static void hPlaneGrid(u8 *cam,const int *viewport,int tile,int *rect,
+                      int xc,float *x,int yc,float *y,int *nx,int *ny) {
+    nativePlanes(cam,viewport,tile,rect,xc,x,yc,y,nx,ny);
+    // 57F6A0 calls synchronously with mapped upload buffers. No other caller,
+    // shadow camera, flat render, or alternate-frame mode owns this scope.
+    if(!planeCamera||planeCamera!=cam||!repairPlanes.load()||tile!=16||
+       !cam||!readable(cam,0x6B4)||!rect||!readable(rect,16)||!x||!y) return;
+    const int64_t width=int64_t(rect[2])-rect[0],height=int64_t(rect[3])-rect[1];
+    if(width<=0||height<=0||width>8192||height>8192) return;
+    const int tx=int((width+15)/16),ty=int((height+15)/16);
+    if(xc<=tx||yc<=ty||!readable(x,size_t(tx+1)*16)||!readable(y,size_t(ty+1)*16)) return;
+    const bool fixed=light_tile_planes::grid((const float *)(cam+0x430),(const float *)(cam+0x6A4),tx,ty,xc,x,yc,y);
+    static std::atomic<unsigned> samples{0};
+    if(samples.fetch_add(1)<4) logf("LIGHT PLANES: eye %d tiles %d/%d applied %d",g_zPhase.load(),tx,ty,fixed);
+}
 static std::atomic<u64> paramsUntil{0};
 static u64 paramsSeen=0,paramsNext=0;static unsigned paramsPairs=0;
 static u32 paramsFrame=0;static u8 *paramsLeft=nullptr;
@@ -49,7 +68,11 @@ static void hLightDispatch(u8 *owner,u8 *cam,u8 *ctx) {
          *(u8 *)(g_base+0x1CC1029),*(u32 *)(ctx+0x2A0C),before,block,general);
 }
 static u8 *hLightParams(u8 *cam,u8 *ctx) {
-    u8 *out=nativeParams(cam,ctx);
+    u8 *out;
+    { struct Scope { u8 *old; explicit Scope(u8 *c):old(planeCamera){planeCamera=c;} ~Scope(){planeCamera=old;} } scope(
+        g_cfg.xr==4&&g_zPhase.load()>=0&&!g_afw.load()&&!g_flatRender.load()&&
+        cam==*(u8 **)(g_base+RVA_CAMA)?cam:nullptr);
+      out=nativeParams(cam,ctx); }
     const u64 end=paramsUntil.load(),now=GetTickCount64();
     if(end!=paramsSeen){paramsSeen=end;paramsNext=0;paramsPairs=0;paramsPending=false;}
     const int eye=g_zPhase.load();
@@ -81,7 +104,10 @@ static u8 *hLightParams(u8 *cam,u8 *ctx) {
 static void installParams(){
     const Sig s={"tiled light parameter producer",0x57F6A0,"48 8B C4 48 89 58 18 48 89 68 20 56 57 41 54 41 56 41 57 48 81 EC 40 01 00 00"};
     const auto status=checkSig(s)?MH_CreateHook(g_base+s.rva,(void *)hLightParams,(void **)&nativeParams):MH_ERROR_NOT_EXECUTABLE;
-    logf("LIGHT PARAMS: read-only producer probe %s",MH_StatusToString(status));
+    logf("LIGHT PARAMS: scoped producer hook %s",MH_StatusToString(status));
+    const Sig planes={"tiled light plane builder",0x57FCD0,"4C 8B DC 56 57 41 54 48 81 EC 00 01 00 00"};
+    const auto planeStatus=status==MH_OK&&checkSig(planes)?MH_CreateHook(g_base+planes.rva,(void *)hPlaneGrid,(void **)&nativePlanes):MH_ERROR_NOT_EXECUTABLE;
+    logf("LIGHT PLANES: scoped native-stereo correction %s",MH_StatusToString(planeStatus));
     const Sig dispatch={"tiled light dispatch",0x580460,"40 53 55 56 57 41 54 41 56 41 57 48 81 EC 80 00 00 00"};
     const auto dispatchStatus=checkSig(dispatch)?MH_CreateHook(g_base+dispatch.rva,(void *)hLightDispatch,(void **)&nativeDispatch):MH_ERROR_NOT_EXECUTABLE;
     logf("LIGHT DISPATCH: bounded consumer/queue probe %s",MH_StatusToString(dispatchStatus));

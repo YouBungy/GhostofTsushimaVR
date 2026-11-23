@@ -12,8 +12,8 @@
 // view is turned by the shortest way onto Jin's facing (the wall, the swing, the hole) if your head looks more than faceDeg away from it. Your head
 // stays free afterwards; nothing is re-aimed; leaving the mode cancels a turn under way.
 namespace traversal {
-enum Kind { None = 0, Climb = 1, Grapple = 2, Crawl = 3 };
-inline const char *name(Kind k) { return k == Climb ? "climb" : k == Grapple ? "grapple" : k == Crawl ? "crawlspace" : "none"; }
+enum Kind { None = 0, Climb = 1, Grapple = 2, Crawl = 3, Ladder = 4 };
+inline const char *name(Kind k) { return k == Climb ? "climb" : k == Grapple ? "grapple" : k == Crawl ? "crawlspace" : k == Ladder ? "ladder" : "none"; }
 inline Kind classify(int mode, bool handAboveHead, Kind before) {
     if (mode == 18 || mode == 12) return Grapple;
     if (mode == 7) return Crawl;
@@ -22,6 +22,7 @@ inline Kind classify(int mode, bool handAboveHead, Kind before) {
     return None; }
 inline float wrap180(float a) { if (!std::isfinite(a)) return 0.0f; a = std::fmod(a, 360.0f); if (a > 180.0f) a -= 360.0f; if (a < -180.0f) a += 360.0f; return a; }
 struct State {
+    float ladderSecPer180 = 0.25f, ladderSettle = 0.05f;   /* 23 Nov ladder_turn_ms_per_180 (250) */
     Kind kind = None; bool pending = false, turning = false; float settle = 0, lastYaw = 0, remaining = 0, elapsed = 0, lastK = 0, duration = 0.65f, turned = 0; uint64_t since = 0; uint32_t entries = 0, turns = 0;
     // one game tick. Returns the degrees to add to the view's turn this tick (0 = nothing).
     float step(uint64_t now, Kind k, float jinYawDeg, bool headOk, float headYawDeg, float dt, float faceDeg) {
@@ -31,9 +32,15 @@ struct State {
         if (pending) {
             const float rate = dt > 0.0f ? std::fabs(wrap180(jinYawDeg - lastYaw)) / dt : 0.0f; lastYaw = jinYawDeg;
             settle = rate < 40.0f ? settle + dt : 0.0f;
-            if (settle >= 0.12f || now - since >= 600) { pending = false;
+            // 23 Nov (owner: "Turning for ladders still takes too long"; his run: 178 deg began 0.2 s after the grab and ran 0.74 s - of a 1.5 s climb):
+            // on a ladder the turn begins once Jin's facing has been still for 0.05 s (0.25 s after the grab at the latest) and runs 0.25 s per 180 deg
+            // (0.12 s at least). Climbing, grappling and crawlspaces as before.
+            if (kind == Ladder ? (settle >= ladderSettle || now - since >= 250) : (settle >= 0.12f || now - since >= 600)) { pending = false;
                 const float d = headOk ? wrap180(jinYawDeg - headYawDeg) : 0.0f;
-                if (headOk && std::fabs(d) >= faceDeg) { remaining = d; duration = std::fmax(0.65f, std::fabs(d) * 1.5f / 120.0f); elapsed = 0; lastK = 0; turning = true; turns++; } } }
+                // Ladders need a prompt single entry turn (the old 163-degree
+                // entry took 2.03 s). Retain the eased curve and settling check;
+                // climbing, grappling and crawlspace timing remain unchanged.
+                if (headOk && std::fabs(d) >= faceDeg) { remaining = d; duration = kind == Ladder ? std::fmax(0.12f, std::fabs(d) * ladderSecPer180 / 180.0f) : std::fmax(0.65f, std::fabs(d) * 1.5f / 120.0f); elapsed = 0; lastK = 0; turning = true; turns++; } } }
         if (!turning) return 0.0f;
         elapsed = std::fmin(duration, elapsed + dt); const float t = elapsed / duration, s = t * t * (3.0f - 2.0f * t);
         const float delta = remaining * (s - lastK); lastK = s; if (t >= 1.0f) turning = false; turned += delta; return delta; }

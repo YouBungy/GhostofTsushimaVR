@@ -3,6 +3,12 @@
 #include <cmath>
 #include <cstdint>
 namespace combat_policy {
+// 23 Nov (owner: "Dont totally get rid of it but shorten it by 2/3rds of that windup time"): the game asks about an enemy's attack from the start of
+// its wind-up; until its blow really reaches the blade nothing has been defended. firstAsk = the game's first ask about this attack, windupMs = how long
+// that attack takes from the first ask to the blow (learned; a default until then). true = still in the first two thirds: a touch is NOT dropped for
+// "having defended". The last third, and everything from the blow on, is the after-defence rule's as before.
+inline bool windupOpen(unsigned long long now, unsigned long long firstAsk, unsigned windupMs) {
+    return firstAsk && now >= firstAsk && windupMs && (now - firstAsk) * 3 < (unsigned long long)windupMs * 2; }
 using Time = uint64_t;
 // A failed parry may degrade to a block only for this contact's verified
 // normal attack. A cached classification from an earlier attack is insufficient.
@@ -26,6 +32,25 @@ inline bool defendedTouch(Time now, Time first, Time last, int outcome,
         (now - first < ordinaryMs || now - last < ordinaryMs ||
          (recent(now, last, 600) && swingBegan <= first));
 }
+// Ordinary enemies: a wind-up estimate may open a NEW offensive stroke, never
+// the stroke already used to defend. Native outcome queries can precede impact;
+// require the actual wind-up phase at the caller, not an elapsed-time guess.
+// A parry's trailing queries cannot extend the short unconditional window, but
+// a stumbling enemy still cannot take damage from the original defensive stroke.
+// Perfect parries and the child's physical-defense clock keep their own rules.
+inline bool adultDefendedTouch(Time now, Time first, Time last, int outcome,
+                              Time swingBegan, Time swingRecognized, Time ordinaryMs,
+                              Time perfectMs, Time stumbleMs, bool earlyWindup) {
+    if (!first || !last || now < first || now < last) return false;
+    if (outcome == 11)
+        return defendedTouch(now,first,last,outcome,swingBegan,swingRecognized,ordinaryMs,perfectMs);
+    const bool fresh = swingBegan > first && swingRecognized >= swingBegan &&
+                       recent(now,swingRecognized,500);
+    if (earlyWindup && fresh) return false;
+    if (outcome == 10)
+        return now-first < ordinaryMs || (recent(now,first,stumbleMs) && !fresh);
+    return defendedTouch(now,first,last,outcome,swingBegan,swingRecognized,ordinaryMs,perfectMs);
+}
 inline bool otherThreat(bool other, bool hostile, bool alive, int phase, float distanceCm, float heightCm) {
     // Until an attack-target field is proven, conservatively treat a nearby hostile wind-up as a threat.
     return other && hostile && alive && (phase == 1 || phase == 2) &&
@@ -44,6 +69,11 @@ inline bool movingPhysicalDraw(Time now, Time request, Time launch, Time stickAt
 // for a draw that begins at rest. The consumer still validates each input.
 inline bool physicalDraw(Time now, Time request, Time launch) {
     return recent(now,request,400) && launch>=request && recent(now,launch,100);
+}
+inline bool physicalSheath(Time now, Time request, Time launch, bool adult, bool gameplay) {
+    // Only the owner's physical put-away may retain movement. Native scene,
+    // traversal and training actions must retain their normal ownership.
+    return adult && gameplay && physicalDraw(now,request,launch);
 }
 inline bool walkingMotionState(int state) {
     // Native idle (1) owns the same movement controller before a stationary draw.

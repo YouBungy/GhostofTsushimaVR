@@ -21,6 +21,36 @@ Do not confuse scripted boss binds with the existing physical blade-contact
 `clashNow` logic. Outcome code 6 (“Bound”) is still a hypothesis, not an accepted
 detector and not a reason to inject attacks or relinquish controller ownership.
 
+## Native heavy-thrust records
+
+The flat observer also supports `debug_heavy_stab_capture=1`. This read-only
+setting defaults off and exists only in the observer build. It writes a unique
+`native-strikes-<process>-<time>.jsonl` in the observer profile. No diagnostic
+hotkeys are needed. It captures native attack records, owned copies of their
+definitions and tags, the composed hit message, target health before/after, and
+the active hero actions at hit entry. File output runs on the worker; native
+callbacks only copy into a bounded queue. Drops and ambiguous compositions are
+reported explicitly. The five existing saved attack templates stay locked.
+
+The required comparison is one landed plain heavy and two landed Stone Piercing
+Strikes on a living enemy. A missed swing, a guard, or an animation played with
+no enemy cannot establish the native damaging-thrust record. This protocol does
+not authorize changing the player's settings or starting a game.
+
+```text
+python tools/analyze_native_strikes.py <native-strikes-file.jsonl>
+```
+
+The analyzer checks payload sizes and identity, health loss, composition, action
+ownership and dropped events. It returns success only with a repeated thrust
+payload distinguishable from a plain-heavy control. This means the capture is
+complete for review; it does not prove native replay or headset acceptance.
+`tools/native_strike_capture_test.cpp` exercises the actual recorder with private
+memory fixtures, including nested calls, action stop during delivery and overflow.
+`tools/analyze_native_strikes_test.py` tests evidence rejection. The gesture core
+in `heavy_thrust.h` is separately tested but is not yet connected to gameplay:
+delivery requires the captured native thrust record first.
+
 ## Build and offline review
 
 From this checkout, with a local llvm-mingw toolchain:

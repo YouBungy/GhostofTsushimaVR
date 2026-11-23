@@ -1,5 +1,6 @@
 #include "../mod/src/camera_height.h"
 #include "../mod/src/world_scale.h"
+#include "../mod/src/locomotion_action.h"
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
@@ -20,6 +21,35 @@ static float runAt(int hz) {
     return s.lift(140);
 }
 int main() {
+    {   // The adult wounded-idle lift must not become child avatar height.
+        IdleLift idle;float adult=0;
+        for(uint64_t t=1;t<4000;t+=14)adult=idle.step(1,t,true,true,1,0,158);
+        require(adult>9.9f,"adult idle correction changed");
+        require(idle.step(2,4000,false,true,1,0,138)==0,"adult lift leaked into child entry");
+        for(uint64_t t=4014;t<8000;t+=14)
+            require(idle.step(2,t,false,true,1,0,138)==0,"child standing was lifted toward adult height");
+        require(idle.step(3,8000,true,true,1,0,169)==0,"child exit changed normal adult height");
+        State run;Config cfg;run.observe(0,1,0,138,138,Motion::Standing,cfg);
+        for(int f=1;f<200;f++)run.observe(f,1,1.f/72,120,120,Motion::Running,cfg);
+        require(std::fabs(120+run.lift(120)-132)<.01f,"child run drop used an adult reference");
+        run={};run.observe(201,1,0,169,169,Motion::Standing,cfg);
+        require(run.referenceCm==169 && run.lift(169)==0,"adult rig retained child run policy");
+    }
+    {   // Recorded prologue crouch: action begins upright, then remains low
+        // while stationary. It must follow the same height at rest and moving.
+        Config c; State still,moving; const float dt=1.f/72;
+        still.observe(0,1,0,168,168,Motion::Standing,c);
+        moving.observe(0,1,0,168,168,Motion::Standing,c);
+        for(int f=1;f<=360;f++) {
+            const float h=f<72?168.f-68.f*f/72:100.f;
+            auto motion=[&](float speed){return locomotion_action::woundedIdleDip(
+                0xE4491EA6552F722Full,1,speed,h,168)?Motion::Defense:Motion::Unknown;};
+            still.observe(f,1,dt,h,h,motion(0),c);
+            moving.observe(f,1,dt,h,h,motion(1),c);
+            require(std::fabs(still.lift(h))<.001f,"stationary prologue crouch held at standing height");
+            require(std::fabs(still.lift(h)-moving.lift(h))<.001f,"crouch height depends on movement");
+        }
+    }
     { // Owner's half-drop setting: keep the established filter and bob policy.
         for(int hz:{58,72,90,120}) {
             State s;Config c;c.runScale=.5f;
@@ -326,6 +356,18 @@ int main() {
         // a new epoch (a load) inside a hold: nothing carried over
         State ep; f=0; for(;f<80;++f)ep.observe(f,1,f?dt:0,158,158,Motion::Unknown,cfg); for(int i=0;i<20;++i,++f)ep.observe(f,1,dt,140,140,Motion::Defense,cfg);
         require(ep.lift(140,f-1,2,cfg)==0,"another epoch reused the parry hold"); ep.observe(0,2,0,140,140,Motion::Unknown,cfg); require(ep.lift(140)==0,"the hold survived a new epoch");
+    }
+    {   // Audit 22 Nov, the owner's 14:53 run: loaded into a cutscene, then the frozen lesson, then a run - Jin was never read as standing, the
+        // reference stayed 0 and the run's whole drop went into the view. The adult's authored 169 cm stands in until a real stand is seen.
+        Config cfg; const float dt=1.f/90; const float seed=169;
+        State none; int f=0; for(;f<90;++f)none.observe(f,1,f?dt:0,169,169,Motion::Unknown,cfg); for(int i=0;i<200;++i,++f)none.observe(f,1,dt,147,147,Motion::Running,cfg);
+        require(none.lift(147)==0 && !none.haveReference,"negative control: the failing run is not reproduced (no reference, no lift)");
+        State s; f=0; for(;f<90;++f)s.observe(f,1,f?dt:0,169,169,Motion::Unknown,cfg,&seed); require(s.lift(169)==0,"the stand-in lifted a still view");
+        float previous=0; for(int i=0;i<200;++i,++f){ const float cm=169-22*std::fmin(1.f,i/30.f); s.observe(f,1,dt,cm,cm,Motion::Running,cfg,&seed);
+            const float now=cm+s.lift(cm); if(i)require(std::fabs(now-previous)<1.5f,"the stand-in stepped the view on entering the run"); previous=now; }
+        require(std::fabs(s.lift(147)-(169-147)*2.f/3.f)<.5f,"run with the stand-in reference: the drop is not one third");
+        Reference ref; ref.bind(100,100); for(int i=0;i<900;++i,++f){ s.observe(f,1,dt,163,163,Motion::Standing,cfg,&seed); if(s.haveReference)ref.remember(s.referenceCm,Motion::Standing); }
+        require(ref.get() && std::fabs(*ref.get()-163)<1.f,"a real stand did not replace the stand-in reference");
     }
     std::puts("PASS: animation height ratio, repeated reads, cadence, reference ownership, roll, exit and resets; mean drop 1/3 with the bob kept at 58-120 Hz; no overshoot on the sword-held sprint trace; eased run entry; stale observations fade; the eye level kept through a block / parry reaction");
 }

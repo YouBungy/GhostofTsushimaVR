@@ -10,6 +10,7 @@ static std::string get(const std::wstring &p) { std::string d; win::readFile(p, 
 static json::Value J(const std::string &t) { json::Value v; if (!json::parse(t, v)) printf("bad json: %s\n", t.c_str()); return v; }
 
 int wmain(int argc, wchar_t **argv) {
+    setvbuf(stdout,nullptr,_IONBF,0);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     std::wstring root = win::exeDir();
     std::wstring game = win::join(root, L"fakegame\\Ghost of Tsushima DIRECTOR'S CUT");

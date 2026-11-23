@@ -1,27 +1,43 @@
 #pragma once
 #include "render_config.h"
 #include "render_policy.h"
+#include "ofxr_profile.h"
+#include "ofxr_history_restart.h"
 #include "third_party/ofxr/provider_api.hpp"
 namespace render_bridge {
 static render_config::Settings cfg;
 static const char *layerName = "XR_APILAYER_OFXRBridge";
 static bool requested = false, active = false;
+static ofxr_profile::Result multiplierProfile;
+static int configuredMultiplier=0; // 0 unknown; configured request, not a delivery receipt
 static decltype(&OFXR_GetControlSnapshotV2) getControl;
 static decltype(&OFXR_RequestControlV2) setControl;
 static decltype(&OFXR_PublishDlssGuidesV2) publish;
 static decltype(&OFXR_RetireDlssGuideStreamV2) retire;
 static decltype(&OFXR_GetDlssGuideStatisticsV2) statistics;
 static uint32_t previousFrame[2] = {};
-static uint64_t accepted = 0, rejected = 0, gapResets = 0;
+static uint64_t previousCut[2] = {};
+static ofxr_history_restart::State historyRestart;
+static uint64_t accepted = 0, rejected = 0, gapResets = 0, cutResets = 0;
+// Preserve real guide discontinuities. The earlier ofxr_gap_bridge shortcut
+// suppressed a reset without composing motion across the omitted render. Early
+// projection-space priming now repairs the recovery path instead. Legacy INI
+// text is left untouched, but no longer authorizes mismatched endpoints.
+static uint32_t offHoldMs = 1500; static uint64_t offHoldSince = 0, offHoldKept = 0, offHoldExpired = 0; static bool everAllowed = false;   // 22 Nov ofxr_off_hold_ms (render_policy::fgKeepOn)
 static bool file(const wchar_t *path) { const DWORD a = GetFileAttributesW(path); return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY); }
 static bool runtime(const wchar_t *dir) {
     wchar_t ini[MAX_PATH], value[MAX_PATH] = {}; swprintf(ini, MAX_PATH, L"%ls\\gotvr.ini", dir); cfg.read(ini);
-    {   // the multiplier OFXR itself will run: its per-app profile for this host, else its profile folder's own file (the launcher writes both)
-        wchar_t p[MAX_PATH]; int t = -1; swprintf(p, MAX_PATH, L"%ls\\OFXR\\profiles\\Profiles\\GoTVRHost.exe.ini", dir); if (file(p)) t = (int)GetPrivateProfileIntW(L"ofxr", L"triple_frame_gen", -1, p);
-        if (t < 0) { swprintf(p, MAX_PATH, L"%ls\\OFXR\\profiles\\ofxr-bridge.ini", dir); if (file(p)) t = (int)GetPrivateProfileIntW(L"ofxr", L"triple_frame_gen", -1, p); }
-        cfg.ofxrTriple = t > 0;
-        if (cfg.frameGen == 1) logf("OFXR optical frame generation: OFXR's profile asks for %s -> backend %d is requested (%s; ofxr_optical_backend %d, ofxr_optical_3x_backend %d)", cfg.ofxrTriple ? "3x (two generated frames per real one)" : t == 0 ? "2x" : "2x (no triple_frame_gen found)",
-            cfg.ofxrTriple ? cfg.ofxrOptical3xBackend : cfg.ofxrOpticalBackend, (cfg.ofxrTriple ? cfg.ofxrOptical3xBackend : cfg.ofxrOpticalBackend) == 3 ? "NVIDIA optical flow, the route that can do 3x" : (cfg.ofxrTriple ? cfg.ofxrOptical3xBackend : cfg.ofxrOpticalBackend) == 0 ? "FidelityFX optical flow: 2x only" : (cfg.ofxrTriple ? cfg.ofxrOptical3xBackend : cfg.ofxrOpticalBackend) < 0 ? "left as OFXR has it" : "NVIDIA optical flow", cfg.ofxrOpticalBackend, cfg.ofxrOptical3xBackend); }
+    {
+        wchar_t app[MAX_PATH],global[MAX_PATH];
+        swprintf(app,MAX_PATH,L"%ls\\OFXR\\profiles\\Profiles\\GoTVRHost.exe.ini",dir);
+        swprintf(global,MAX_PATH,L"%ls\\OFXR\\profiles\\ofxr-bridge.ini",dir);
+        multiplierProfile=ofxr_profile::read(app,global);
+        cfg.ofxrTriple=multiplierProfile.triple;
+        configuredMultiplier=0;
+        if(cfg.frameGen)logf("OFXR startup multiplier: %s profile, generator %d backend %d, runtime factor %d triple %d, classification %s (startup settings only; provider V2 has no actual-factor query)",
+            multiplierProfile.app?"app":"global",multiplierProfile.generator,multiplierProfile.backend,
+            multiplierProfile.startup.runtime,int(cfg.ofxrTriple),multiplierProfile.startup.known?"known":"unknown");
+    }
     wchar_t selection[32]; GetPrivateProfileStringW(L"gotvr", L"vr_runtime", L"", selection, 32, ini);
     // Preserve the older explicit-manifest option only when the new selector is absent.
     if ((!selection[0] && cfg.runtimeJson[0]) || !_wcsicmp(cfg.runtime, L"custom")) {
@@ -43,6 +59,8 @@ static bool runtime(const wchar_t *dir) {
     logf("runtime: process-local selection %ls", value); return true;
 }
 static bool setup(const wchar_t *dir) {
+    { wchar_t gapIni[MAX_PATH]; swprintf(gapIni, MAX_PATH, L"%ls\\gotvr.ini", dir);
+      const int hold = GetPrivateProfileIntW(L"gotvr", L"ofxr_off_hold_ms", 1500, gapIni); offHoldMs = (uint32_t)(hold < 0 ? 0 : hold > 10000 ? 10000 : hold); }
     wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%ls\\OFXR\\XR_APILAYER_OFXRBridge.json", dir);
     requested = cfg.frameGen != 0;
     if (!requested) { SetEnvironmentVariableW(L"XRFG_DISABLE_OFXR_BRIDGE", L"1"); return true; }
@@ -85,33 +103,48 @@ static void bind() {
     if (!version || version() != 2 || !getControl || !setControl || !publish || !retire || !configure) {
         getControl = nullptr; publish = nullptr; logf("OFXR: incompatible provider API; FG unavailable"); return;
     }
-    configure(cfg.frameGen == 2 ? 1 : 0);
+    configure(cfg.guided() ? 1 : 0);
     logf("OFXR: provider API v2 bound; waiting for native stereo frames (mode %d)", cfg.frameGen);
 }
 static void control(bool native, bool afw, bool flat, bool fresh) {
     const bool allow = render_policy::nativeFg(requested, native, afw, flat, fresh);
-    if (!getControl || !setControl) { active = false; return; }
-    OFXR_ControlSnapshotV2 state{}; if (!getControl(&state)) { active = false; return; }
-    auto want = state.desired; want.enabled = allow ? 1 : 0;
-    want.frame_generation = cfg.frameGen == 2 ? 2 : 0;
-    want.motion_vectors = cfg.frameGen == 2 ? 1 : 0;
+    if (!getControl || !setControl) { active = false; configuredMultiplier=0; return; }
+    OFXR_ControlSnapshotV2 state{}; if (!getControl(&state)) { active = false; configuredMultiplier=0; return; }
+    // 22 Nov: a short break (a cutscene's edge, a one-frame flat picture, a late game frame) does not switch the generator off and on (fgKeepOn)
+    const uint64_t holdNow = GetTickCount64(), holdWas = offHoldSince;
+    static bool holdExpired = false;
+    if (allow) everAllowed = true;   // a generator left on by an earlier session is not "held" at start-up: off at once, as before
+    const bool keepOn = render_policy::fgKeepOn(offHoldSince, allow, requested && !afw && everAllowed, state.desired.enabled != 0, holdNow, offHoldMs);
+    if (allow) { if (holdWas && !holdExpired) { ++offHoldKept; if (offHoldKept <= 12 || offHoldKept % 50 == 0) logf("OFXR: the generator was kept through a %llu ms break - not switched off and on (%llu kept, %llu breaks outlasted the %u ms; ofxr_off_hold_ms)", (unsigned long long)(holdNow - holdWas), (unsigned long long)offHoldKept, (unsigned long long)offHoldExpired, offHoldMs); }
+        holdExpired = false; }
+    else if (holdWas && !keepOn && !holdExpired) { holdExpired = true; ++offHoldExpired; }
+    auto want = state.desired; want.enabled = keepOn ? 1 : 0;
+    want.frame_generation = render_policy::bridgeGenerator(cfg.frameGen);
+    want.motion_vectors = cfg.guided() ? 1 : 0;
+    if (cfg.frameGen == 3) want.backend = 0; // Full FidelityFX FI, not the image-only OF compositor.
     if (cfg.frameGen == 2 && cfg.ofxrBackend >= 0) want.backend = cfg.ofxrBackend;
-    if (cfg.frameGen == 1) { const int b = cfg.ofxrTriple ? cfg.ofxrOptical3xBackend : cfg.ofxrOpticalBackend; if (b >= 0) want.backend = b; }   // optical: the backend that fits the multiplier (3x needs OFXR's backend 3)
+    if (cfg.frameGen == 1) { const int b = cfg.ofxrTriple ? cfg.ofxrOptical3xBackend : cfg.ofxrOpticalBackend; if (b >= 0) want.backend = b; } // preserve the configured legacy Djules selection
     if (want.enabled != state.desired.enabled || want.frame_generation != state.desired.frame_generation || want.motion_vectors != state.desired.motion_vectors || want.backend != state.desired.backend) {
         static int told = 0;
         if (told < 8) { ++told; logf("OFXR request: enabled %d->%d, generator %d->%d, guides %d->%d, backend %d->%d (preset %d scale %d; OFXR revision %llu, sessions %u, providers %u)",
             state.desired.enabled, want.enabled, state.desired.frame_generation, want.frame_generation, state.desired.motion_vectors, want.motion_vectors,
             state.desired.backend, want.backend, want.preset, want.scale, (unsigned long long)state.revision, state.sessions, state.providers); }
-        if (!setControl(&want)) { active = false; logf("OFXR: mode request refused"); return; }
+        if (!setControl(&want)) { active = false; configuredMultiplier=0; logf("OFXR: mode request refused"); return; }
     }
-    if (active != allow) { previousFrame[0] = previousFrame[1] = 0;
-        logf("OFXR: frame generation %s (native %d AFW %d flat %d fresh %d)", allow ? "allowed" : "disabled", native, afw, flat, fresh); }
+    // V2 changes generator/backend while preserving the embedded runtime
+    // multiplier. Resolve backend=-1 through the actual desired request above.
+    const int factor=ofxr_multiplier::requested(multiplierProfile.startup,want.frame_generation,want.backend);
+    if(factor!=configuredMultiplier)logf("OFXR configured factor: %d -> %d (0 unknown), provider generator %d backend %d; not proof of delivered multiplier",configuredMultiplier,factor,want.frame_generation,want.backend);
+    configuredMultiplier=factor;
+    if (active != allow) { previousFrame[0] = previousFrame[1] = 0; historyRestart.clearInputs();
+        logf("OFXR: frame generation %s (native %d AFW %d flat %d fresh %d)%s", allow ? "allowed" : "disabled", native, afw, flat, fresh, !allow && keepOn ? " - the generator itself is kept for a short break (ofxr_off_hold_ms)" : ""); }
     active = allow;
     static uint64_t lastStats = 0; const uint64_t now = GetTickCount64();
     if (active && statistics && now - lastStats > 10000) {
         lastStats = now; OFXR_DlssGuideStatisticsV2 s{};
         if (statistics(&s)) { static uint64_t usedBefore = 0, publishedBefore = 0;
-            // 'used' rises only when OFXR's generator made a frame pair from a guide pair: none in 10 s = no generated frames.
+            // 'used' counts accepted guide pairs, including SDK reset copies.
+            // It does not prove distinct interpolated pixels or display rate.
             const uint64_t du = s.used >= usedBefore ? s.used - usedBefore : s.used, dp = s.published >= publishedBefore ? s.published - publishedBefore : s.published;
             usedBefore = s.used; publishedBefore = s.published;
             logf("OFXR guide status: published %llu matched %llu used %llu stale %llu failures %llu status %u; ready %u errors %u last %d | last 10 s: published %llu, used %llu%s; backend %d generator %d",
@@ -126,17 +159,25 @@ static void control(bool native, bool afw, bool flat, bool fresh) {
         }
     }
 }
+// 22 Nov: the host is closing - the generator is asked off now, whatever break it was being kept through (the provider keeps its last request)
+static void off() {
+    offHoldSince = 0; everAllowed = false; if (!getControl || !setControl) return;
+    OFXR_ControlSnapshotV2 state{}; if (!getControl(&state) || !state.desired.enabled) return;
+    auto want = state.desired; want.enabled = 0; const bool ok = setControl(&want) != 0; active = false; logf("OFXR: generator asked off at shutdown (%s)", ok ? "accepted" : "refused");
+}
 static void reset() {
     if (retire) { retire(0x475456520001ull); retire(0x475456520002ull); }
     previousFrame[0] = previousFrame[1] = 0;
+    historyRestart.clearInputs();
 }
 static void guides(int eye, ID3D12Resource *output, ID3D12Resource *motion, ID3D12Resource *depth,
                    ID3D12CommandQueue *queue, ID3D12GraphicsCommandList *list, uint32_t width, uint32_t height,
                    uint32_t frame, uint32_t depthFrame, uint32_t motionFrame, uint32_t mw, uint32_t mh,
-                   uint32_t dw, uint32_t dh, float nearM, float deltaMs) {
-    if (!active || cfg.frameGen != 2 || !publish || eye < 0 || eye > 1 || !motion || !depth || !output ||
+                   uint32_t dw, uint32_t dh, float nearM, float deltaMs, float jitterX, float jitterY, uint64_t cutSerial) {
+    if (!active || !cfg.guided() || !publish || eye < 0 || eye > 1 || !motion || !depth || !output ||
         !render_policy::guidesMatch(frame, depthFrame, motionFrame, mw, mh, deltaMs) || !dw || !dh ||
-        !std::isfinite(nearM) || nearM <= 0 || previousFrame[eye] == frame) return;
+        !std::isfinite(nearM) || nearM <= 0 || previousFrame[eye] == frame ||
+        !std::isfinite(jitterX) || !std::isfinite(jitterY) || std::fabs(jitterX)>2 || std::fabs(jitterY)>2) return;
     OFXR_DlssGuidePublicationV2 p{};
     p.stream = 0x475456520001ull + eye; p.output = output; p.motion_vectors = motion; p.depth = depth;
     p.producer_queue = queue; p.producer_command_list = list;
@@ -144,16 +185,28 @@ static void guides(int eye, ID3D12Resource *output, ID3D12Resource *motion, ID3D
     p.depth_width = dw; p.depth_height = dh;
     // GoT AA_Velocity: this-minus-previous UV, y down. NGX: previous-minus-current pixels.
     p.scale_x = -(float)mw; p.scale_y = -(float)mh; p.jittered = 0;
+    // Motion vectors are unjittered; the copied raster depth is not. Both
+    // native DLSS-G and full FidelityFX FI consume this depth-grid offset.
+    p.jitter_x = jitterX; p.jitter_y = jitterY;
     p.resource_state = D3D12_RESOURCE_STATE_COMMON; p.depth_resource_state = D3D12_RESOURCE_STATE_COMMON;
     // OFXR native DLSSG validates far > near even for an infinite projection.
     // depth_infinite retains the game projection; zero far fails native validation.
     p.camera_near = nearM; p.camera_far = fmaxf(1000.0f, nearM * 2.0f); p.depth_inverted = 1; p.depth_infinite = 1;
-    p.frame_time_delta_ms = deltaMs; p.reset = previousFrame[eye] == 0 || frame - previousFrame[eye] != 2;
+    p.frame_time_delta_ms = deltaMs; p.reset = render_policy::guideHistoryReset(previousFrame[eye], frame, previousCut[eye] == cutSerial);
     if (p.reset && previousFrame[eye] && frame-previousFrame[eye] != 2) {
         ++gapResets;
         if (gapResets <= 8 || gapResets % 100 == 0) logf("OFXR history gap: eye %d previous %u current %u; resets %llu",eye,previousFrame[eye],frame,(unsigned long long)gapResets);
     }
-    if (publish(&p)) { previousFrame[eye] = frame; accepted++; } else rejected++;
+    if (publish(&p)) {
+        if (previousFrame[eye] && previousCut[eye]!=cutSerial) {
+            ++cutResets;
+            if(cutResets<=8 || cutResets%100==0)
+                logf("OFXR native camera cut: eye %d frame %u serial %llu -> %llu; accepted cut resets %llu",
+                    eye,frame,(unsigned long long)previousCut[eye],(unsigned long long)cutSerial,(unsigned long long)cutResets);
+        }
+        previousFrame[eye] = frame; previousCut[eye] = cutSerial; accepted++;
+        historyRestart.published((unsigned)eye, frame, p.reset != 0);
+    } else rejected++;
     if ((accepted + rejected) <= 4 || (accepted + rejected) % 600 == 0)
         logf("OFXR guides: accepted %llu rejected %llu; eye %d frame %u (does not prove generated output)", (unsigned long long)accepted, (unsigned long long)rejected, eye, frame);
 }

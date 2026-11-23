@@ -2,3 +2,6 @@
 # The launcher verifies this profile byte for byte (SHA-256 in launcher/src/services.h): the same bytes on every checkout.
 launcher/ui/defaults/owner-defaults.ini text eol=crlf
 ui-kit/launcher/defaults/owner-defaults.ini text eol=crlf
+mod/gotvr.ini text eol=crlf
+# Unified diff context lines intentionally contain a single leading space.
+*.patch -whitespace

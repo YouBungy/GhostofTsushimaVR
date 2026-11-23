@@ -2,9 +2,11 @@
 #include <windows.h>
 #include <cwchar>
 #include <cstdlib>
+#include "render_policy.h"
 namespace render_config {
 struct Settings {
     int foveated = 1, frameGen = 0;
+    bool guided() const { return render_policy::guidedFrameGen(frameGen); }
     // OFXR's own settings code forces its backend to 0 whenever DLSS frame generation is selected (its V609 contract:
     // another backend also selects another presenter). A provider's request goes past that code, so the host asks for it.
     // -1 leaves OFXR's backend as its profile has it (the behaviour before 0.18.100).
@@ -19,7 +21,7 @@ struct Settings {
     void read(const wchar_t *ini) {
         foveated = GetPrivateProfileIntW(L"gotvr", L"foveated_dlss", 1, ini) != 0;
         frameGen = GetPrivateProfileIntW(L"gotvr", L"vr_frame_generation", 0, ini);
-        if (frameGen < 0 || frameGen > 2) frameGen = 0;
+        if (frameGen < 0 || frameGen > 3) frameGen = 0;
         ofxrBackend = (int)GetPrivateProfileIntW(L"gotvr", L"ofxr_dlssg_backend", 0, ini);
         if (ofxrBackend < -1 || ofxrBackend > 3) ofxrBackend = 0;
         ofxrOpticalBackend = (int)GetPrivateProfileIntW(L"gotvr", L"ofxr_optical_backend", 0, ini);

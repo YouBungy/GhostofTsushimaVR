@@ -31,6 +31,25 @@ constexpr float playerOffsetCm(float heightCm, float worldScale = 1.f) {
 }
 
 enum class Motion { Unknown, Standing, Running, Rolling, Recovery, Defense };
+// The wounded adult's upright-idle correction is not an avatar height scaler.
+// A new rig/incarnation drops its old correction immediately, including a child
+// loading into a standing action while the adult correction was fully applied.
+struct IdleLift {
+    uint64_t epoch=0,at=0;
+    float amount=0;
+    float step(uint64_t nextEpoch,uint64_t now,bool adult,bool standingOrDefense,
+               int mode,float speedMs,float eyeCm) {
+        if(epoch!=nextEpoch){*this={};epoch=nextEpoch;}
+        float want=0;
+        if(adult && standingOrDefense && mode==1 && speedMs<.3f &&
+           std::isfinite(eyeCm) && eyeCm>120.f && eyeCm<169.f)
+            want=std::fmin(10.f,169.f-eyeCm);
+        const float dt=at && now>=at?std::fmin(.1f,(now-at)*.001f):0.f;
+        at=now;
+        amount+=(want-amount)*(-std::expm1(-dt/.3f));
+        return amount>.05f?amount:0.f;
+    }
+};
 // Defense: the native reaction to a contact the player blocked or parried. The game's
 // block / parry animation dips Jin's head; the player defended with a real blade and did
 // not duck (owner, 2026-11-12: "parrying some attacks caused my height to drop (following

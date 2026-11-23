@@ -22,6 +22,9 @@ struct State {
         if (late || (!hold && dark)) { if (late && hold) timeouts++; phase = Idle; released = request; applied++; heldMs = (int)el; return 1; }
         return 0; }
     bool wantsBlack() const { return phase == Dark; }
+    bool expired(uint64_t now,int maxMs) const {
+        return wantsBlack() && (now<since || now-since>=uint64_t(maxMs>0?maxMs:0));
+    }
 };
 inline bool selfTest() {
     bool ok = true;

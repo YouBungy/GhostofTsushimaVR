@@ -7,6 +7,12 @@ enum Kind { None, Cutscene, Bamboo, Haiku, Clash };
 constexpr uint64_t haikuStart=0x36acf4b00df4fafcULL;
 constexpr uint64_t bambooStart=0xa79e8259d4035073ULL,bambooRound=0xa0f3b03604654264ULL;
 constexpr uint64_t clashHero=0xa9ab2a9dfdfa1978ULL,clashEnemy=0x2102e0d22d5dca56ULL;
+// 22 Nov (owner: "one of my sword clashes with Khotun got interrupted by my own attack - we cannot let this happen"; his log: Jin's action
+// f415045c2b3907dd ran from 655412062 - the bind with Khotun - and the mod delivered a blow 875 ms into it, before the pairing below had seen the
+// scene's membership; the clash that completed ten seconds later was recognised with that same action as its paired one). Jin's side of the
+// Khotun bind is a clash from the tick it is launched, like clashHero.
+constexpr uint64_t clashHeroKhan=0xf415045c2b3907ddULL;
+inline bool isClashHero(uint64_t id){return id==clashHero||id==clashHeroKhan;}
 struct Member {int key=0;uintptr_t actor=0;};
 struct Action {uintptr_t actor=0,object=0;uint64_t id=0;uint32_t frame=0;uint64_t time=0,serial=0;};
 struct Observation {uintptr_t hero=0,scene=0;bool valid=false,alive=false;Member members[8]{};int count=0;uintptr_t combatPartner=0;uint64_t time=0;bool standoff=false;};
@@ -17,7 +23,7 @@ struct State {
     void clearPair(){pairedHero={};pairedMember={};}
     void launch(uintptr_t actor,uintptr_t object,uint64_t id,uint32_t frame=0,uint64_t time=0) {
         if(!actor||!object)return;
-        if(actor==hero && id==clashHero){kind=None;held={};}
+        if(actor==hero && isClashHero(id)){kind=None;held={};}
         // Reused native object addresses must not inherit old ownership.
         for(auto &a:actions)if(a.object==object)a={};
         Action *slot=nullptr;
@@ -67,7 +73,7 @@ struct State {
         // Jin's recorded bind animation owns the body before membership is
         // published and through its recovery tail. Facing requires the paired
         // opponent's matching action, never an arbitrary nearby actor.
-        if(!o.scene&&!o.standoff&&has(hero,clashHero)) {
+        if(!o.scene&&!o.standoff&&(has(hero,clashHero)||has(hero,clashHeroKhan))) {
             kind=Clash;held=priorClash;
             if(o.count==1&&has(o.members[0].actor,clashEnemy))held=o.members[0];
             return kind;

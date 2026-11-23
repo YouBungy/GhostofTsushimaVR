@@ -33,7 +33,7 @@ else:
         entries.append((name.decode('utf-8'), oid.decode(), mode.decode()))
 
 bad_extensions = {'.log', '.jpg', '.jpeg', '.gif', '.mp4', '.zip', '.dll', '.exe', '.bak', '.o', '.obj', '.pdb', '.bin', '.pyc'}
-bad_dirs = {'receipts', 'third-partymods', '.tools', 'build', 'dist', 'installed_build', '__pycache__'}
+bad_dirs = {'receipts', 'third-partymods', '.tools', 'build', 'dist', 'release', 'installed_build', '__pycache__'}
 # Names that belong to the owner's own PC are kept as salted SHA-256 digests, so this public file does not spell them out.
 # A line is scanned as runs of letters and digits; a run, or two runs joined by one hyphen, that hashes to an entry is a finding.
 private_digests = {'7e61cc5c626ff37eab85b30fddcbe70d74c200d25e097a43f1795461db5fb7dc', '75d945a35c53be793619cefc5959811f5b577f2524289b65a552276e70a6de47'}

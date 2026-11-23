@@ -26,6 +26,14 @@ int wmain(int argc, wchar_t **argv) {
     put(win::join(cheeky, L"Vulkan\\Cheeky.json"), "{\"old\":1}");
     put(win::join(game, L"dxgi.dll"), "Cheeky loader old");
     auto none = [](const std::string &, unsigned long long, unsigned long long) {};
+    { // An archive without the guide/interpolation dependencies must not half-update the layer.
+        std::string err;
+        const auto result=comp::installArchive("ofxr","0.3.3-nightly-v994","OFXR-BRIDGE-0.3.3-v994.zip","x",
+            win::join(zips,L"ofxr_incomplete.zip"),work,game,none,err);
+        CHECK(result.empty() && err.find("missing")!=std::string::npos);
+        CHECK(get(win::join(ofxr,L"XR_APILAYER_XRFrameBridge_diagnostic.dll"))=="old layer");
+        CHECK(get(win::join(ofxr,L"ofxr_bridge.ini"))=="[ofxr]\r\nenabled=0\r\nbackend=nvidia\r\n");
+    }
 
     // detection
     json::Value c = J(comp::inspect(game));

@@ -2,6 +2,31 @@
 #include <cstdint>
 
 namespace locomotion_action {
+// 22 Nov 2026, second headset run (owner: "the run hold didn't work properly"): the height rule knows the sprint by Jin's last
+// LAUNCHED action, and a launch of anything else replaces that id while he is still sprinting - at 6.0 m/s, head 110 - 111 cm, the id
+// was the standing idle (a1d1449af2a95cf1) and later the game's sword put-away (2370580330e7bb16): "UNKNOWN (no height rule)", the
+// lift gone (view 111 - 113 cm), back to 139 - 145 cm a second later. A run that began under a known running action now stays a run
+// while he keeps moving at 3 m/s or more (0.25 s of grace), in mode 1 and not rolling, whatever is launched meanwhile.
+struct RunLatch {
+    bool on=false;uint64_t slowAt=0;
+    bool step(bool knownRunning,bool eligible,float speedMs,uint64_t nowMs) {
+        if(!eligible){on=false;slowAt=0;return false;}
+        if(knownRunning){on=true;slowAt=0;return true;}
+        if(!on)return false;
+        if(!(speedMs>=3.f)){if(!slowAt)slowAt=nowMs;if(nowMs-slowAt>=250){on=false;slowAt=0;return false;}}
+        else slowAt=0;
+        return true;
+    }
+};
+struct UprightMemory {
+    uintptr_t owner=0;int joints=0;float units=0,standingCm=0;
+    uint64_t stillAt=0,fastAt=0,slowAt=0;bool runOn=false;RunLatch sprint;
+    void bind(uintptr_t nextOwner,int nextJoints,float nextUnits) {
+        if(owner!=nextOwner || joints!=nextJoints || units!=nextUnits) {
+            *this={};owner=nextOwner;joints=nextJoints;units=nextUnits;
+        }
+    }
+};
 constexpr uint64_t rollId=0xF64E1DFD6C32C8D1ull;
 // Native launch/stop ownership, not the last launched child action. Callers
 // synchronize publication across game and animation threads.
@@ -35,8 +60,16 @@ inline bool running(uint64_t action) {
 inline bool uprightStanding(float speedMs,float headCm,uint64_t stillMs) {
     return speedMs<.1f && stillMs>=700 && headCm>=160.f && headCm<=185.f;
 }
-inline bool uprightRunning(float speedMs,float headCm,float standingCm,uint64_t fastMs) {
-    return speedMs>=3.f && fastMs>=400 && standingCm>=160.f && headCm>=standingCm-30.f && headCm<=standingCm+3.f;
+inline bool uprightRunning(float speedMs,float headCm,float standingCm,uint64_t fastMs,float minimumStandingCm=160.f) {
+    return speedMs>=3.f && fastMs>=400 && standingCm>=minimumStandingCm && headCm>=standingCm-30.f && headCm<=standingCm+3.f;
+}
+inline bool woundedIdleDip(uint64_t action,int mode,float speedMs,float headCm,float standingCm) {
+    // Measured prologue pain idle. An action seen once at standing height is NOT
+    // an idle classification: crouch starts upright too. In the Nov 20 capture
+    // e4491ea6552f722f was learned that way and its 100 cm crouch was held at
+    // 157 cm until movement released the mistaken Defense classification.
+    return action==0xF493C570B1048D0Bull && mode==1 && speedMs<.3f &&
+        standingCm>=160.f && standingCm<=185.f && headCm<standingCm-4.f;
 }
 inline bool recovery(uint64_t action) {
     return action==0xA1D13458236F7621ull || action==0x183CAB97F2972D10ull

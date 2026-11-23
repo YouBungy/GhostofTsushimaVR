@@ -26,7 +26,7 @@ struct Sample {
     GvPose head{},eye[2]{};
     float fov[2][4]{};
     GvHand hand[2]{};
-    uint32_t valid=0,ticket=0,active=0,still=0;
+    uint32_t valid=0,ticket=0,active=0,still=0,localOrigin=0;
     int64_t time=0,inputTime=0,inputSample=0;
     LONG seq=0;
     bool inputsValid=false;
@@ -43,7 +43,7 @@ struct Cache {
         for(int retry=0;retry<3;retry++) {
             Sample value{};
             const bool read=gvRead(&shared.poseSeq,[&] {
-                value.seq=shared.poseSeq;value.head=shared.head;
+                value.seq=shared.poseSeq;value.head=shared.head;value.localOrigin=(uint32_t)shared.hostRecenterSeq;
                 value.eye[0]=shared.eye[0];value.eye[1]=shared.eye[1];
                 memcpy(value.fov,shared.fov,sizeof value.fov);
                 value.valid=shared.poseValid;value.ticket=(uint32_t)shared.poseFrame;value.time=shared.displayTime;
@@ -62,7 +62,7 @@ struct Cache {
         if(!headRead)return Result::unavailable;
         // Compatibility with older hosts: their two publications can briefly
         // straddle an update. Retain one complete sample, never mix generations.
-        if(previous.valid && candidate.time>=previous.time && candidate.time-previous.time<=50000000) {
+        if(previous.valid && previous.localOrigin==candidate.localOrigin && candidate.time>=previous.time && candidate.time-previous.time<=50000000) {
             out=previous;return Result::reused;
         }
         candidate.active=0;candidate.still=0;candidate.inputsValid=false;

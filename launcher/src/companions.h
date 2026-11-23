@@ -36,7 +36,8 @@ static const char *kOfxrFiles[] = {"XR_APILAYER_XRFrameBridge_diagnostic.dll", "
 static const char *kOfxrSettings =
     "[ofxr]\r\nenabled=0\r\nbackend=fidelityfx\r\nframe_generation=dlss\r\nmotion_vectors=dlss\r\ndlssg_resolution=100\r\ndeep_pipeline=1\r\n"
     "triple_frame_gen=0\r\ncapture_at_end_frame=1\r\nafw_only=0\r\nsteamvr_separate_queue=1\r\npacing=auto\r\npacing_mode=1\r\n"
-    "[diagnostics]\r\nlogging_enabled=1\r\nmax_file_mb=32\r\n[overlay]\r\nposition=off\r\n"; // as tools/install_render_candidate.py
+    "[diagnostics]\r\nlogging_enabled=0\r\nmax_file_mb=32\r\n[overlay]\r\nposition=off\r\n"; // as tools/install_render_candidate.py, except
+    // OFXR's diagnostic log: off for a regular install (owner, 22 Nov 2026 - it wrote 2,400 records a second from the VR frame thread). The developer tool keeps it on.
 
 inline std::wstring ofxrDir(const std::wstring &game) { return win::join(game, L"GoTVR\\OFXR"); }
 inline std::wstring cheekyDir(const std::wstring &game) { return win::join(game, L"CheekyFoveatedDLSS"); }
@@ -254,6 +255,10 @@ inline std::string installArchive(const std::string &id, const std::string &tag,
             notes.push_back("OFXR SHA256SUMS.txt: " + std::to_string(checked) + " files checked");
         }
         std::wstring src = win::join(stage, pre + L"ofxr"), dst = ofxrDir(game);
+        // Refuse an incomplete release before replacing any working runtime file.
+        for (const char *name : kOfxrFiles) if (!win::isFile(win::join(src, win::wide(name)))) {
+            err = std::string("This OFXR archive is missing ") + name + ". Nothing was installed."; return "";
+        }
         std::vector<std::wstring> ofxrFiles; win::listFiles(src, L"", ofxrFiles);
         for (auto &f : ofxrFiles) {
             if (f.find(L'\\') != std::wstring::npos) continue; // the runtime folder is flat

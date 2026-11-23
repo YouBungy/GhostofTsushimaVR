@@ -29,6 +29,15 @@ static bool take(unsigned i) {
     if(!image_lease::claim(a,(uint32_t)texGen,image_lease::Reader)) return false;
     e=Entry{};e.owned=true;e.gen=(uint32_t)texGen;return true;
 }
+static void dropUnread(unsigned i) {
+    if(!S || i>=GV_TEXCOUNT+GV_LAYCOUNT)return;
+    auto &e=entries[i];
+    // Only a new CPU inspection claim, never selected or submitted GPU work.
+    if(e.owned && !e.keep && !e.used && !e.until){
+        GvLeaseAtomic a{&S->imageLease[i]};
+        if(image_lease::release(a,e.gen,image_lease::Reader))e=Entry{};
+    }
+}
 static void use(unsigned i,bool keep) {
     if(i>=GV_TEXCOUNT+GV_LAYCOUNT) return;
     auto &e=entries[i];if(e.owned) {e.used=true;e.keep=keep;}

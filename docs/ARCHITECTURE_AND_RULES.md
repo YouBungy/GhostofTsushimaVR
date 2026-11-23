@@ -16,7 +16,7 @@ exact staged source that will be committed and record the commit with artifact h
 The game loads `xinput1_4.dll`; `GoTVR/GoTVRHost.exe` owns the OpenXR session
 out of process. Their shared-memory contract is `mod/src/gotvr_shared.h`.
 Rebuild and install both programs whenever that contract changes. Never mix layouts.
-Current source version labels are DLL 0.22.225, host 0.18.99, shared layout 43.
+Current source version labels are DLL 0.22.225, host 0.18.99, shared layout 48.
 A version label alone does not identify a build: use its commit and binary hashes.
 
 | Source | Responsibility |
@@ -37,6 +37,123 @@ A version label alone does not identify a build: use its commit and binary hashe
 
 ## Build and installation
 
+The owner runs all in-game combat tests. General permission to use the computer
+does not authorize automated combat or combat input. Offline fixtures are allowed.
+While the owner is testing, do not launch a game/simulator or install a replacement.
+Record any temporarily staged flat observer and restore the latest VR pair only
+after the owner finishes and the game is closed.
+
+An enabled VR virtual controller must advertise connected neutral input before
+the host's first focused sample. Device discovery cannot depend on that first
+sample: the game may stop polling a disconnected controller. State and capability
+queries must agree; focus loss and stale samples neutralize controls without
+inventing actions. Preserve disabled controls, flat-only observers, real-controller
+merging and user-zero routing. Offline discovery tests do not prove desktop focus
+or headset menu acceptance.
+
+Cinematic input ownership is independent of flat-panel presentation. A native
+first-person cinematic keeps its native prompts and pause controls while
+quarantining the gameplay weapon wheel, gestures and queued combat presses.
+Do not infer cinematics from letterbox pixels or ordinary downed gameplay.
+Remember a neutral right stick while cinematic, menu or native-camera controls
+own input, so the first fresh deflection on returning to gameplay can snap turn.
+A stick held across the boundary must still return to neutral. Preserve bow
+selection, wheel ownership, tracking validity and smooth-turn behavior.
+
+Scenario-specific research defaults off in every profile, including isolated
+VR builds. `debug_combat_test` and `debug_arrow_scan` opt into their respective
+recorders. `census` enables verbose periodic render/body reports; a bounded
+height trace may temporarily enable body observations. Keep final pose writes,
+native height measurements, blood-wipe geometry, live foveation controls,
+compact timing and device-error reporting independent of those diagnostics.
+The alpha keeps useful startup, error, compact performance and combat-outcome
+logs. Disable only the explicitly reviewed expensive capture/scan/watch switches;
+never infer diagnostic cost from its name. Enemy guard reaction helpers and the
+anti-stunlock sidestep must initialize independently of `guard_trace`. Native
+attack-phase and outcome hooks, sword-state learning, body/forearm publication
+and user calibration are gameplay, even when historically placed beside research.
+`diagnostic_gameplay_hooks_test.py` exercises the actual installation gates with
+research both off and on; the scenario/render gate checks cover publication,
+native calls and compact worker reports. F1–F3 adjust position, F4–F6 rotation;
+Shift reverses, and these keys are consumed before legacy diagnostic shortcuts.
+Fog input/upload probes and SNAPTRACE also require explicit census activation;
+bounded synchronous logging is still callback work. Keep deliberate haze capture
+independent of census and preserve the native fog call and pose publications.
+Plain-copy GPU benchmarking requires an explicit benchmark request and must
+not profile an inapplicable late-warp path while native frame generation owns it.
+
+A short world-mode-zero transition after native gameplay may reuse an already
+released stereo presentation while a known 2x OFXR route awaits its next pair.
+This is a bounded presentation hold, not a new render or permission to weaken
+epoch admission. Keep the original pixels, pose, FOV, crop rectangle, origin,
+texture generation and source leases. Publish transition metadata and its
+presentation epoch coherently; fresh native pairs win immediately. Genuine
+menus, video, loading, title screens, recenter, mode changes and expiry retain
+their normal handling. Retire old guides and preserve cut resets; never copy
+flat pixels into native FG or republish a held image as a fresh endpoint.
+The v48 descriptor appends to the v47 layout; install a matching DLL and host.
+The fixed 2x hold allowance covers four producer opportunities, including host
+observation of the first usable pair after native warm-up (112 ms at 72 Hz).
+It never renews and remains capped at 160 ms; this does not excuse a long load
+or establish that all cutscene stalls are resolved.
+
+Tutorial movement evidence is observational and explicitly armed. Its bounded
+recorder compares the actual raw input snapshot, mapped controls and final pad
+output, alongside native action events and asynchronous clock observations.
+It does not identify a tutorial or authorize changing time, root motion or
+scripted outcomes. Do not restore expensive task scans to obtain this evidence.
+The explicit tutorial trace can also install signature-checked native time-owner
+create/unlink/reset observations. The flat observer adds read-only movement and
+walking-input samples, capped at ten per second per path. It accepts the request
+only when the required hooks are available; flat commands must be polled outside
+the VR-only foveation service. Preserve native calls/returns and queue-session
+ownership. Tokens, native caller addresses and opaque script contexts are evidence,
+not a lesson identifier. Arming after a freeze begins cannot recover its creator.
+Any proposed forced movement, sword drawing or VRIK override is limited to the
+owner's specific frozen prologue targeting lesson; generic time zero is not its gate.
+The recorded first targeting freeze is created by native `CTrainerTask` content
+key `BB3B87C5C1A21901`, under mission key `6767B1D2B27AAA3F`. Verify the actual
+creator context, task-table backpointer and live time-node identity; an active
+task key alone may cover more than the frozen subsection. Its trainer kind 5
+uses script events, with no direct movement/time override in that native case.
+At the reproduced checkpoint, the walking component and its activation gate
+remain valid. Its actual vtable is `12887C0`, update slot `+50`; the selected
+component dispatcher `88B720` receives the manager's `+28` interface. These
+observations do not establish a safe extra player tick or global clock override.
+The live dispatcher returns through `59C9FF` and `4C4E50`. Native game tick
+`4C49E0` admits scheduler categories 0 through 9 only with positive gameplay
+delta. At zero gameplay delta, `59C900` admits only category 9, omitting Jin's
+registered category 3. Walking input and the movement consumer independently
+read the frozen gameplay delta; invoking the dispatcher alone cannot repair
+movement. Never enable all categories to work around this tutorial: that also
+updates unrelated actors. A player-only repair must establish the complete
+controller, collision and animation timing contract, with no extra second-eye
+simulation step or change to other actors' time.
+During load teardown, a null action owner must never match a null hero in the
+tutorial recorder. Require a nonnull captured hero and use the same identity
+for both admission and the emitted record, leaving room for the actual reload.
+
+The owner has parked locomotion in the frozen prologue targeting lesson. Its
+replacement is fresh VRIK rendering and longer offensive reach ONLY while the
+verified trainer owns the live zero-time node. Generic slow motion, a mission
+key, an old task pointer or geographic proximity never enables it. Require the
+fresh native creator, task-table backpointer, token/birth and current actor/rig;
+revoke on unlink/reset, owner changes, pause/loading and stale tracking. Normal
+gameplay, child training and every other area keep their usual sword reach.
+The extra segment follows the actual blade direction, requires a real stroke
+and keeps physical blade speed for hit gates. It must not enlarge parry,
+collision or rendered blade geometry. Reset contact history at scope boundaries.
+Frozen VRIK reuses an immutable authored pose at native palette registration,
+once per producer, without a second simulation tick or global time changes.
+Do not restore the combined adult blade/scabbard as a drawing shortcut.
+An existing slot7 blade on adult socket637 may retain its calibrated placement
+inside that same scope when frozen animation cannot update the pose heuristic.
+Verify native attachment identity and keep the home-transform/hierarchy gates;
+never forge global drawn state, spawn a weapon or activate native combat for
+visibility. The gadget's cached world transform is separate from its parent's
+joint palette. Do not dirty it after render gathering; any propagation belongs
+before native game gathering and must preserve its exact native local transform.
+
 The flat cutscene, climb and scripted sword-clash observer is documented in
 [Scripted action diagnostics](SCRIPTED_ACTION_DIAGNOSTICS.md). That page maps the
 source, build command, local evidence and the limits of the diagnostic results.
@@ -48,12 +165,365 @@ whole INI. `<GAME_DIR>` means the directory containing `GhostOfTsushima.exe`;
 `<USER_HOME>` means the current user's home directory. Discover paths at runtime or
 accept explicit arguments; do not encode a developer's machine layout.
 
+Guided 2x OFXR pacing uses the actual headset refresh to limit native pair
+starts through temporary 1x priming/fallback requests. Cadence, backlog and
+pose-ticket waits share one bounded allowance; delayed frames earn no catch-up
+credit. `nativeFgPace=2` declares this known 2x contract; value 1 retains ticket
+pacing for other multipliers. Optical retains its independent refresh-based cap.
+Preserve the cadence deadline through at most 1 ms of timer wake rounding;
+restarting it at every rounded wake accumulates lost native pairs. Larger late
+starts, early budget releases and mode/refresh changes start a new cadence.
+Preserve legitimate frame-gap/cut resets and GPU leases. Offline scheduling
+checks establish bounded behavior, not headset stutter acceptance or a cure for
+native loading stalls. Different wait measurements do not establish separate
+causes: native stalls can disrupt pair delivery and OFXR recovery can prolong
+the interruption. Compare onset, missing pairs and recovery on a common clock.
+
+Long-tick wait attribution uses independent thread-local accumulators. Periodic
+reports exchange their shared totals; subtracting those totals across a tick can
+erase waits when collection runs concurrently. Older low-wait long-tick rows
+must be checked for report overlap before attributing the remainder to CPU work.
+The timing fix changes accounting only, not waits or rendering behavior.
+
+Host wait/build/EndFrame/control durations use the high-resolution monotonic
+clock. Keep uptime timestamps for cross-log correlation and existing deadlines.
+Measure EndFrame's return before error/reset logging; that logging belongs in
+the following interval. GetTickCount64 can quantize short waits into 10–16 ms
+steps. A process appearing in a quarter-second stall-probe window is correlation,
+not proof that it blocked the runtime. Use runtime/CPU events for attribution.
+
+Native OFXR repeats must preserve the last released image identity in optical
+mode as well as guided modes. Copying unchanged pixels into a newly released
+swapchain image creates a false temporal endpoint and reruns optical estimation.
+The installed bridge distinguishes repeated captures by serial, fence and slot;
+retain both original eye poses and require matching frame/epoch/texture/fence.
+Fresh guided captures additionally require their matching guide publications. The offline
+sequence and refusal tests establish this host policy, not visual smear acceptance.
+Optical color identity remains unchanged through a producer stall while the host's
+game context is valid; the motion-guide freshness window is not a new color frame.
+Include cut identity in repeat checks. Guided retirement retains its freshness
+bound, and menu, scene/epoch and expired-heartbeat boundaries still prevent reuse.
+Guided modes can also retain unchanged color after guide retirement; this is an
+unchanged released image, not a new endpoint with stale motion. Inspect candidate
+metadata without leasing every slot. Borrow only the chosen complete pair, then
+revalidate its current epoch and resource identities. Discard only new unread CPU
+claims on failure; retain older GPU leases until their completion fences pass.
+
+Optical interpolation also requires atomic reservation of both native eye slots.
+Independent eye admission can publish only the left eye when the consumer leases
+the right-eye slots between copies. Keep pair reservation separate from guide
+availability: optical has no native guide contract, but still needs complete pairs.
+
+For the pinned OFXR provider, a per-app profile replaces the global file as a
+whole, and the selected route overrides root editing values. Provider V2 can
+change generators while retaining a private startup multiplier. Read the actual
+selected startup profile and classify the effective request; only a known 2x
+request enables the 2x producer cap. An unknown optical request still needs pair
+reservation. Profile settings do not prove the GPU's delivered multiplier.
+
+Native frame-generation source leases need a final nonblocking retirement check
+after swapchain release/layer preparation and before the provider's presentation
+wait. GPU reads can finish in that interval. Retire only completed, unselected
+reads; selected repeats and unfinished reads remain protected. This reduces an
+avoidable retention window, not all causes of bounded-overload pair eviction.
+Keep legitimate history-gap resets and the producer's bounded wait policy.
+
+OFXR guide history must reference the preceding same-eye render. A skipped
+native pair needs a reset unless its motion has actually been composed across
+the missing render; the former `ofxr_gap_bridge` shortcut did not do that and
+is retired without editing saved INI text. In Full FidelityFX only, both eyes'
+accepted publications now drive an early restart through two identity-offset LOCAL spaces. This
+changes only the projection space handle, never eye poses, tracking, camera
+height, world scale or input. OFXR v994 recognizes this boundary before trying
+to interpolate; its late guide-reset failure otherwise discards the current
+image and spends another source frame priming. Keep both spaces alive for the
+session, switch only for a fresh accepted reset pair, commit after successful
+EndFrame, and retain the selected space for held or temporarily unguided native
+images. Native DLSS-G has a different recovery path: actual provider tests found
+no extra recovery interval there, so it must not use this workaround.
+Non-native, optical, menu and AFW paths remain separate. Missing optional
+space creation retains the original recovery path. Successful non-guided submits
+also record their base-space choice, so a return from a short menu/cutscene resets
+against the actual last submission. Actual v994 pixel tests verify interpolation
+returns one source frame sooner and eye poses stay unchanged. Its first accepted
+SDK output is still a reset copy, not an interpolated frame; guide-use counters
+alone do not establish visible generation. Headset stutter acceptance remains
+open. Do not turn that result into a claim that native loading or OS stalls are
+eliminated, increase pacing waits, or suppress legitimate reset flags.
+
+Optional first-person hats use `fp_hat_visible` (default 0) and
+`fp_hat_offset_y_cm` (default 0, positive raises the hat, restart required).
+Only identified equipped hat meshes receive private current/previous skin palettes
+through the native per-part draw binder. The CPU pose remains head-hidden; do not
+restore head joints globally or replace a binding queued for later skin workers.
+Palette history follows native buffer identity, actor, rig and render epochs, not
+alternating eyes. Require previous data only when the native binder consumes it;
+current-only passes may use a verified current palette. Unknown history requirements,
+missing required history or allocation failure leave the native draw unchanged.
+Offline integration checks cover these boundaries; visual hat placement
+and unsupported instanced draw paths still require owner observation.
+
+Hat depth clipping is scoped to the verified synchronous draw of an identified
+private hat palette against the main scene depth resource. Restore the native
+packed raster state and dirty its cache afterward; do not replace cached PSOs,
+change the global near plane or disable clipping for shadows and unknown draws.
+Nested non-hat draws must see their native state. Offline scope checks do not
+establish that the owner's asymmetric head/hat shadow report is resolved.
+
+Opt-in headwear observations retain native/virtual frame, pass, context, view and
+observed pair phase; address-only deduplication loses repeated submissions. Pass
+the original native descriptor caller through the wrapper. HWP3 adds a versioned
+identity trailer; old HWP1 records have unknown identity. Observed pair phase and
+a last-seen binding are not proof of asynchronous eye or nested draw ownership.
+Keep observations bounded and explicitly armed; these diagnostic corrections do
+not establish a rendering fix for asymmetric head/hat shadows.
+
+Optional collisions use `hand_collisions` and `weapon_collisions` (both default
+0, restart required). Production startup reads these without writing the INI and
+installs the shared native query hook only for an enabled VR feature. Accepted
+contacts drive impact-speed haptics; disabled, stale or refused contacts clear
+only that feedback channel. Sword volumes cover the katana and training sword;
+the owner excludes bows and throwables entirely. While either is held, skip both
+hand and weapon collision corrections and clear their impact feedback. Do not
+add held-bow/throwable hand carry as unfinished collision work. Enemy weapons/projectiles
+remain excluded from the optional solver and its haptics.
+
+Jin's collision proxy includes torso, limbs and a head volume captured before
+head hiding, reconstructed relative to the final neck. This never restores a
+head skin joint or alters the camera. Other characters' native shapes are still
+excluded until a body-only producer is verified: actor ownership does not prove
+that a shape is not a weapon. Other-character body coverage and headset collision acceptance remain open; do not describe the
+current candidate as complete hand collision coverage.
+
+Contact pose requests and native acquisition share a monotonic high-resolution
+clock. Uptime-millisecond buckets can contain multiple distinct high-refresh poses
+and must not identify duplicates. Suppress a repeated correction only for the same
+completed pose, buffer, frame, node transform and collision options; fresh raw poses
+still require collision resolution. This does not change controller calibration.
+
+A busy acquisition lock may reuse a complete immutable world snapshot only within
+its original 100 ms acquisition age, matching actor/model/epoch/units/origin and
+nondecreasing request time. Resolve the fresh pose again and check sweep coverage;
+never reuse a previous correction vector. Clear, failed capture/preparation and
+newly published geometry revoke old snapshots immediately, including before the
+final pose transaction. Publication identity is separate from cancellation so a
+successful replacement does not cancel the next in-flight native acquisition.
+
+Head hiding can also collapse anatomical neck joints. Reconstruct both endpoints
+of the collision head from a surviving ancestor; do not use that ancestor itself
+as the head capsule base. Hat palettes likewise follow an actual surviving head
+ancestor, never the legacy collapse destination (which can be an arm joint).
+These private reconstructions do not restore the shared head pose. The wooden
+training sword has blade and hilt collision volumes but no invented katana guard.
+
+Physical child-training contacts authorize one native child hit with matching
+actor, rig epoch, target, input serial, stroke and attack kind. They do not inject
+adult templates or require an earlier adult hit. Refuse unowned native telegraphs
+before composition; permit the authorized contact through the legacy assist and
+telegraph suppression boundaries. Tutorial health can stay constant: feedback
+follows the native receiver, while objective advancement still needs observation.
+Never force tutorial progress or let child captures replace the adult library.
+
+On the known adult rig, skeleton ancestry does not prove that the sheathed
+katana mesh separates from its scabbard. Do not move the combined 591/592 mesh
+as a fallback while the separate native drawn blade is unavailable. Preserve
+the native blade's calibrated placement once ready and the child's independent
+held-item path. This guard does not itself establish native draw acceptance.
+
+Route child physical contacts to that native authorization before adult guard,
+counter and Ghost Stance record selection. Lost child context must refuse the
+contact rather than fall back to an adult record. This routing check does not prove
+native child light-action coverage or tutorial objective acceptance. Preserve a
+training sword's learned hand fit through invalid transient attachment samples only
+while actor, item and rig epoch remain identical; never write from invalid samples.
+An unavailable optional left wrist must not invalidate an otherwise verified right
+training-sword sample. Refuse left support/finger changes until valid data returns;
+the required right wrist, authored socket, actor and rig checks remain mandatory.
+
+Training contact variants must come from the authenticated live native melee
+producer and the owned issued input, not a guessed hash range or a closed list
+of flat-session damage hashes. The same native damage hash can occur under
+different attack inputs. Validate the current hero component, native record
+class, current weapon object, moveset membership, rig epoch, input kind/serial,
+target, stroke and bounded one-use contact authorization. Keep exact historical
+records for offline capture regression; never construct unknown hit records.
+
+A child training contact may release a freshly witnessed native deferred target
+only after the game's own state transition approved it. An existing same-target
+pointer is not approval for a new attack. Preserve actor, rig epoch, input,
+action occurrence, attack definition, target and native state stamp through
+delivery. Run release after the native tick, outside the native weapon-mask
+traversal; keep that mask consistent with activation and preserve unrelated bits.
+Never hold the training lock across a native callback, replay the approval event,
+invent its result, or manufacture a hit record. Adult combat is excluded from
+this path. Offline refusal and cleanup fixtures do not establish that every
+training objective or reported missing hit is repaired in play.
+Later light/heavy combos and both recorded Piercing contacts use the same
+child-only authorization. A second-heavy preparation can acknowledge
+the native tap without acquiring the distinct thrust acceleration layout. A
+native input already associated with a physical stroke cannot authorize a
+different stroke, even if its animation missed. A fresh unused early input may
+still authorize its first contact. Retire only its
+matching completed thrust bookkeeping. Preserve pending preparation, defensive
+input, fresh pre-contact presses and same-stroke refusal. Flat lesson completion
+and offline replay do not establish VR objective or defensive lesson acceptance.
+
+Acknowledged child heavy taps must release in the actual controller output,
+not only the diagnostic copy. Leave charged thrust preparation, real controls,
+defensive chords and adult inputs unchanged.
+
+For child-training outgoing damage, keep the native defense outcome latch
+separate from physical-contact time. Repeated native outcome queries can retain
+an earlier block/parry without a new blade overlap; they must not renew the
+post-defense damage guard. Preserve the first accepted safety window, actual
+reaction timing, fresh held-blade overlaps and perfect/same-stroke rules. Check
+the same child clock at request and final delivery. Adult protection remains
+unchanged. First-windup protection is disabled under the retained combo-only
+policy; do not attribute every missed training hit to a windup or a native block.
+
+An unconsumed same-stroke retry must follow a freshly sent native input serial.
+An identical serial stays idempotent; a consumed stroke cannot be replenished.
+Young-Jin parry turns use the existing bounded completion window instead of the
+adult 700 ms override, while retaining reached/passed-target, user-stick and threat
+cancellation. Adult parry policy stays unchanged.
+
+The child sword's controller guide and rendered hand solver must use the same
+owner-matched fitted grip and finger reference across native/VR transitions.
+Cached support cannot restore a currently invalid left wrist. Near coincident or
+opposite secondary-hand directions, smoothly reduce only child secondary steering;
+preserve the primary wrist, ordinary hilt steering and adult calibration.
+
+At stow entry or child native-cinematic entry, cancel pending child training
+requests, tap acknowledgement, contact gate and input ownership under their
+existing lock. A short same-actor scene must not revive pre-scene attack state.
+Preserve active nested hit scopes, input serials and adult attack templates; the
+next physical stroke needs fresh native input ownership after gameplay resumes.
+
+OpenXR action-space validity is separate from pose-action activity. Query each
+hand's grip and aim activity after sync before publishing its located pose. An
+inactive action may remain locatable on a runtime. Preserve VALID versus TRACKED
+and accepted controller transforms. Consume swapchain format lists only after
+checked enumeration with sufficient storage; returned required capacity is not
+the count of entries available in an undersized buffer.
+
+Check each action-space creation independently. Clear a failed output handle and
+report its hand/action, while retaining other valid grip/aim spaces and buttons.
+Failure must not expose an unchanged or invalid output handle to pose location.
+
+Runtime LOCAL-origin changes follow their session, space type and locate-time
+boundary, not a wall-clock delay. Publish the origin identity with the valid
+head/eye/controller packet; consume it before the existing game recenter. Clamp
+prediction only while it straddles a known boundary. Late events resynchronize
+with a fresh coherent display-time packet rather than rebasing unknown history.
+Tag captured image, world UI, panel and arm publications with their own origin;
+refuse old-origin spatial pixels until matching images arrive. Keep unfinished
+GPU leases, invalidate coordinate-dependent caches and preserve legitimate OFXR
+resets. Flat textures can remain reusable with newly placed screens. This follows
+playbook CAM-003 and STR-002; alternate-runtime/headset acceptance remains open.
+
+The Present copy snapshot must retain the captured packet's complete tracking
+sample under the same sequence read as its pixels' eye poses and ticket. A
+default-initialized origin silently rejects every spatial image after recenter,
+while flat menus still work. The producer-to-Present-to-host regression covers
+this boundary; do not substitute the latest shared tracking origin for the
+origin that rendered the image.
+
+The raw controller-tip motion ring is game-thread owned, including its native
+parry callback guarded by the tick-thread check. Read its origin and input
+coherently, discard invalid/cross-origin samples before the sample throttle,
+and refuse old-origin readers. A reference-space jump must not become sword
+motion. Keep the existing math, thresholds, calibration and world-space contacts.
+
+Host haptic output preserves each one-shot's remaining deadline when continuous
+feedback is updated. It must not shorten the pulse to the next 40 ms request or
+replay an old pulse after focus loss. Keep the game's amplitude mixer and user
+settings authoritative. Suggest only published controller components; Frame's
+squeeze value and supported touches are distinct from Index's squeeze force.
+
+Native child-training cinematics can use mode 6 without a registered scripted
+activity. While the configured native scene camera owns that child context, use
+the native prompt input lane and quarantine held controls at its boundaries.
+Refuse physical training hits and sword reacquisition during that ownership.
+Do not route these scenes through menu camera-snapshot restoration, relabel mode 9,
+or change the adult input/camera paths to make the child tutorial work.
+
+Raw native cinematic entry must defer a previously queued gameplay recenter even
+before its black-frame ownership handoff. Committed native cinematic exit queues
+facing independently of scripted Cutscene membership, then waits for living,
+first-person gameplay readiness. Native shots and activities keep camera ownership.
+
+Native ladder animation still requires left-stick input. Forward its deadzoned
+axes in the native-activity branch before it returns; do not rotate ladder axes
+by the headset yaw. Other scripted activities retain their movement restrictions.
+Ladder entry uses a shorter eased turn (350 ms minimum, 360 degrees/s peak), with
+the same settling, shortest-path and one-shot rules. Other traversal timing stays.
+
+A native training-sword stow can leave its generated socket visible but parked.
+Only a matching child VR-held publication outside native cinematic ownership may
+reconstruct that socket from the current valid wrist and authored local grip.
+Never restore an old pose or apply this recovery to adult equipment.
+
+Combat-test audio observations must not write logs from native sound callbacks.
+Use bounded nonblocking diagnostic records, drain them on the existing worker,
+retain observation timestamps and report dropped observations. Full or busy
+diagnostic storage must never skip or modify the original sound call.
+Broad unlock-memory research is opt-in in every build profile, including isolated
+VR test deliveries. Without an explicit debug_unlock_watch request, normal play
+must perform none of that scan's memory probing, allocation or logging.
+
+Physical adult sheathing can launch the native clean-swipe action as well as the
+autonomous stow action. Scope locomotion retention to a recent physical request and
+the actual launched action object; a suppressed launch or last observed action hash
+is not ownership. The clean-swipe duration exceeds the ordinary draw's guard bound.
+Keep mutable stick input throughout, preserve native Stop/deactivation, and clear
+ownership on a fresh action so rolls cannot inherit it.
+
+For native and alternate-eye DLSS, initialize the second view on the game's
+successful feature-creation call using the same live parameters and recording
+command list. Delaying allocation until the first right-eye evaluation adds a
+visible first-use cost. Keep the existing lazy path for late enable or failed
+early creation, and release both histories with their owner. Flat mode, disabled
+per-eye/create-key settings, incomplete dimensions, and the parked AFW path retain
+their existing behavior. A bounded startup run verified two distinct successful
+features; this does not establish that native resource-loading stalls or general
+headset stutter are solved. This follows NVIDIA's independent-feature contract
+and REFramework's per-view creation pattern; neither permits removing required
+GPU completion waits.
+
+Charged sword gestures use the moving segment after the still charge, in both
+the tip recognizer and the calibrated grip thrust classifier. Their history
+capacities differ; averaging each complete history could consume a thrust as an
+ordinary heavy at some tick rates. A recognized charged stroke supplies the same
+onset to physical contact velocity. Preserve measured minimum travel, body-motion
+subtraction, rearm, target-exit, cooldown and all defense gates; never extrapolate
+short charged travel or alter ordinary light contacts. Offline replay covers the
+owner's thresholds and several tick rates, not native reaction or headset latency.
+
+The child's tutorial additionally requires its native Piercing action. A bounded
+400 ms synthetic hold selected that action; accelerating only the verified,
+request-owned heavy preparation to 2x reduced measured action launch from about
+594 ms to 406 ms. Validate actor, rig epoch, input serial, action definition,
+vtable, unmodified rate and native function signature before applying it. Leave
+adult actions, the actual strike rate, global input clocks and shared assets
+unchanged. This reduces the measured child delay; it does not eliminate it.
+
+Batch startup MinHook activation for the core Streamline group and the native
+presentation/resize group. MinHook individually suspends/resumes threads for
+each enable operation; prepare and queue hooks before one apply per group.
+Preserve late hook discovery and report preparation/application failures. This
+removes repeated installation work, not native loading or presentation waits.
+
 ## Rules that must survive handoffs
 
 - Consult the VR Modding Playbook for every mod problem. Read its AGENTS entry point,
   route through the failure atlas, pattern catalog or bottleneck map, and inspect
   original mod implementations behind its examples. The local copy is normally under
   `<USER_HOME>/Downloads/vr-modding-playbook-main/vr-modding-playbook-main/`.
+- Runtime compatibility includes PimaxXR, SteamVR and Meta Quest Link as well as
+  VDXR. Audit declared capabilities, frame/graphics ownership, reference spaces,
+  input profiles and session transitions against primary references and other
+  implementations. Preserve the working VDXR path. Source/offline checks do not
+  establish acceptance on untested runtimes or headsets.
 - AFW work must also follow the supplied AFW rendering guide, normally
   `<USER_HOME>/Downloads/AFW_RENDERING_GUIDE.md`. Search existing Claude research and
   `docs/BUGLOG.md`; verify claims against current source and actual measurements.
@@ -64,8 +534,17 @@ accept explicit arguments; do not encode a developer's machine layout.
 - Never restore the rejected behavior that holds the native blade ready between draws.
 - Preserve item calibration and the original `grip_base_*` reference. Empty-hand edits
   remain relative to that saved baseline; never recapture it on reload.
+- Publish camera turn compensation and the explicit player-turn total together
+  through `view_turn::State`. Separate atomic floats with a bounded retry can
+  expose half a snap turn and double it when a retained camera anchor advances.
+  Native camera compensation changes only the hold; it never turns the body.
 - Perfect-parry and ordinary-parry policies remain separate. Do not change perfect-parry
   behavior, parry turning or other combat rules without a specific owner request.
+- Optional hand/weapon collisions must exclude enemies' weapons from both physical
+  constraints and new impact haptics. Preserve the existing combat/parry path. Actor
+  ownership alone does not prove a native shape is a body: exclude generic actor-owned
+  shapes and use separately verified body geometry. Constrain rendered poses only;
+  never feed corrections into tracking, the camera, locomotion or combat targets.
 - Preserve both foveation layers, existing INI values and unknown keys. Do not silently
   change DLSS versions/models. The launcher's existing live INI wins over defaults;
   reading, opening or installing it must not rewrite user settings.
@@ -891,3 +1370,295 @@ https://learn.microsoft.com/en-us/windows/win32/direct3d12/user-mode-heap-synchr
 The isolated build automatically records a bounded first-gameplay consumer census
 (16 dispatches and at most eight producer pairs, ten seconds). No GPU readback,
 INI edits or simulator shadow hunt. Left-eye shadow/light popping remains open.
+
+November 18 haze follow-up: installed baseline was Claude279j (bundle58b0e26),
+not this checkout's older Git HEAD. Required mod files gotvr.cpp/gpt.h/sword.h
+were reconciled to that baseline with backups before the fog repair. Other
+launcher/build-source differences remain recorded in local comparison.json;
+do not publish/build a release from HEAD or assume full reconciliation.
+
+Native fog ray construction63C38C..63C6F7 normalizes inverse-projected points
+without subtracting their relative eye offset. Same-frame rfix embeds right-eye
+translation in relative VP while retaining the left origin for skinning. This
+therefore skews fog directions. fog_camera.h rebases a private fog-only copy's
+VP, inverse and origin together to the actual eye; absolute world projection is
+unchanged. Native right main-camera fog only; scene, AFW/AER and other cameras
+unchanged. `fogorigin 0|1` is a live near.txt control; default1, no INI writes.
+Invalid/orthographic/excessive offsets fall back unchanged.
+
+The exact native fog ray instructions were executed offline with a compiled
+copy of this helper, using the owner's recorded asymmetric runtime FOV and120
+orientation/near-plane/eye cases. Maximum ray residual fell from1.50248 to
+1.36214e-7; world-projection and inverse consistency fixtures also pass. Both
+focused check configurations and the isolated pair build pass. Matching pair
+installed with backups and unchanged live INI. Local evidence and receipt:
+build/haze-repair-20261118/FINDINGS.md and LATEST_INSTALL.txt.
+This proves a right-eye calculation defect, not headset acceptance or closure
+of all haze cutoffs. The owner's direction-dependent cutoff (including a held
+view) and rejected controls remain authoritative. No game or simulator run.
+
+November 18 owner acceptance update: the installed fog-origin correction ran
+(confirmed in the latest log), but the owner reports no haze improvement. The
+reported haze remains unresolved; do not treat the offline ray proof as a visual
+fix. Latest run explicitly had frame generation disabled. The preceding FG-on
+run shows substantial backlog/signal waits, including two waits in one pair;
+these are not matched-scene benchmarks. FRAME PERIOD wording alone incorrectly
+attributes doubled runtime periods to OFXR even when the bridge is inactive.
+Preserved evidence: build/haze-owner-20261118-2028/INVESTIGATION.txt.
+
+November 18 native FG follow-up: sequential queue-space and pose-ticket waits
+now share one high-resolution deadline. The actual production functions pass a
+controlled scheduler test; the backed-up old functions fail the same schedule
+at 35ms versus the new 20ms. This repairs compounded timeout latency, not all
+GPU/runtime stalls. Resource leases, history resets and AFW are unchanged.
+Focused checks and isolated build pass. Installed pair and unchanged INI receipt
+are under build/haze-pacing-20261118. Headset smoothness is not yet accepted.
+
+Haze remains open. An isolated-only, bounded FOG INPUT observer compares the
+camera used by fog with the independently produced general forward/depth data.
+No manual capture key or settings change is needed. Missing rows are NO DATA;
+matching samples do not exclude faults outside the sampled interval. Native
+producer offsets were checked against 584510 and 809C50; shaders using a 3D
+texture are not automatically fog shaders. Research and analyzer are local in
+build/haze-pacing-20261118/FINDINGS.txt.
+
+Native scene-fog compositing now validates its UV-to-ray coefficient tuple against
+that render's inverse projection before correcting the horizontal coefficient.
+The native producer's tuple covered half the horizontal clip interval while its
+consumer used full-image UVs. Only the recognized tuple is changed, once, in
+native stereo; camera matrices, fog volumes/history and AFW are untouched. Native
+instruction fixtures across symmetric/asymmetric projections and eye offsets
+failed the original reconstruction and passed the corrected calculation. This
+establishes the arithmetic correction, not acceptance of the reported haze.
+The live `fogcomposite 0|1` control is reversible and does not write the INI.
+
+Native-stereo tiled fog-light candidate: the native light-grid boundary builder
+uses far-point cross products around the relative origin. The second eye's
+translated relative projection violates that origin assumption; far-point
+cancellation also shifts plane distances. The isolated profile now extracts
+complete planes directly from the same relative view-projection, scoped to the
+main-view light-parameter producer's nested builder. Native allocation, tile
+counts, bounds and padding are retained. Unknown inputs preserve native output.
+Independent native-code fixtures and focused checks support the calculation;
+they do not establish visual haze acceptance. This is not a general culling
+bypass or a change to AFW, camera tracking, fog history or saved settings.
+
+Native haze particle sizing: the expanded camera FOV used for visibility was
+also copied into the particle simulation's effect FOV. A captured native compute
+shader uses its tangent to scale haze quads and displace them toward the camera.
+The visibility value pulled one quad across the camera, producing a sharp orange
+edge. Replaying that compute dispatch reproduced its entire output byte for byte;
+changing only the effect FOV removed the crossing. A separate original-shader color
+replay closely matched the captured edge and removed it when only that particle
+was corrected. Its cold first draw did not match and is excluded from evidence;
+the repeated control still has small differences elsewhere in the scene.
+`particle_fov.h` retains the native scalar before our visibility write. The
+signature-checked particle-global hook restores it only for a matching camera and
+owned value in native stereo, leaving camera coverage unchanged. New native FOV
+writes win. The session-only `psysfov 0|1` control does not save settings. Builds
+and offline checks pass; full-scene, other-effect and headset acceptance remain
+open. Do not equate the identified particle haze with volumetric sea fog, or
+attribute this pre-upscaling geometric defect to DLSS.
+
+November 19 headset acceptance: the owner confirms the haze is fixed after the
+authored particle-FOV repair. Preserve it and the separately accepted sea-fog
+correction. The following optical-flow smearing/performance and cutscene-fade
+reports are separate issues, not a rejection of the haze fix.
+
+The subsequent intro-cutscene fade report exposed a persistent-state bug:
+mode 11 close-up ownership depended on visible letterbox bars, which change
+with head direction. The log records ten false scene-exit fade requests.
+`scene_transition::CinematicMode` now retains established mode-11 ownership
+until a native mode change, preserving bounded inter-shot bridges and rejecting
+unrelated mode 11. The old extracted classifier with its debounce produces
+19 false requests in the visibility fixture; the new classifier produces zero.
+All three profiles and focused checks pass; the backed-up isolated pair is
+installed with settings unchanged. Headset fade acceptance remains open.
+
+Optical-flow investigation: the accepted-haze run used v773 FidelityFX optical
+at half flow resolution, native stereo, 2X and 72 Hz. Bridge samples report
+median 35.854 real + 35.364 generated = 71.291 submitted fps; this is not a
+matched comparison with FG off or a physical scanout measurement. This route
+does not consume game guides and is distinct from complete depth-aware FSR
+interpolation. The host enforces its configured optical backend; changing only
+the bridge menu may be overwritten. Keep smearing/performance open. Reference
+comparison and provenance are local in build/ofxr-cutscene-20261119. Modern
+OFXR supports plain AER, but GoT still requires a temporal/eye adapter; do not
+remove the native-only safety gate or unpark AFW to claim support.
+
+November 19 beach/combat follow-up: heavy-charge and swing intent now use one
+coherent LOCAL head/hand sample before IK, weight lag and game-camera composition.
+Subtracting head position removes common physical translation; virtual locomotion
+never enters this history. Head orientation is not applied, so looking around
+cannot rotate a stationary sword in the gesture detector. Recenter clears history;
+unavailable tracking cannot create a stroke, and draw/turn suppression happens
+before a stroke can consume the charge. The default allowed charge drift is now
+35 cm. Charging ramps to one ready pulse and emits no periodic charged reminder.
+These cues use the existing held-pulse path so native rumble cannot erase them.
+Focused movement, suppression, release and haptic fixtures pass; tactile and combat
+acceptance still requires the owner's normal play. See playbook INPUT-010.
+
+The beach press-A-to-rise interval has observed mode 7 with live action
+`0x0ebdf766ebbdca76`. That combination now owns the cinematic camera; unrelated
+mode-7 clashes do not. Actual native camera-cut serials rebase cinematic yaw even
+for smaller authored shot changes, retaining free head motion between cuts.
+Offline ownership/shot fixtures pass. The beach sequence has not been accepted
+in the headset; do not conflate this candidate with the earlier haze acceptance.
+
+Optical 2X pacing now uses the host's actual runtime refresh and active multiplier
+(shared layout 44). Inferring the multiplier from a slow host loop incorrectly
+reduced the 72 Hz owner's source cap to 25/30 fps. The existing cap is now bounded
+at half the actual refresh plus one for 2X; other multipliers retain their policy.
+A bounded 90 Hz simulator run held the cap at 46 and submitted roughly 45 real
+plus 45 generated frames/s. This establishes the pacing invariant, not headset
+scanout or combat acceptance. Capped tick duration includes waiting and must not
+be reported as active CPU work. Preserve legitimate OFXR history resets.
+
+OFXR v773 was backed up before installing v994. Native DLSS-G and full FidelityFX
+interpolation were exercised on v994; the optical pacing control used v773.
+`vr_frame_generation=3` selects the bridge's
+full FidelityFX interpolation with depth and motion guides at 2X. This is separate
+from mode 1's image-only optical flow and remains experimental. Both-eye guide
+identity, continuity, stale-guide refusal and generated delivery were checked;
+native-only admission still rejects AER, AFW and menus. The owner's saved choice
+remains optical mode 1. Full FI's supplied geometry is a quality candidate, not a
+demonstrated cure for head-turn smearing. Compare consecutive real A/B/C images
+and generated output at B's time before claiming visual improvement. Cyberpunk's
+cost measurements on different hardware are references, not GoT predictions.
+DLSS-G's rotational prealignment can legitimately require reseeding; the observed
+reseed calls must not be hidden by raising the threshold. Its existing GPU timer
+omits work in that branch, so it cannot establish a fair synthesis-cost comparison.
+
+Guided OFXR must also receive the raster jitter of its depth image. Previously
+the raw depth plane was copied while the provider offsets stayed zero. The
+projection's measured jitter now travels with the eye image under its slot seqlock
+(shared layout 45), converted to pixels of the actual depth extent with Y down.
+Its render tag must match, independently of the published stereo pair tag.
+The host rejects unavailable offsets; unjittered motion remains marked unjittered.
+This follows Cyberpunk's frame-interpolation prepare path and OFXR's native
+DLSS-G depth-jitter contract. Optical mode does not consume these guides and is
+unchanged. This repairs missing input metadata, not established smear acceptance.
+
+Native camera-cut serials now travel with those raster samples (shared layout 46).
+Guided OFXR resets each eye on a changed serial even when pair frame numbers stay
+continuous. Only an accepted publication consumes a cut; repeats do not extend it
+and rejected publications cannot lose it. This supplements frame-gap/epoch checks,
+without resetting on ordinary continuous head motion or suppressing legitimate
+resets. Optical mode retains its upstream image-based scene-change detection.
+
+The rendering-mode audit extended two applicable repairs: authored particle-effect FOV is
+restored independently of widened visibility FOV in native stereo, AER and AFW,
+and the recognized unjittered camera pass clears retained raster jitter in AER too.
+Normal raster jitter, coverage and both foveation layers are preserved. A bounded
+AER yaw run verified the particle hook and balanced eye rendering without FG.
+The finite-world right-eye fog/celestial-origin corrections and same-tick second
+render bookkeeping were not copied to AER, which renders each eye through its own
+full frame. AFW also renders each source eye through a full frame; its measured
+row-only jitter mode builds and de-jitters the projection from the engine table.
+Do not apply the frozen-camera workaround to that mode: the earlier AFW measurements
+showed worse motion-vector agreement when those projection terms were overridden.
+The owner explicitly requested the applicable haze repair in AFW too. Its previous
+mode exclusion was removed; camera ownership and exact widened-scalar matching
+still guard the particle-only restore. Offline ownership checks pass; AFW headset
+acceptance is not established. Broader AFW reconstruction and optimization remain
+parked. This audit does not establish headset AER quality.
+
+The separate sea-fog UV-to-ray correction also applies to native stereo, AER
+and AFW. All three consume the same full-viewport CS175 coefficients; horizontal
+UV must span the complete clip-space interval in each source render. The hook
+still checks the main camera, producer signature and all nine native coefficients,
+and leaves flat/menu renders unchanged. This is distinct from the native right-eye
+origin rebase, which remains restricted to that second-render path. The native
+machine-code projection fixtures include symmetric and asymmetric views; passing
+them establishes the ray calculation, not headset acceptance in AER or AFW.
+
+Launcher production source has been reconciled into this checkout; the owner's
+accepted single-executable build uses `launcher/ui/`, not `ui-kit/` or an older
+parent-folder source copy. Picture exposes the existing `cutscene_bars_scale`
+key with default 1.5, preserving saved values. The owner will test the launcher;
+do not continue launcher inspections or UI tests without a new request.
+
+November 20 posture/transition follow-up: an action learned briefly at standing
+height was subsequently used to suppress its stationary crouch, while moving
+released that suppression. Only the previously measured wounded pain-idle action
+now receives that idle-dip hold. Running, rolling and contact-based defense holds
+retain their separate policies. A crawl fade could also remain opaque after a
+load stopped calling its body update. The context update now releases abandoned
+crawl/mount fade requests without applying their pending turns. Offline tests
+cover both paths; headset acceptance remains open.
+
+Young Jin's loaded training moveset contains the saved adult light, heavy and
+blocked attack IDs. Its class-24 attack component was found at hero+0x408 ->
++0x238; the adult saved +0x230 path instead resolved to class 11 in that scene.
+The child-only record resolver reuses those attacks through the current component,
+requires the attack ID in its moveset, and preserves the adult saved paths and
+library. It cannot fall through to a message carrying an adult weapon handle.
+Consuming a record on the child also invalidates its live-pointer shortcut, so
+returning to an adult at a reused actor address resolves the original adult path
+again. The attack bytes, saved offsets and saved calibration are retained.
+Offline checks cover adult-child-adult reuse and missing component/attack refusal.
+This is loaded-data and resolver evidence; training damage and tutorial outcomes
+still require combat acceptance.
+
+Young Jin's training rig was observed with 634 joints, head selection 78, hip
+attachment 583 and held training-weapon attachment 616. The adult 637 weapon
+attachment is out of bounds on this rig; mapping the head does not establish
+weapon support. Preserve this as open work until native and VR weapon ownership
+are reconciled. The child neck cache formerly overwrote the adult's unsuffixed
+neck setting even when the saved head/count still named the adult. Non-adult
+head caches now use rig-specific keys, with legacy reads permitted only for a
+matching saved joint count and valid head. Standing/run classification memory
+also belongs to the current model/count/scale. The topology-checked training
+idle may establish its own standing height; it does not change world scale or
+adult calibration. Offline transition checks and all three builds pass; physical
+child sword interaction and headset camera acceptance remain unverified.
+
+Physical sword calibration now has separate adult and verified-child banks.
+The startup unsuffixed settings belong to adult Jin even when a save loads young
+Jin first. Child captures use `_rig_634` keys; stale model/epoch writers are refused.
+Switching between these rigs releases transient hand locks and queued captures,
+then restores the corresponding settings. The child's hip rail is seeded from
+his own authored attachment pair; no adult joint IDs or captured grip offsets
+are copied into it. Actual DLL fixtures exercise child-first load, repeated ticks,
+address reuse, saved-key separation and exact restoration of the adult settings.
+This follows playbook FAIL-HAND-014's per-model calibration rule. The existing
+native captures contain no valid child sheathed-home sample, so the training
+sword's complete physical draw/sheath behavior remains unverified.
+
+## Optional collision feature boundary
+
+Native actor ownership alone does not distinguish body from held gear. Exclude
+generic actor-owned shapes, including the player's movement capsule, and add
+separately verified body-only geometry. Hands must not collide with their own
+IK-driven arms. Bind-space hand volumes must retain a stable radius while the
+fingers curl; resizing them every pose restarts continuous sweeps and can defeat
+wall contact. A weapon correction changes the arm holding it, so final body and
+weapon geometry must be checked together before treating the correction as valid.
+
+Optional collision integration must share one native query hook with its observer.
+Keep the real engine caller available to both; a wrapper return address cannot
+stand in for the verified physics phase. Copy owned geometry at that phase and
+prepare it off the body worker. A failed copy invalidates the previous scene
+immediately, including while preparation is pending. Owner, rig and coordinate
+basis changes require a new generation; stale work cannot republish an old scene.
+Final pose corrections must preserve hand/item rotation and arm lengths, keep a
+support grip coherent, and reject the entire correction when either arm cannot
+reach. Emit collision haptics only after successful pose application. These source
+contracts do not establish that native acquisition or final gameplay wiring is
+active; keep incomplete features disabled.
+
+The optional hand/weapon collision system must not introduce physical blocking
+against other characters' swords or weapons. This exclusion applies to both
+hands and held weapons; existing combat, parries and their feedback remain
+separate. Actor ownership alone is insufficient to prove a collider is body-only,
+since equipped weapon shapes can share that actor. The generic capture adapter
+excludes unproven other-actor shapes. A body-only producer must prove its role
+before restoring those shapes to hand collision. Player-owned held items and
+IK-driven arms also require explicit self-exclusion before runtime activation.
+
+Impact haptics use relative contact-point velocity from consecutive owned physics
+samples, including surface rotation. Missing motion continuity is unknown rather
+than stationary. New/retired/replaced geometry, teleports and changing dimensions
+must not create an impact pulse. Motion metadata belongs to each acquisition and
+must not be retained inside a reused immutable geometry cache. Offline fixtures
+establish these contracts, not completed native integration or headset acceptance.

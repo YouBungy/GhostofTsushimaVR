@@ -8,6 +8,7 @@
 #include "services.h"
 #include "net.h"
 #include "bundle.h"
+#include "update_order.h"
 #include <functional>
 
 #ifndef GOTVR_RELEASE_TAG
@@ -53,6 +54,20 @@ inline bool parseManifest(const std::string &text, Manifest &m, std::string &err
 
 inline std::wstring exePath() { wchar_t b[MAX_PATH * 2]; DWORD n = GetModuleFileNameW(nullptr, b, MAX_PATH * 2); return std::wstring(b, n); }
 inline const std::string &selfSha() { static const std::string s = win::sha256File(exePath()); return s; }
+// When this launcher was built: the time its linker wrote into the exe; the compile time when that is absent.
+inline long long builtAt() {
+    const BYTE *base = (const BYTE *)GetModuleHandleW(nullptr);
+    if (base) {
+        const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
+        if (dos->e_magic == IMAGE_DOS_SIGNATURE && dos->e_lfanew > 0 && dos->e_lfanew < 0x1000) {
+            const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+            const DWORD t = nt->Signature == IMAGE_NT_SIGNATURE ? nt->FileHeader.TimeDateStamp : 0;
+            if (t > 1735689600u && t < 4102444800u) return (long long)t;   // 2025 .. 2100: a real time, not a reproducible-build marker
+        }
+    }
+    return compileEpoch(__DATE__ " " __TIME__);
+}
+inline bool olderThanThis(const Manifest &m) { return olderRelease(GOTVR_RELEASE_TAG, m.tag, builtAt(), m.published); }
 inline bool singleFile() { return !win::resDirOverride().empty(); }   // only the one-file launcher can replace itself
 inline std::string page() { return std::string("https://github.com/") + kRepo + "/releases"; }
 
@@ -62,15 +77,16 @@ inline bool fetchManifest(Manifest &m, std::string &err) {
     return parseManifest(r.body, m, err);
 }
 
-// {current:{tag,commit,sha256,singleFile}, latest:{tag,commit,published,title,size,sha256}, updateAvailable, canUpdate, page}
+// {current:{tag,commit,sha256,singleFile}, latest:{tag,commit,published,title,size,sha256}, updateAvailable, canUpdate, releaseOlder, page}
+// releaseOlder: the newest release on GitHub is older than this launcher - it is never offered (update_order.h).
 inline std::string check(std::string &err) {
     Manifest m;
     if (!fetchManifest(m, err)) return "";
-    const bool differs = !selfSha().empty() && selfSha() != m.sha256;
+    const bool other = !selfSha().empty() && selfSha() != m.sha256, older = other && olderThanThis(m), differs = other && !older;
     json::Writer w; w.beginObject();
     w.key("current").beginObject().kv("tag", GOTVR_RELEASE_TAG).kv("commit", GOTVR_RELEASE_COMMIT).kv("sha256", selfSha()).kv("singleFile", singleFile()).endObject();
     w.key("latest").beginObject().kv("tag", m.tag).kv("commit", m.commit).kv("published", m.published).kv("title", m.title).kvInt("size", (long long)m.size).kv("sha256", m.sha256).endObject();
-    w.kv("updateAvailable", differs).kv("canUpdate", differs && singleFile()).kv("page", page());
+    w.kv("updateAvailable", differs).kv("canUpdate", differs && singleFile()).kv("releaseOlder", older).kv("page", page());
     w.endObject();
     return w.text();
 }
@@ -98,6 +114,7 @@ inline std::string apply(const std::function<void(const std::string &, unsigned 
     Manifest m;
     if (!fetchManifest(m, err)) { code = "network"; return ""; }
     if (m.sha256 == selfSha()) { code = "current"; err = "This launcher is already the newest release."; return ""; }
+    if (olderThanThis(m)) { code = "older"; err = "The newest release on GitHub (" + m.tag + ") is older than this launcher, so it was not installed. Nothing was changed."; return ""; }
     const std::wstring dir = win::join(svc::stateDir(), L"update"), part = win::join(dir, L"GoTVRLauncher.download");
     bundle::removeTree(dir);
     if (!win::makeDirs(dir)) { code = "io"; err = "Cannot create " + win::utf8(dir) + "."; return ""; }

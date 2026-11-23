@@ -150,6 +150,14 @@ static inline bool parHit(ParOpen &o, const void *en, u64 hit = 0) {
 // 0.22.174 (owner: "Do not do the anti-stun-lock on enemies who will die"): your next blow would kill it - its health at most the blow's damage (the biggest
 // plain katana blow seen on that enemy, else on any enemy, else a fallback), with a margin
 static inline bool wouldDie(float hp, float estDmg, float margin = 1.15f) { return hp > 0.0f && estDmg > 0.0f && hp <= estDmg * margin; }
+// 23 Nov (owner: "the enemies would sometimes cause Jin to play a finisher animation when I used to have that rule on for the guard when guard is up
+// regardless of health - we need to not have that happen"). The game plays a finisher only when ITS OWN attack kills (its plan "Kill": flat, 22 Nov -
+// every kill was the light attack's 25 meeting 20 health; 0.22.173 - a telegraph at 9.2 health). The blade's blow is another number (51 - 82 at the
+// castle), so "your next blow would kill it" says nothing about the game's attack. A telegraph at an enemy your blow would kill is safe from a finisher
+// only when the game's own light attack cannot kill it: gameDmg = what the telegraph's own hit records carried this session (0 = none seen yet - then
+// only an enemy at its FULL health counts as safe).
+static inline bool telNoFinisher(float hp, float fullHp, float gameDmg, float margin = 1.25f) {
+    if (!(hp > 0.0f)) return false; if (gameDmg > 0.0f) return hp > gameDmg * margin; return fullHp > 0.0f && hp >= fullHp - 0.5f; }
 
 // 0.22.174 (owner: "we need enemies to be protected during combo attacks"; "NOT windup - just during their combo, and RIGHT before their attack lands on me";
 // "make sure they are still invulnerable during combos/right before attack"): your blade does NO damage to an enemy (nothing else changes - no deflect, no parry,
@@ -157,7 +165,9 @@ static inline bool wouldDie(float hp, float estDmg, float margin = 1.15f) { retu
 // lead ms of a wind-up whose reach time is learned. The first wind-up of an attack is open (trade hits). The perfect-parry counter and an attack you parried
 // (its own rule) are not protected
 enum Prot { P_NONE = 0, P_STRIKE = 1, P_COMBO = 2, P_LANDING = 3 };
-struct ProtIn { int phase = 0; bool melee = false, combo = false, counter = false, parriedOpen = false, ppWindow = false; u64 wuMs = 0; int reachMs = 0, leadMs = 120, floorMs = 300; };
+struct ProtIn { int phase = 0; bool melee = false, combo = false, counter = false, parriedOpen = false, ppWindow = false; u64 wuMs = 0; int reachMs = 0, leadMs = 120, floorMs = 300;
+    bool imminentOnly = false; u64 strikeAgeMs = ~u64(0);
+};
 // 0.22.197 (owner 2026-11-06 12:33: "no windup protection, just combo protection, which isn't even working because I can hit enemies during combo";
 // "I keep missing after a perfect parry"): ONLY a combo is protected - every blow of an enemy's combo after its first (its wind-up, its strike, its end /
 // recovery) and the gap of up to 700 ms after such a blow (combo = caller's gtr::inCombo). No strike protection, no "right before it lands" (P_STRIKE /
@@ -175,6 +185,16 @@ struct ProtIn { int phase = 0; bool melee = false, combo = false, counter = fals
 //     return P_NONE; }
 static inline int protect(const ProtIn &p) {   // 0.22.197
     if (!p.melee || p.counter || p.parriedOpen || p.ppWindow) return P_NONE;
+    // Khotun's explicit exception: only a bounded interval around the strike,
+    // even on a combo blow. Never protect the full combo/recovery or a stale phase.
+    if (p.imminentOnly) {
+        if (p.leadMs <= 0) return P_NONE;
+        if (p.phase == 2 && p.strikeAgeMs < (u64)p.leadMs) return P_STRIKE;
+        const u64 reach = p.reachMs > 0 ? (u64)p.reachMs : 0;
+        const u64 lead = (u64)p.leadMs;
+        if (p.phase == 1 && reach && p.wuMs >= (reach > lead ? reach-lead : 0) && p.wuMs < reach+lead) return P_LANDING;
+        return P_NONE;
+    }
     if (p.combo) return P_COMBO;
     return P_NONE; }
 // a wind-up is a combo's next blow when its previous ATTACK state (wind-up / strike) was within chainMs, or its end / recovery within gapMs
@@ -194,6 +214,8 @@ static inline bool selfTest174() {
       parNote(o, &a, 78, 3000); ok &= parOpen(o, &a, 3000, 4000, 2) && parOpen(o, &a, 6999, 4000, 2) && !parOpen(o, &a, 7000, 4000, 2);   // a new parry; 4 s
       parNote(o, &b, 90, 7100); ok &= !parOpen(o, &a, 7200, 4000, 2) && parOpen(o, &b, 7200, 4000, 2); }      // another enemy parried: only it
     ok &= wouldDie(9.2f, 80.0f) && wouldDie(90.0f, 80.0f) && !wouldDie(100.0f, 80.0f) && !wouldDie(0.0f, 80.0f) && !wouldDie(50.0f, 0.0f);
+    ok &= telNoFinisher(70.0f, 70.0f, 25.0f) && telNoFinisher(45.0f, 70.0f, 25.0f) && !telNoFinisher(20.0f, 70.0f, 25.0f) && !telNoFinisher(9.2f, 300.0f, 25.0f);   // 23 Nov the game's 25: 70 / 45 safe, 20 / 9.2 a finisher
+    ok &= telNoFinisher(70.0f, 70.0f, 0.0f) && !telNoFinisher(45.0f, 70.0f, 0.0f) && !telNoFinisher(0.0f, 70.0f, 0.0f) && !telNoFinisher(70.0f, 0.0f, 0.0f);   // the game's damage not seen yet: full health only
     { ProtIn p; p.melee = true; ok &= protect(p) == P_NONE;
       p.phase = 2; ok &= protect(p) == P_NONE;                                  // 0.22.197 a first blow's strike: open
       p.phase = 1; ok &= protect(p) == P_NONE;                                  // a first wind-up: open

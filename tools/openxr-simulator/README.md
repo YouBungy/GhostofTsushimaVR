@@ -35,8 +35,20 @@ analog squeeze from 0 to 1, with 0.5 as the click threshold. An omitted grip
 leaves its state alone. Send `grip: 0` explicitly in cleanup. This input reaches
 the normal OpenXR action and the matched tracking packet. Always release
 test buttons in cleanup. Include the intended position/yaw/pitch in each command:
-omitting pose fields restores the upstream defaults. A command acknowledgement
+omitting pose fields restores the upstream defaults. Controller positions are
+`posX`, `posY`, and `posZ`, not `x`, `y`, and `z`. For example, a stationary right
+controller command is `{"hand":1,"posX":0.2,"posY":-0.3,"posZ":-0.4,"yaw":0,"pitch":0,"grip":0}`.
+Unknown position keys silently leave the upstream defaults in use; a consumed
+command alone cannot validate a requested hand position. A command acknowledgement
 confirms consumption, not that the game performed the requested action.
+For menu confirmation use the right controller's `buttonA` press and release.
+The isolated `near.txt` command `pad MASK MS` uses the timed **combat** input lane;
+`vrin::padImpl` deliberately clears that lane in flat/menu contexts. Its log can
+therefore confirm a requested press without the menu receiving it. Do not remove
+that safety gate or infer broken controller bindings from this diagnostic.
+The `pad` parser also masks its argument to 16 bits. It cannot send the synthetic
+stick bits used by `requestChord`: `pad 200008 250` sends only D-pad right, not
+the draw/sheath gesture. Do not count that request as a native sheathe trial.
 In particular, the runtime can consume a complete short press while the game's
 thread is stalled. A double-tap test needs evidence that the game saw both edges
 and entered the intended action; prompt file consumption alone is insufficient.
@@ -56,6 +68,21 @@ body/camera deltas as a mod regression.
 
 The Khronos loader ignores `XR_RUNTIME_JSON` in an elevated process (game run as administrator). The
 host logs a warning when that happens.
+
+### Startup checks
+
+A direct game launch can hand off to Steam and exit successfully while Steam
+waits at a custom-arguments confirmation. Check Steam's pending window and
+launch log before retrying or treating the short-lived process as a game crash.
+The executable contains `-nolauncher`, but that alone does not validate the route:
+one local attempt crashed during swapchain initialization, while the same test
+pair subsequently reached gameplay through the game's normal Play button.
+Retain the crash as an unresolved startup observation; use the demonstrated
+normal route for the next gameplay test.
+
+The native launcher's Play button destroys that launcher window. A failed refresh
+of its old window handle can therefore follow a successful click. Enumerate fresh
+game windows and inspect current logs before retrying Play or launching again.
 
 ## Build (MinGW, same toolchain as the mod)
 

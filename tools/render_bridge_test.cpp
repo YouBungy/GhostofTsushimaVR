@@ -5,12 +5,13 @@
 static void logf(const char *, ...) {}
 #include "../mod/src/render_bridge.h"
 static int failures, requests, publications;
+static bool acceptGuide=true;
 static OFXR_ControlSnapshotV2 state;
 static OFXR_DlssGuidePublicationV2 publication;
 static void check(bool ok, const char *name) { if (!ok) { ++failures; printf("FAIL: %s\n", name); } }
 static int controlGet(OFXR_ControlSnapshotV2 *p) noexcept { *p = state; return 1; }
 static int controlSet(const OFXR_ControlSettingsV2 *p) noexcept { state.desired = *p; ++requests; return 1; }
-static int guide(const OFXR_DlssGuidePublicationV2 *p) noexcept { publication = *p; ++publications; return 1; }
+static int guide(const OFXR_DlssGuidePublicationV2 *p) noexcept { publication = *p; ++publications; return acceptGuide ? 1 : 0; }
 int main() {
     using namespace render_bridge;
     getControl = controlGet; setControl = controlSet; publish = guide; requested = true; cfg.frameGen = 2;
@@ -22,17 +23,21 @@ int main() {
     state.desired.backend = 2; n = requests; control(true, false, false, true); check(requests == n + 1 && state.desired.backend == 0, "a profile backend of 2 is corrected to 0");
     cfg.ofxrBackend = -1; state.desired.backend = 2; n = requests; control(true, false, false, true); check(requests == n && state.desired.backend == 2, "ofxr_dlssg_backend=-1 leaves the profile backend");
     cfg.ofxrBackend = 0; control(true, false, false, true); check(state.desired.backend == 0, "back to backend 0");
-    auto send = [](int eye, unsigned frame, unsigned depth, unsigned motion, float ms = 16) {
+    auto send = [](int eye, unsigned frame, unsigned depth, unsigned motion, float ms = 16, uint64_t cut = 0) {
         guides(eye, (ID3D12Resource*)1, (ID3D12Resource*)2, (ID3D12Resource*)3,
                (ID3D12CommandQueue*)4, (ID3D12GraphicsCommandList*)5, 2816, 2816,
-               frame, depth, motion, 1877, 1877, 1877, 1877, .1f, ms);
+               frame, depth, motion, 1877, 1877, 1877, 1877, .1f, ms, eye ? -.375f : .25f, eye ? .125f : -.4375f, cut);
     };
     send(0, 100, 98, 100); send(0, 100, 100, 98); send(0, 100, 100, 100, 0);
     check(publications == 0, "reject mismatched or untimed guides");
     send(0, 100, 100, 100); check(publications == 1 && publication.reset && publication.depth_inverted && publication.depth_infinite && publication.scale_x == -1877, "first left guides reset and units");
     check(std::isfinite(publication.camera_far) && publication.camera_far > publication.camera_near, "OFXR native validation requires finite far greater than near even with infinite depth");
+    check(publication.jitter_x==.25f && publication.jitter_y==-.4375f && !publication.jittered,
+          "left raster-depth offset is carried without marking motion vectors jittered");
     send(0, 100, 100, 100); check(publications == 1, "repeat image not republished");
     send(1, 100, 100, 100); check(publications == 2 && publication.reset && publication.stream == 0x475456520002ull, "independent right history");
+    check(publication.jitter_x==-.375f && publication.jitter_y==.125f,
+          "right depth retains its own projection offset");
     send(0, 102, 102, 102); check(!publication.reset, "continuous pair keeps history");
     send(0, 108, 108, 108); check(publication.reset, "skipped pairs reset history");
     control(true, true, false, true); n = publications; send(0, 110, 110, 110);
@@ -43,6 +48,18 @@ int main() {
     cfg.frameGen = 1; control(true, false, false, true);
     check(active && state.desired.frame_generation == 0 && state.desired.motion_vectors == 0, "optical comparison mode");
     n = publications; send(0, 112, 112, 112); check(publications == n, "optical mode does not publish DLSS guides");
+    cfg.frameGen = 3; state.desired.backend = 3; control(true,false,false,true);
+    check(active && state.desired.frame_generation == 1 && state.desired.motion_vectors == 1 && state.desired.backend == 0,
+          "full FidelityFX interpolation requests its SDK generator and engine guides");
+    previousFrame[0]=previousFrame[1]=0;
+    n=publications;send(0,114,114,114);send(1,114,114,114);
+    check(publications==n+2 && publication.reset,"full FidelityFX receives independently primed eye guides");
+    n=publications;send(0,116,114,116);check(publications==n,"full FidelityFX rejects stale depth");
+    control(false,false,false,true);send(0,116,116,116);
+    check(!active && publications==n,"full FidelityFX cannot accept an alternating eye as a native pair");
+    control(true,true,false,true);check(!active,"full FidelityFX leaves AFW disabled");
+    control(true,false,true,true);check(!active,"full FidelityFX leaves flat menu disabled");
+    cfg.frameGen=1;control(true,false,false,true);
     // optical frame generation: the backend follows the multiplier OFXR's profile holds - FidelityFX (0) at 2x, the NVIDIA route that can do 3x (3) at 3x
     check(state.desired.backend == 0, "optical 2x is requested with backend 0");
     cfg.ofxrTriple = true; n = requests; control(true, false, false, true); check(requests == n + 1 && state.desired.backend == 3, "optical 3x is requested with backend 3");
@@ -91,11 +108,80 @@ int main() {
     check(render_policy::retireGuides(true,false,true,false,false), "stalled producer still retires history");
     check(render_policy::retireGuides(false,true,true,false,false), "leaving native gameplay retires history");
     check(!render_policy::retireGuides(true,true,true,true,true), "complete guided stereo preserves history");
-    check(render_policy::repeatNativeFg(true,true,true,true,true,true,true,true), "unchanged guided pair reuses released images");
+    check(render_policy::repeatNativeFg(2,true,true,true,true,true,true,true,true), "unchanged guided pair reuses released images");
     for (int missing=0;missing<8;++missing) {
+        if(missing==2)continue; // guide age expires separately from color identity
         bool guards[8]={true,true,true,true,true,true,true,true};guards[missing]=false;
-        check(!render_policy::repeatNativeFg(guards[0],guards[1],guards[2],guards[3],guards[4],guards[5],guards[6],guards[7]),
-              "new, stale, unprimed or partial pair must not reuse released images");
+        check(!render_policy::repeatNativeFg(2,guards[0],guards[1],guards[2],guards[3],guards[4],guards[5],guards[6],guards[7]),
+              "new, unprimed or partial pair must not reuse released images");
     }
+    check(render_policy::repeatNativeFg(1,true,false,true,true,true,true,true,false),
+          "optical repeats preserve capture identity without inventing guides");
+    check(!render_policy::repeatNativeFg(3,true,false,true,true,true,true,true,false),
+          "full FI still requires matching guides on repeats");
+    for (int mode : {0,4})
+        check(!render_policy::repeatNativeFg(mode,true,true,true,true,true,true,true,true),
+              "disabled or unsupported generator cannot retain native FG images");
+    for(int mode:{1,2,3})check(render_policy::repeatNativeFg(mode,true,false,false,true,true,true,true,false),
+          "expired guides cannot turn unchanged live color into a new endpoint");
+    for (int missing : {0,3,4,5,6}) {
+        bool guards[8]={true,false,true,true,true,true,true,false};guards[missing]=false;
+        check(!render_policy::repeatNativeFg(1,guards[0],guards[1],guards[2],guards[3],guards[4],guards[5],guards[6],guards[7]),
+              "optical repeat cannot bypass context, release or eye identity");
+    }
+    // Three produced pairs, six display requests. A temporary producer stall
+    // must retain the endpoint, rather than creating three fake optical inputs.
+    unsigned displayed=0, captures=0, repeats=0;
+    for (unsigned frame : {100u,100u,102u,102u,102u,104u}) {
+        const bool same=displayed==frame;
+        if(render_policy::repeatNativeFg(1,true,false,true,displayed!=0,displayed!=0,same,same,false))++repeats;
+        else {++captures;displayed=frame;}
+    }
+    check(captures==3 && repeats==3 && displayed==104,
+          "optical stalled sequence captures each real endpoint exactly once");
+    cfg.frameGen=3;control(true,false,false,true);previousFrame[0]=previousFrame[1]=0;
+    send(0,200,200,200,16,40);send(1,200,200,200,16,40);
+    send(0,202,202,202,16,40);check(!publication.reset,"steady shot preserves left history");
+    send(1,202,202,202,16,40);check(!publication.reset,"steady shot preserves right history");
+    send(0,204,204,204,16,41);check(publication.reset,"continuous frame IDs still reset on native shot cut");
+    send(1,204,204,204,16,41);check(publication.reset,"same native shot cut resets the other eye independently");
+    send(0,206,206,206,16,41);check(!publication.reset,"cut resets only the first accepted frame");
+    send(1,206,206,206,16,41);check(!publication.reset,"right cut reset is not prolonged");
+    acceptGuide=false;send(0,208,208,208,16,42);
+    check(publication.reset && previousFrame[0]==206 && previousCut[0]==41,"rejected publication cannot consume the cut");
+    acceptGuide=true;send(0,208,208,208,16,42);check(publication.reset,"retry retains required cut reset");
+    send(1,208,208,208,16,42);
+    auto historyPlan=historyRestart.plan(true,208,208);historyRestart.submitted(historyPlan,true);
+    send(0,212,212,212,16,42);check(publication.reset,"one omitted native render still requires reset");
+    check(!historyRestart.plan(true,212,212).valid,"only one published eye cannot announce a stereo restart");
+    acceptGuide=false;send(1,212,212,212,16,42);check(!historyRestart.plan(true,212,212).valid,"refused right guide cannot complete a reset");
+    acceptGuide=true;send(1,212,212,212,16,42);historyPlan=historyRestart.plan(true,212,212);
+    check(historyPlan.valid&&historyPlan.space!=historyRestart.space,"actual successful stereo publications choose early reset");
+    historyRestart.submitted(historyPlan,true);check(historyRestart.plan(true,212,212).space==historyPlan.space,"same published image retains reset space");
+    float depthOffset[2]{};
+    check(render_policy::depthJitter(200,200,.5f/1877,.875f/1877,1877,1877,depthOffset) &&
+          std::fabs(depthOffset[0]-.25f)<1e-6f && std::fabs(depthOffset[1]+.4375f)<1e-6f,
+          "projection offset converts to top-left depth pixels at actual render size");
+    check(!render_policy::depthJitter(199,200,0,0,1877,1877,depthOffset),"stale raster projection refused");
+    check(!render_policy::depthJitter(200,200,NAN,0,1877,1877,depthOffset),"invalid raster offset refused");
+    check(!render_policy::depthJitter(200,200,1,0,1877,1877,depthOffset),"asymmetric frustum shift is not a jitter sample");
+    check(!render_policy::depthJitter(200,200,0,0,0,1877,depthOffset),"missing depth extent refused");
+    check(render_policy::depthJitter(200,200,0,0,1877,1877,depthOffset),"valid zero jitter accepted");
+    // Classify the effective V2 request, including backend=-1 and hidden
+    // runtime multiplier retained from OFXR startup, without guessing 2x.
+    multiplierProfile.startup=ofxr_multiplier::startup(0,0,{0,3});
+    cfg.frameGen=1;cfg.ofxrTriple=false;cfg.ofxrOpticalBackend=0;
+    control(true,false,false,true);check(configuredMultiplier==3,"modern optical frame_multiplier=3 retained");
+    cfg.frameGen=3;control(true,false,false,true);
+    check(configuredMultiplier==2,"V2 fullFI uses triple rather than optical runtime factor3");
+    cfg.frameGen=2;control(true,false,false,true);
+    check(configuredMultiplier==2,"V2 DLSS-G does not reinterpret runtime factor3 as triple");
+    multiplierProfile.startup=ofxr_multiplier::startup(0,0,{0,4});
+    control(true,false,false,true);check(configuredMultiplier==4,"V2 DLSS-G carries explicit runtime factor4");
+    cfg.frameGen=1;cfg.ofxrOpticalBackend=-1;state.desired.backend=3;
+    control(true,false,false,true);check(configuredMultiplier==2,"backend=-1 resolves through actual desired Djules backend");
+    multiplierProfile.startup={};control(true,false,false,true);
+    check(active&&configuredMultiplier==0,"unknown factor leaves optical active without inventing2x");
+    control(true,false,true,true);check(!active,"unknown classification does not bypass menu disable");
     printf("render bridge: %d failures\n", failures); return failures ? 1 : 0;
 }

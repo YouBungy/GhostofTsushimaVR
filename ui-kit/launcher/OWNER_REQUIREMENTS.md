@@ -4,9 +4,29 @@ These instructions supersede earlier prototype defaults, examples, and simulatio
 
 ## DO NOT CHANGE THE OWNER'S DEFAULT INI SETTINGS
 
+### Alpha baseline authorization, November 23
+
+The owner now explicitly authorizes using the current personal settings as public
+tester defaults, excluding DLSS choices, frame generation, CheekyDLSS and
+expensive scenario-specific diagnostic/debug/cheat/consumable settings. Useful
+startup, error, compact performance and combat logs remain enabled. Do not blanket
+disable settings merely because their names contain debug or diagnostic. This supersedes the older exact-copy
+and private-profile requirements below for the shipped baseline only.
+`tools/alpha_defaults.py` makes this explicit capture; all gameplay/calibration
+values remain the approved values. Optional DLSS/OFXR/Cheeky features start off.
+Renderer correctness switches are retained. Scenario diagnostics and cheats are
+off, but lightweight error/timing logs and calibration hotkeys remain available.
+The current checksum and complete values are in `defaults/owner-defaults.json`;
+historical hashes below do not identify the current alpha baseline.
+
+The live INI still wins. Opening, updating or installing the launcher must never
+apply the baseline over an existing file. F1-F3 adjust wrist position; F4-F6
+adjust rotation, with Shift reversing the step. No key press means no calibration
+write. `release/` is a local output directory and must never be tracked.
+
 The owner explicitly requires their settings to be the launcher defaults. Do not optimize, sanitize, normalize, reset, migrate, or replace any owner value because another default seems better. This includes debug/experimental values, calibration, grips, hidden settings, and renderer settings. Do not copy repository defaults over the installed INI.
 
-Authoritative capture: `defaults/owner-defaults.ini` is an exact byte copy of the installed `<GAME_DIR>/GoTVR/gotvr.ini` at the owner's request. `owner-defaults.json` records its source, timestamp, SHA-256, and all 567 parsed keys. `owner-defaults.js` drives the design's initial values. The snapshot hash is `175b85c75d5492ae621f2c0f0395feb2e2e7b7805caf4d7fe0783a8dad3149cf (renewed 2026-11-16 at the owner's request from his current settings, without the test marker; render size 2816 and head joint 123 kept; the profile before it: aa32a0c950e0d7f7d408aae7e9a11a6f61605d5f96c7076341bf7e9cd21013fb)` (2026-11-15, at the owner's request: `xr_display_hz=0`, the headset runtime's own refresh rate instead of a requested 72 Hz; 2026-11-08, at the owner's request: `stance_special=0`, stance specials on the Y button off by default; the original capture was `fd5c219a515b37151b3003f7a0a122a3aef5803090b76c48d21a71fdd22d99ce`).
+Authoritative capture: `defaults/owner-defaults.ini` is an exact byte copy of the installed `<GAME_DIR>/GoTVR/gotvr.ini` at the owner's request. `owner-defaults.json` records its source, timestamp, SHA-256, and all 567 parsed keys. `owner-defaults.js` drives the design's initial values. The snapshot hash is `aa32a0c950e0d7f7d408aae7e9a11a6f61605d5f96c7076341bf7e9cd21013fb` (2026-11-15, at the owner's request: `xr_display_hz=0`, the headset runtime's own refresh rate instead of a requested 72 Hz; 2026-11-08, at the owner's request: `stance_special=0`, stance specials on the Y button off by default; the original capture was `fd5c219a515b37151b3003f7a0a122a3aef5803090b76c48d21a71fdd22d99ce`).
 
 For this personal launcher, use the owner snapshot as the default profile. On any existing installation, read the live INI and display its current values; live edits take precedence over the snapshot. A newly exposed setting must use its existing live value, or the captured owner value if no live file exists. If neither supplies a value, show unset/inherited until source semantics and owner intent are established; never silently write a generic default.
 

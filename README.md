@@ -17,7 +17,7 @@ Step into Jin's world. Draw your katana, parry with your hands, pull back a bows
 - **Explore in first person:** head tracking, room-scale movement, and a visible body with controller-driven arms.
 - **Choose your rendering mode:** native same-frame stereo, alternate-eye rendering, or experimental AFW.
 
-> **In development.** Movement jitter, AFW ghosting/lighting, some particles, and headset menu delays are still being worked on. This is not a finished release.
+> **Early alpha.** Expect bugs. AFW quality work is currently paused; native stereo is the default. OFXR can still show intermittent stalls and needs further headset validation.
 
 ## What you need
 
@@ -29,9 +29,9 @@ Tested with Quest 3 through Virtual Desktop. **Single-player only; do not use th
 
 ## Getting started
 
-**With the launcher:** download `GoTVRLauncher.exe` from the [latest release](https://github.com/YouBungy/GhostofTsushimaVR/releases/latest). That one file is all you need: run it, and it finds the game, installs the mod and its settings, and keeps a backup of anything it replaces. It also tells you when a newer release is out and updates itself on request ([how releases work](docs/RELEASES.md)). Windows may warn about an unknown publisher the first time, because the file is not code-signed.
+Download **GoTVRLauncher.exe** from [Releases](https://github.com/YouBungy/GhostofTsushimaVR/releases), open it, select the game folder, and install. It includes the mod and keeps existing settings when updating. Optional companions can be downloaded through the launcher.
 
-**From source:** this repository provides source code. Follow the [build instructions](docs/BUILDING.md) to produce the mod and obtain its runtime dependencies.
+For a manual installation, use a complete release package or follow the [build instructions](docs/BUILDING.md):
 
 1. Close the game and back up any existing mod files and settings.
 2. Copy the built `xinput1_4.dll` beside `GhostOfTsushima.exe`.
@@ -39,7 +39,7 @@ Tested with Quest 3 through Virtual Desktop. **Single-player only; do not use th
 4. For a new installation, copy `mod/gotvr.ini` into `GoTVR`. **Keep your existing INI when updating.**
 5. Start your OpenXR runtime, then launch the game through Steam.
 
-The included INI currently selects **AFW**. Adjust settings with the game closed. For native same-frame stereo, use `vr_same_frame=1` and `vr_afw=0`; keep `xr=4` for VR.
+The included INI selects **native same-frame stereo**. Gameplay and hand calibration follow the approved alpha profile. DLSS, OFXR frame generation and CheekyDLSS are opt-in through the launcher. Keep your existing INI when updating.
 
 ## Graphics settings
 
@@ -52,7 +52,7 @@ Use these settings in the game to avoid known VR rendering problems.
 | Ambient occlusion / SSAO | **Off** | Can make arms and hands appear transparent. |
 | Screen-space shadows | **On** | Disabling them can bring back the transparent-arm artifact. |
 | Screen-space reflections | **Off recommended** | Can reflect hands incorrectly onto surfaces. |
-| Upscaling | **DLSS or TAA** | FSR and XeSS are untested. DLSS Quality is the current included setting. |
+| Upscaling | **DLSS or TAA** | The alpha starts with TAA. Choose DLSS Quality in the launcher if desired. FSR and XeSS are untested. |
 | Graphics preset | **Custom** | Start from High or Medium, then apply the settings above. Low can re-enable unwanted settings. |
 
 Avoid changing graphics settings during VR gameplay. If a change leaves the headset black or frozen, restart the game.
@@ -73,6 +73,13 @@ Quest-style button names; bindings can be changed in `GoTVR/gotvr.ini`.
 | Heal / item wheel | Tap X / hold X |
 | Pause | Left controller menu button |
 | Recenter | F11 |
+| Adjust hand position | F1 / F2 / F3: back / up / toward thumb, 1 cm |
+| Adjust hand rotation | F4 / F5 / F6: pitch / yaw / roll, 5 degrees |
+
+Hold Shift to reverse a calibration step. Changes save to your INI; these keys work with research diagnostics off.
+
+Useful startup, error, performance and combat logs remain enabled for alpha reports.
+Expensive scenario captures, memory scans and debug cheats are opt-in.
 
 ## Development & support
 

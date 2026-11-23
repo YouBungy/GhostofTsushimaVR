@@ -44,6 +44,17 @@ struct Cfg {
     float bladeSkipCm = 4.0f;   // the first cm of the blade from the guard do not cut
     int oneTarget = 1;          /* 0.19.52 (owner: "only let me hit one enemy at a time"): a swing that hit one target hits no other until a new swing begins */
     float exitCm = 12.0f;       /* 0.19.51 after a hit the blade must be this far outside the target's capsule (beyond contactCm) for rearmMs before it can hit it again */
+    // 22 Nov (owner, fourth headset run: "extending the hitbox didn't work right because I couldn't hit the last enemy" - his log: that
+    // enemy stood 2.3 m away and about fifteen recognised swings in 10 s made no blade contact at all). A blade is tested where it IS at
+    // each sample, plus the path of its TIP between two samples. With the frozen lesson's long blade the tip is metres past the enemy and
+    // the part of the blade at the enemy's distance moves 0.5 - 1 m between two samples (36 a second): it jumps over a 64 cm wide body.
+    // sweepMs > 0: the WHOLE blade's path from the sample before to this one is tested, in steps of at most sweepStepCm at its
+    // fastest point - and, beyond that, the path between the samples of the last sweepMs (the frozen lesson: 150). 0 = as before.
+    // Ordinary combat: 1 = the latest pair only (sword_hit_sweep, default 1). Same run, the fight after the lesson at 23 - 28 samples
+    // a second: a recognised swing at 21.1 m/s (648859937) at an enemy he killed a second later made no blade contact at all - at
+    // that speed the blade moves 80 cm and more between two samples, and enemies stand where its middle passes, not its tip.
+    int sweepMs = 0;
+    float sweepStepCm = 15.0f;
 };
 struct Target { int id = -1; V3 a, b; float r = 30.0f; bool reeval = false, reevalPass = false; uint64_t swingAt = 0; };   /* 0.19.31 swingAt: your last recognised swing */   /* 0.19.21 reeval: a blade resting in it may still cut with a real swing (not while it attacks / just after a defence) */   // a capsule in world cm (feet .. head), id: stable per enemy
 static const int MAXT = 32, HIST = 8;
@@ -53,14 +64,34 @@ struct Core {
     V3 hg[HIST], ht[HIST], hb[HIST]; bool hbOk[HIST]; uint64_t hms[HIST]; int hn = 0;   /* 0.22.52 hb: the player's body at each sample */
     int tid[MAXT]; uint64_t inAt[MAXT], thAt[MAXT]; bool inside[MAXT], passHit[MAXT];   /* 0.19.18 passHit: this pass already cut it (a pass that has not cut is evaluated again) */ uint64_t outSince[MAXT]; bool needExit[MAXT]; uint64_t exitSince[MAXT], swingAfter[MAXT]; V3 tpos[MAXT]; uint64_t tms[MAXT]; int nt = 0;
     uint64_t lastHit = 0; int lastHitId = -1; uint64_t lastHitSwing = 0; float peakSpeed = 0; uint32_t evaluated = 0, contacts = 0, tooSlow = 0, tooShort = 0, cooling = 0, hits = 0, notOut = 0, otherTarget = 0;
+    // 22 Nov (owner, fifth run: "my sword just went through like air numerous seconds after parrying them"; his log: recognised swings of
+    // 20 - 39 m/s at enemies 1.2 m away with "blade contacts 0" - and nothing that says why). The ways a recognised swing is NOT judged,
+    // counted (they were silent): the blade has not left the enemy since its last touch, it came back in within rearmMs of leaving, the
+    // blade's history had just restarted; and how close the blade's path came to an enemy's box when it did not touch one.
+    uint32_t stillInside = 0, backTooSoon = 0, noHistory = 0; float nearMissCm = 1e9f;
+    // 22 Nov (owner: "if my sword is in the enemy when the no damage after parry rule, and then I try and swing, does it count as inside the enemy and
+    // thus can't register a new swing? ... the enemies were invulnerable FAR after a parry but before they started to attack"). Yes: a contact
+    // this core reported used the pass up (passHit) and demanded that the blade leave the enemy by exitCm for rearmMs (needExit) - also when the
+    // blow was then swallowed by a defence rule and the game never got it. In a close fight the blade does not leave the enemy's box, so nothing
+    // counted again. unhit(): a reported contact that was NOT delivered gives the pass back; it is judged again from retryMs later.
+    uint64_t retryAt[MAXT]; uint32_t unhits = 0;
+    void unhit(int id, uint64_t now, uint64_t retryMs) { for (int i = 0; i < nt; i++) if (tid[i] == id) { passHit[i] = false; needExit[i] = false; exitSince[i] = 0; thAt[i] = 0; retryAt[i] = now + retryMs;
+            if (lastHitId == id) { lastHit = 0; lastHitId = -1; } unhits++; return; } }
     void reset() { hn = 0; nt = 0; }
+    // 22 Nov: the blade's path is kept while no stroke is recognised yet (the frozen lesson: the targets are offered only after the
+    // recognition, and the stroke has usually begun 50 - 250 ms before it). No target is looked at and none is remembered.
+    void seed(uint64_t now, V3 guard, V3 tip, const Cfg &c) {
+        nt = 0;
+        if (hn > 0 && (now <= hms[hn - 1] || now - hms[hn - 1] > (uint64_t)c.maxGapMs)) hn = 0;
+        if (hn == HIST) { for (int i = 1; i < HIST; i++) { hg[i - 1] = hg[i]; ht[i - 1] = ht[i]; hb[i - 1] = hb[i]; hbOk[i - 1] = hbOk[i]; hms[i - 1] = hms[i]; } hn--; }
+        hg[hn] = guard; ht[hn] = tip; hb[hn] = V3(); hbOk[hn] = false; hms[hn] = now; hn++; }
     // 0.19.51 a target struck without the blade's own contact (the riposte assist): it needs the blade to leave it AND a new swing begun after now
     void markStruck(int id, uint64_t now, uint64_t swingClockNow) {   /* now: step()'s clock; swingClockNow: Target::swingAt's clock */ for (int i = 0; i < nt; i++) if (tid[i] == id) { needExit[i] = true; exitSince[i] = 0; swingAfter[i] = swingClockNow; thAt[i] = now; return; }
         int i = nt; if (nt >= MAXT) { i = 0; for (int k = 1; k < nt; k++) if (tms[k] < tms[i]) i = k; } else nt++;
-        tid[i] = id; inAt[i] = 0; thAt[i] = now; inside[i] = false; passHit[i] = false; outSince[i] = 0; needExit[i] = true; exitSince[i] = 0; swingAfter[i] = swingClockNow; tpos[i] = V3(); tms[i] = 0; }
+        tid[i] = id; inAt[i] = 0; thAt[i] = now; inside[i] = false; passHit[i] = false; outSince[i] = 0; needExit[i] = true; exitSince[i] = 0; swingAfter[i] = swingClockNow; retryAt[i] = 0; tpos[i] = V3(); tms[i] = 0; }
     int slot(int id, const V3 &mid, uint64_t now) { for (int i = 0; i < nt; i++) if (tid[i] == id) return i;
         int i = nt; if (nt >= MAXT) { i = 0; for (int k = 1; k < nt; k++) if (tms[k] < tms[i]) i = k; } else nt++;   // full: the one unseen longest
-        tid[i] = id; inAt[i] = 0; thAt[i] = 0; inside[i] = false; passHit[i] = false; outSince[i] = 0; needExit[i] = false; exitSince[i] = 0; swingAfter[i] = 0; tpos[i] = mid; tms[i] = now; return i; }
+        tid[i] = id; inAt[i] = 0; thAt[i] = 0; inside[i] = false; passHit[i] = false; outSince[i] = 0; needExit[i] = false; exitSince[i] = 0; swingAfter[i] = 0; retryAt[i] = 0; tpos[i] = mid; tms[i] = now; return i; }
     // one frame: the blade guard -> tip now (world cm), the targets; returns the number of hits written to out.
     // selfVel (cm/s): the player's own body velocity - taken off the blade's, so walking / turning into an enemy with the blade held
     // out is not a swing (playbook INPUT-010: bill the swing, not the locomotion); an enemy running onto the blade still is.
@@ -68,7 +99,7 @@ struct Core {
     // carried 117-134 cm toward the enemy - and met it at 45-71 m/s "closing" (the swings were 5-18 m/s): the body's move was taken off as ONE frame's
     // velocity while the blade's was measured over up to 150 ms, so a step that ended before the contact stayed in the blade's speed). body: the
     // player's body now (world cm); when given, the body's own displacement over the SAME window is taken off the blade's (selfVel then unused)
-    int step(uint64_t now, V3 guard, V3 tip, const Target *tg, int ntg, const Cfg &c, Hit *out, int maxOut, V3 selfVel = V3(), const V3 *body = nullptr) {
+    int step(uint64_t now, V3 guard, V3 tip, const Target *tg, int ntg, const Cfg &c, Hit *out, int maxOut, V3 selfVel = V3(), const V3 *body = nullptr, uint64_t motionSince = 0) {
         int no = 0;
         if (hn > 0 && (now <= hms[hn - 1] || now - hms[hn - 1] > (uint64_t)c.maxGapMs)) hn = 0;   // a hitch or a stall: start again
         if (hn == HIST) { for (int i = 1; i < HIST; i++) { hg[i - 1] = hg[i]; ht[i - 1] = ht[i]; hb[i - 1] = hb[i]; hbOk[i - 1] = hbOk[i]; hms[i - 1] = hms[i]; } hn--; }
@@ -81,21 +112,33 @@ struct Core {
             tpos[si] = mid; tms[si] = now;
             float s = 0, t = 0; float d2 = segSeg(g0, tip, T.a, T.b, s, t);
             if (hn >= 2) { float s2, t2; const float dp = segSeg(ht[hn - 2], tip, T.a, T.b, s2, t2); if (dp < d2) { d2 = dp; s = 1.0f; } }   // the tip's sweep since the last frame
+            if (c.sweepMs > 0 && c.sweepStepCm > 0.5f) for (int i = hn - 1; i >= 1 && (i == hn - 1 || now - hms[i - 1] <= (uint64_t)c.sweepMs); i--) {   // 22 Nov: the whole blade's sweep - always the latest pair, older pairs within sweepMs (the frozen lesson)
+                const V3 pd = sub(ht[i - 1], hg[i - 1]), qd = sub(ht[i], hg[i]); const float pl = len(pd), ql = len(qd); if (pl < 1.0f || ql < 1.0f) continue;
+                const V3 a0 = add(hg[i - 1], mul(pd, c.bladeSkipCm / pl)), a1 = ht[i - 1], b0 = add(hg[i], mul(qd, c.bladeSkipCm / ql)), b1 = ht[i];
+                const float move = fmaxf(len(sub(b0, a0)), len(sub(b1, a1))); int n = (int)(move / c.sweepStepCm) + 1; if (n > 64) n = 64;
+                for (int k = 0; k < n; k++) { const float f = (float)k / (float)n; float s3, t3;   // from the older sample up to (not including) the newer one, which the next pair or the test above covers
+                    const float dq = segSeg(add(a0, mul(sub(b0, a0), f)), add(a1, mul(sub(b1, a1), f)), T.a, T.b, s3, t3); if (dq < d2) { d2 = dq; s = s3; } } }
             const float lim = T.r + c.contactCm, d = sqrtf(d2);
             /* 0.19.51 (owner: "make sure the sword leaves the enemy's body before allowing another hit"): after a hit on this target (or a struck mark,
                markStruck) the blade must have been clear of it - exitCm beyond the contact margin - for rearmMs before another hit; between lim and
                lim + exitCm (a capsule that moves with the body) does not count as out */
             if (needExit[si]) { if (d > lim + c.exitCm) { if (!exitSince[si]) exitSince[si] = now; if (now - exitSince[si] >= (uint64_t)c.rearmMs) { needExit[si] = false; exitSince[si] = 0; } } else exitSince[si] = 0; }
-            if (d > lim) { if (inside[si]) { inside[si] = false; passHit[si] = false; outSince[si] = now; } continue; }
+            if (d > lim) { if (inside[si]) { inside[si] = false; passHit[si] = false; outSince[si] = now; } if (T.reevalPass && d - lim < nearMissCm) nearMissCm = d - lim; continue; }
             // 0.19.18 (owner: "I tried to attack the firecracker guy but nothing happened ... maybe my sword hitbox was already touching him before I
             // moved the sword"): a blade resting in the target was marked inside by a slow first touch and a swing that started there never counted;
             // now only a pass that already CUT stays quiet - one that has not is evaluated every frame until the swing is fast enough
+            if (retryAt[si] && now < retryAt[si]) continue;   /* 22 Nov: a swallowed contact is judged again a little later, not every sample */
             if (!inside[si]) inAt[si] = now;
-            if (inside[si] && (passHit[si] || !c.reevalInside || !(T.reeval || T.reevalPass))) continue;   /* 0.19.48 (owner: "if my sword starts in an enemy too slow but I speed up my swing while it is in an enemy's hitbox it should still count"): a real swing's pass is judged every frame it stays inside (was its first 250 ms); never for an enemy you just defended (reevalPass is off then) */   /* 0.19.28 reevalPass: a real swing's pass, its first 250 ms */   // 0.19.20: back to "still in it from this pass" (reevalInside off by default - 0.19.18 broke parrying)
-            if (!inside[si] && outSince[si] && now - outSince[si] < (uint64_t)c.rearmMs) continue;
+            if (inside[si] && (passHit[si] || !c.reevalInside || !(T.reeval || T.reevalPass))) { if (T.reevalPass) stillInside++; continue; }   /* 0.19.48 (owner: "if my sword starts in an enemy too slow but I speed up my swing while it is in an enemy's hitbox it should still count"): a real swing's pass is judged every frame it stays inside (was its first 250 ms); never for an enemy you just defended (reevalPass is off then) */   /* 0.19.28 reevalPass: a real swing's pass, its first 250 ms */   // 0.19.20: back to "still in it from this pass" (reevalInside off by default - 0.19.18 broke parrying)
+            if (!inside[si] && outSince[si] && now - outSince[si] < (uint64_t)c.rearmMs) { if (T.reevalPass) backTooSoon++; continue; }
             // the contact point on the blade (parameter s along g0..tip) - its velocity from the oldest usable sample within 150 ms
             const V3 cp = add(g0, mul(sub(tip, g0), s)); int o = hn - 2; while (o > 0 && now - hms[o - 1] <= 150) o--;
-            if (o < 0) { inside[si] = true; continue; }
+            if (o < 0) { inside[si] = true; noHistory++; continue; }
+            // Only a separately recognized charged stroke supplies this onset.
+            // Exclude its still charging hold from contact velocity, preserving
+            // the same body subtraction, measured travel and defense gates.
+            const bool movingWindow=motionSince && motionSince<now;
+            if(movingWindow)while(o<hn-1 && hms[o]<motionSince)++o;
             const V3 og0 = add(hg[o], mul(sub(ht[o], hg[o]), c.bladeSkipCm / fmaxf(1.0f, len(sub(ht[o], hg[o]))))); const V3 ocp = add(og0, mul(sub(ht[o], og0), s));
             const float dts = (now - hms[o]) * 0.001f; if (dts <= 0.0f) { inside[si] = true; continue; }
             const bool bw = body && hbOk[o]; const V3 vb = bw ? mul(sub(sub(cp, ocp), sub(*body, hb[o])), 1.0f / dts) : mul(sub(cp, ocp), 1.0f / dts);
@@ -108,7 +151,7 @@ struct Core {
             /* 0.19.48 (owner, v57: "my attacks went through an enemy and didn't do damage"; 26 touches "too slow" at closing speeds up to 0.0 m/s): the speed INTO the target
                (along the line from its axis) is near zero for a blade already past the axis, sliding across the body or chopping down along it - the
                blade's own speed relative to the target counts too (80 %) */
-            const float closing = fmaxf(-dot(vr, n), 0.8f * len(vr)) * 0.01f, travel = len(vr) * (hn < HIST && o == 0 && dts < 0.1f ? 0.1f : dts);   // the travel relative to the target (no locomotion) too
+            const float closing = fmaxf(-dot(vr, n), 0.8f * len(vr)) * 0.01f, travel = len(vr) * (!movingWindow && hn < HIST && o == 0 && dts < 0.1f ? 0.1f : dts);   // the travel relative to the target (no locomotion) too
             evaluated++; contacts++;   // 0.18.72 (review): these counters were inside the comment above
             if (closing > peakSpeed) peakSpeed = closing;
             inside[si] = true;

@@ -18,8 +18,8 @@ static const ActDef kActs[A_N] = {
     {"grip_pose", "Hand (grip) pose", XR_ACTION_TYPE_POSE_INPUT}, {"aim_pose", "Pointer (aim) pose", XR_ACTION_TYPE_POSE_INPUT},
     {"haptic", "Vibration", XR_ACTION_TYPE_VIBRATION_OUTPUT},
     {"thumb_touch", "Thumb on the stick / buttons", XR_ACTION_TYPE_BOOLEAN_INPUT}, {"trigger_touch", "Finger on the trigger", XR_ACTION_TYPE_BOOLEAN_INPUT},   // 0.14.3: VR fingers
-    // 0.22.250 the grip's FORCE sensor (Index, Steam Frame). There squeeze/value is the capacitive grip: it reads well above 0.3 from merely holding the
-    // controller (RE4 AFW "[GRIP_FORCE]", Crysis VR binds every Index / Frame grip button to squeeze/force), so every grip rule here (draw, grab, fist,
+    // 0.22.250 the grip's FORCE sensor (Index). There squeeze/value is the capacitive grip: it reads well above 0.3 from merely holding the
+    // controller (RE4 AFW "[GRIP_FORCE]", Crysis VR binds Index grip buttons to squeeze/force), so every grip rule here (draw, grab, fist,
     // L1 / R1) would fire from a resting hand. Where the force is bound it replaces the value, scaled so SteamVR's own click point (0.3) reads 0.67.
     {"squeeze_force", "Grip force", XR_ACTION_TYPE_FLOAT_INPUT},
 };
@@ -64,7 +64,7 @@ static const Bind kFrame[] = {
     B(A_MENU, 0, "/input/view/click"), B(A_PRIMARY, 1, "/input/a/click"), B(A_SECONDARY, 1, "/input/b/click"), B(A_SECONDARY, 1, "/input/x/click"), B(A_SECONDARY, 1, "/input/y/click"),
     B(A_GRIP, 2, "/input/grip/pose"), B(A_AIM, 2, "/input/aim/pose"), B(A_HAPTIC, 2, "/output/haptic"),
     B(A_THUMBTOUCH, 2, "/input/thumbstick/touch"), B(A_THUMBTOUCH, 0, "/input/dpad_up/touch"), B(A_THUMBTOUCH, 0, "/input/dpad_down/touch"), B(A_THUMBTOUCH, 1, "/input/a/touch"),
-    B(A_THUMBTOUCH, 1, "/input/b/touch"), B(A_TRIGTOUCH, 2, "/input/trigger/touch"), B(A_SQZFORCE, 2, "/input/squeeze/force")};
+    B(A_THUMBTOUCH, 1, "/input/b/touch"), B(A_TRIGTOUCH, 2, "/input/trigger/touch")};
 // PlayStation VR2 Sense controllers have no OpenXR profile of their own: SteamVR presents them as Touch controllers (kTouch), so
 // square / triangle = Quest X / Y and cross / circle = Quest A / B, as SteamVR maps them.
 static const Bind kSimple[] = {
@@ -93,6 +93,17 @@ static PFN_xrGetActionStateBoolean sBool; static PFN_xrGetActionStateFloat sFloa
 static PFN_xrCreateActionSpace sActSpace; static PFN_xrApplyHapticFeedback sHapOn; static PFN_xrStopHapticFeedback sHapOff; static PFN_xrGetCurrentInteractionProfile sCurProf;
 static XrActionSet set = XR_NULL_HANDLE; static XrAction act[A_N]; static XrPath handPath[2]; static XrSpace gripSp[2], aimSp[2];
 static bool ready = false, profDirty = true, hapOn[2] = {false, false}; static LONG hapSeen[2] = {0, 0};
+// The game mixer owns amplitudes. The host preserves a one-shot's deadline
+// instead of replacing it with the next frame's short continuous request.
+static u64 hapPulseUntil[2] = {}, hapLastAt = 0;
+static float hapPulseLevel[2] = {};
+static bool hapSuspended = false;
+static void suspendHaptics() {
+    hapSuspended = true;
+    for (int h = 0; h < 2; ++h) { hapSeen[h] = S->hapPulseSeq[h]; hapPulseUntil[h] = 0; hapPulseLevel[h] = 0; }
+    // No runtime calls here: neutral() can run inside the shared pose transaction.
+    // Stop outstanding output on the next focused frame, where XR permits it.
+}
 static std::vector<const char *> enabledExt;
 static u64 nSync = 0, nSyncFail = 0;
 static float gripForceFull = 0.45f;   // 0.22.250 index_grip_force_full: the grip force that reads as a full squeeze (0 = use the capacitive value as before)
@@ -147,7 +158,16 @@ static bool init() {
     }
     for (int h = 0; h < 2; h++) {
         XrActionSpaceCreateInfo ci{XR_TYPE_ACTION_SPACE_CREATE_INFO}; ci.poseInActionSpace.orientation.w = 1; ci.subactionPath = handPath[h];
-        ci.action = act[A_GRIP]; sActSpace(sess, &ci, &gripSp[h]); ci.action = act[A_AIM]; sActSpace(sess, &ci, &aimSp[h]);
+        const auto createSpace=[&](int action,XrSpace &space) {
+            space=XR_NULL_HANDLE;ci.action=act[action];
+            const XrResult result=sActSpace(sess,&ci,&space);
+            if(XR_FAILED(result)) {
+                space=XR_NULL_HANDLE;
+                logf("controllers: %s %s action space creation failed (%d); this pose unavailable",
+                    h?"right":"left",kActs[action].name,(int)result);
+            }
+        };
+        createSpace(A_GRIP,gripSp[h]);createSpace(A_AIM,aimSp[h]);
     }
     XrSessionActionSetsAttachInfo at{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO}; at.countActionSets = 1; at.actionSets = &set;
     if (!ok(sAttach(sess, &at), "xrAttachSessionActionSets")) return false;
@@ -155,7 +175,7 @@ static bool init() {
     return ready;
 }
 static afw_stillness::History<GvPose> stillness;
-static void neutral() { gvWriteBegin(&S->inSeq); S->inActive = 0; S->handStill=0;stillness.reset(); for (auto &h : S->hand) h = GvHand{}; gvWriteEnd(&S->inSeq); }
+static void neutral() { suspendHaptics(); gvWriteBegin(&S->inSeq); S->inActive = 0; S->handStill=0;stillness.reset(); for (auto &h : S->hand) h = GvHand{}; gvWriteEnd(&S->inSeq); }
 static void logProfiles() {
     for (int h = 0; h < 2; h++) {
         XrInteractionProfileState ps{XR_TYPE_INTERACTION_PROFILE_STATE}; char nm[XR_MAX_PATH_LENGTH] = "";
@@ -166,9 +186,9 @@ static void logProfiles() {
 // once per host frame, after xrWaitFrame; t = the display time the head pose was predicted for
 template<class Commit> static void frame(XrTime t, bool focused, Commit commit) {
     if (!ready) { commit([] {}); return; }
-    if (!focused) { commit([] { if (S->inActive) neutral(); }); return; }
+    if (!focused) { suspendHaptics(); commit([] { if (S->inActive) neutral(); }); return; }
     XrActiveActionSet as{set, XR_NULL_PATH}; XrActionsSyncInfo sy{XR_TYPE_ACTIONS_SYNC_INFO}; sy.countActiveActionSets = 1; sy.activeActionSets = &as;
-    const XrResult r = sSync(sess, &sy); if (XR_FAILED(r) || r == XR_SESSION_NOT_FOCUSED) { nSyncFail++; commit([] { if (S->inActive) neutral(); }); return; }
+    const XrResult r = sSync(sess, &sy); if (XR_FAILED(r) || r == XR_SESSION_NOT_FOCUSED) { nSyncFail++; suspendHaptics(); commit([] { if (S->inActive) neutral(); }); return; }
     nSync++; if (profDirty) { profDirty = false; logProfiles(); }
     GvHand hd[2] = {};
     for (int h = 0; h < 2; h++) {
@@ -177,32 +197,73 @@ template<class Commit> static void frame(XrTime t, bool focused, Commit commit) 
         auto fl = [&](int a) { XrActionStateFloat s{XR_TYPE_ACTION_STATE_FLOAT}; gi.action = act[a]; const bool active = XR_SUCCEEDED(sFloat(sess, &gi, &s)) && s.isActive; if (a == A_SQUEEZE && active) o.poseValid |= 16u; return active ? s.currentState : 0.0f; };
         { XrActionStateVector2f s{XR_TYPE_ACTION_STATE_VECTOR2F}; gi.action = act[A_STICK]; if (XR_SUCCEEDED(sVec2(sess, &gi, &s)) && s.isActive) { o.stick[0] = s.currentState.x; o.stick[1] = s.currentState.y; } }
         o.trigger = fl(A_TRIGGER); o.squeeze = fl(A_SQUEEZE);
-        if (gripForceFull > 0.0f) { XrActionStateFloat s{XR_TYPE_ACTION_STATE_FLOAT}; gi.action = act[A_SQZFORCE];   // Index / Frame: the force sensor, not the capacitive value
+        if (gripForceFull > 0.0f) { XrActionStateFloat s{XR_TYPE_ACTION_STATE_FLOAT}; gi.action = act[A_SQZFORCE];   // Index: the force sensor, not the capacitive value
             if (XR_SUCCEEDED(sFloat(sess, &gi, &s)) && s.isActive) { const float v = s.currentState / gripForceFull; o.squeeze = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; o.poseValid |= 16u;
                 static bool said[2] = {false, false}; if (!said[h]) { said[h] = true; logf("controllers: %s grip reads its force sensor (a force of %.2f = fully squeezed; index_grip_force_full, 0 = the capacitive value)", h ? "right" : "left", gripForceFull); } } }
         bl(A_STICKCLICK, GV_BTN_STICK); bl(A_PRIMARY, GV_BTN_PRIMARY); bl(A_SECONDARY, GV_BTN_SECONDARY); bl(A_MENU, GV_BTN_MENU); bl(A_THUMBREST, GV_BTN_THUMBREST); bl(A_THUMBTOUCH, GV_BTN_THUMBTOUCH); bl(A_TRIGTOUCH, GV_BTN_TRIGTOUCH);
         if (o.trigger > 0.6f) o.buttons |= GV_BTN_TRIGGER; if (o.squeeze > 0.6f) o.buttons |= GV_BTN_GRIP;
-        auto pose = [&](XrSpace sp, GvPose &d, u32 bit) {
+        auto pose = [&](int a, XrSpace sp, GvPose &d, u32 bit) {
+            // Action-space validity does not imply an active input binding (Meta PC
+            // can keep inactive spaces tracked). Query this hand/action after sync;
+            // preserve valid inferred poses and the separate tracked flags below.
+            XrActionStatePose s{XR_TYPE_ACTION_STATE_POSE}; gi.action = act[a];
+            if (!sp || XR_FAILED(sPose(sess, &gi, &s)) || !s.isActive) return;
             XrSpaceLocation l{XR_TYPE_SPACE_LOCATION};
-            if (sp && XR_SUCCEEDED(xrLocateSpace_(sp, local, t, &l)) && (l.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) && (l.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) {
+            if (XR_SUCCEEDED(xrLocateSpace_(sp, local, t, &l)) && (l.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) && (l.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) {
                 d.q[0] = l.pose.orientation.x; d.q[1] = l.pose.orientation.y; d.q[2] = l.pose.orientation.z; d.q[3] = l.pose.orientation.w; d.p[0] = l.pose.position.x; d.p[1] = l.pose.position.y; d.p[2] = l.pose.position.z; o.poseValid |= bit;
                 const XrSpaceLocationFlags tracked = XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
                 if ((l.locationFlags & tracked) == tracked) o.poseValid |= bit << 2;
             }
         };
-        pose(gripSp[h], o.grip, 1); pose(aimSp[h], o.aim, 2);
+        pose(A_GRIP, gripSp[h], o.grip, 1); pose(A_AIM, aimSp[h], o.aim, 2);
     }
     const GvPose grips[2]={hd[0].grip,hd[1].grip};const unsigned gripValid=((hd[0].poseValid&1)?1u:0u)|((hd[1].poseValid&1)?2u:0u);
     const bool bothStill=stillness.update(t,grips,gripValid,(u32)S->renderEpoch);
     commit([&] { gvWriteBegin(&S->inSeq); S->handStill=bothStill?1u:0u; S->inActive = 1; S->inTime = t; S->hand[0] = hd[0]; S->hand[1] = hd[1]; S->inSamples++; gvWriteEnd(&S->inSeq); });
-    // haptics: the game's rumble level (continuous, re-applied with a short duration every frame) and one-shot pulses
-    if (sHapOn && sHapOff) for (int h = 0; h < 2; h++) {
-        XrHapticActionInfo hi{XR_TYPE_HAPTIC_ACTION_INFO}; hi.action = act[A_HAPTIC]; hi.subactionPath = handPath[h];
-        const LONG ps = S->hapPulseSeq[h];
-        if (ps != hapSeen[h]) { hapSeen[h] = ps; XrHapticVibration v{XR_TYPE_HAPTIC_VIBRATION}; v.amplitude = S->hapPulseAmp[h]; v.duration = (XrDuration)S->hapPulseMs[h] * 1000000; v.frequency = XR_FREQUENCY_UNSPECIFIED; sHapOn(sess, &hi, (XrHapticBaseHeader *)&v); continue; }
-        const float lv = S->hapLevel[h];
-        if (lv > 0.02f) { XrHapticVibration v{XR_TYPE_HAPTIC_VIBRATION}; v.amplitude = lv > 1 ? 1 : lv; v.duration = 40000000; v.frequency = XR_FREQUENCY_UNSPECIFIED; sHapOn(sess, &hi, (XrHapticBaseHeader *)&v); hapOn[h] = true; }
-        else if (hapOn[h]) { sHapOff(sess, &hi); hapOn[h] = false; }
+    // A replacement XR vibration interrupts the prior one, so keep the pulse's
+    // remaining lifetime rather than shortening it to the continuous 40 ms lease.
+    if (sHapOn && sHapOff) {
+        const u64 now = GetTickCount64();
+        if (hapLastAt && now < hapLastAt) suspendHaptics();
+        hapLastAt = now;
+        bool rejectedFocus = false;
+        for (int h = 0; h < 2; ++h) {
+            XrHapticActionInfo hi{XR_TYPE_HAPTIC_ACTION_INFO}; hi.action = act[A_HAPTIC]; hi.subactionPath = handPath[h];
+            if (hapSuspended) {
+                // Discard even pulses queued after the last unfocused frame.
+                hapSeen[h] = S->hapPulseSeq[h]; hapPulseUntil[h] = 0; hapPulseLevel[h] = 0;
+                if (hapOn[h]) {
+                    const XrResult stopped = sHapOff(sess, &hi);
+                    if (stopped == XR_SESSION_NOT_FOCUSED) { suspendHaptics(); rejectedFocus = true; break; }
+                    if (XR_SUCCEEDED(stopped)) hapOn[h] = false;
+                }
+            }
+            const LONG ps = S->hapPulseSeq[h];
+            if (ps != hapSeen[h]) {
+                hapSeen[h] = ps;
+                const float amp = S->hapPulseAmp[h];
+                hapPulseLevel[h] = std::isfinite(amp) && amp > 0 ? (amp > 1 ? 1 : amp) : 0;
+                hapPulseUntil[h] = hapPulseLevel[h] > 0 ? now + (u64)S->hapPulseMs[h] : 0;
+            }
+            const u64 remaining = hapPulseUntil[h] > now ? hapPulseUntil[h] - now : 0;
+            if (!remaining) { hapPulseUntil[h] = 0; hapPulseLevel[h] = 0; }
+            const float raw = S->hapLevel[h];
+            const float level = std::isfinite(raw) && raw > .02f ? (raw > 1 ? 1 : raw) : 0;
+            const float pulse = remaining ? hapPulseLevel[h] : 0;
+            const float amp = pulse > level ? pulse : level;
+            if (amp > 0) {
+                XrHapticVibration v{XR_TYPE_HAPTIC_VIBRATION}; v.amplitude = amp; v.frequency = XR_FREQUENCY_UNSPECIFIED;
+                v.duration = pulse >= level && pulse > 0 ? (XrDuration)remaining * 1000000 : 40000000;
+                const XrResult applied = sHapOn(sess, &hi, (XrHapticBaseHeader *)&v);
+                if (applied == XR_SESSION_NOT_FOCUSED) { suspendHaptics(); rejectedFocus = true; break; }
+                if (XR_SUCCEEDED(applied)) hapOn[h] = true;
+            } else if (hapOn[h]) {
+                const XrResult stopped = sHapOff(sess, &hi);
+                if (stopped == XR_SESSION_NOT_FOCUSED) { suspendHaptics(); rejectedFocus = true; break; }
+                if (XR_SUCCEEDED(stopped)) hapOn[h] = false;
+            }
+        }
+        if (!rejectedFocus) hapSuspended = false;
     }
 }
 } // namespace xin

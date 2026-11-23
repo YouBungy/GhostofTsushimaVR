@@ -13,7 +13,11 @@
 #include "bow.h"
 #include "throw.h"
 #include "menu_gesture.h"
+#include "contact_feedback.h"
+#include "view_turn.h"
 namespace vrin {
+bool trainingCinematic(); // Child native scene owns input, independently of UI presentation.
+bool cinematicInput(); // All native cutscenes use prompt controls and suppress VR item actions.
 static std::atomic<int> cleanFlickCfg{1},cleanFlickAllowed{0};static std::atomic<u64> cleanFlickAllowedAt{0};
 #ifdef GOTVR_ISOLATED_VR_TEST
 static std::atomic<int> menuReleaseEnabled{1}; // Match production; session-only A/B may explicitly disable.
@@ -185,9 +189,24 @@ struct Cfg {
     int menuGestSteam = 1, steamRuntime = 0;   // 0.22.250 menu_gesture_steamvr (1): on SteamVR with Touch-type controllers the gesture is on whatever menu_gesture says - SteamVR keeps the left menu button for its own dashboard, so the game never gets it (owner, 16 Nov)
     int menuGest = 0, menuGestMs = 2000;   // 0.22.244 menu_gesture ([gotvr], 0): opens the pause menu - 0.22.277 the left trigger + the left upper button (Quest Y) held with nothing in your hands
     int viewHoldMoving = 1;   // 0.22.9 view_hold_moving
+    int moveDir = 0;   /* 23 Nov move_direction ([controls]): 0 = head (default), 1 = controller - the left controller's pointing direction */
     int moveHead = 1; int crouchStopMs = 150; int ltStandoff = 1, ironWill = 1;   // 0.19.15 / 0.19.17 iron_will_button the left trigger first taps D-pad up (the standoff), Focus after 0.2 s   // 0.18.22 (owner: "movement totally headset oriented at all times"): the left stick's forward = where the headset looks NOW
 };
 static Cfg cfg;
+// 22 Nov (owner: "Y didn't work ... when I was supposed to use it to click a choice ... It was when picking the horses"): outside cutscenes and menus the
+// left Y is silent unless an assassination is offered and the left X is the item wheel, so a prompt that asks for the game's X / Y in the middle of play
+// could not be answered. While Jin is in the game's "use this with the world" animation (his controller mode 7: a horse, a shrine, a crawlspace - he
+// cannot attack or open the wheel there) a left X / Y press is the game's own X / Y from its edge to its release. use_prompt_xy (gotvr.ini, read only,
+// default 1; 0 = as before).
+// scenePressNote (the run with the horses left no log to look at): every left X / Y press in a scene - Jin's cutscene mode 6, his use-animation 7, mode 9,
+// a scripted activity, a flat screen - is written down with the buttons the game got from that pad build. Writes a line only; changes nothing.
+static std::atomic<int> usePromptXY{1}; static bool promptXHeld = false, promptYHeld = false; static std::atomic<u64> nPromptXY{0};
+static void scenePressNote(u32 rawXY, bool flat, bool cinematic, u32 sent) {
+    static u32 was = 0; static u64 n = 0; const u32 edge = rawXY & ~was; was = rawXY; if (!edge) return; const int jm = g_jinMode.load(std::memory_order_relaxed), am = g_activityMode.load(std::memory_order_relaxed);
+    if (!(flat || cinematic || jm == 6 || jm == 7 || jm == 9 || am != scripted_activity::None) || n++ >= 80) return;
+    logf("controls: the left %s pressed in a scene - Jin's mode %d, scripted activity %d, %s -> the game gets buttons 0x%04x", (edge & 2u) ? "Y" : "X", jm, am,
+         flat ? "menu / flat-screen controls" : cinematic ? "cutscene controls" : "gameplay controls", (unsigned)sent); }
+static inline bool useAnimNow(bool ctxFlat) { return !ctxFlat && usePromptXY.load(std::memory_order_relaxed) != 0 && g_jinMode.load(std::memory_order_relaxed) == 7; }
 static void loadCfg(const wchar_t *ini) {
     auto str = [&](const char *key, const char *def, char *o, int n) { wchar_t wk[64], wd[128], wb[128]; MultiByteToWideChar(CP_UTF8, 0, key, -1, wk, 64); MultiByteToWideChar(CP_UTF8, 0, def, -1, wd, 128);
         GetPrivateProfileStringW(L"controls", wk, wd, wb, 128, ini); WideCharToMultiByte(CP_UTF8, 0, wb, -1, o, n, nullptr, nullptr); };
@@ -290,12 +309,15 @@ static void loadCfg(const wchar_t *ini) {
       char bb[128]; char dd[64]; snprintf(dd, 64, "%g %g %g", bowRot[0].load(), bowRot[1].load(), bowRot[2].load()); str("blowgun_grip_rot_deg", dd, bb, 128); float r4[3] = {bowRot[0].load(), bowRot[1].load(), bowRot[2].load()};
       if (sscanf(bb, "%f %f %f", &r4[0], &r4[1], &r4[2]) == 3) for (int k = 0; k < 3; k++) blowRot[k] = fmaxf(-180.0f, fminf(180.0f, r4[k])); }   /* 0.19.68 owner: "get rid of the bow angle fix" */   /* 0.19.65 */
     str("move_follows_head", "1", b, 128); cfg.moveHead = atoi(b) != 0;
+    str("move_direction", "head", b, 128); cfg.moveDir = (!_stricmp(b, "controller") || !_stricmp(b, "hand") || !strcmp(b, "1")) ? 1 : 0;   /* 23 Nov read only; a missing key = head, as before */
     str("view_hold_moving", "1", b, 128); cfg.viewHoldMoving = atoi(b) != 0;   /* 0.22.9: 1 = while the left stick is pushed the game camera's own turns stay out of the view (any sword state); 0 = only with the game's sword drawn (0.19.63) */   /* 0.18.22: 1 = forward is always the headset's forward; 0 = taken at move start / snap / menu (0.18.21) */
     // 0.18.81 (owner: "the fast travel button isn't working in the menu"): the map's fast travel is Triangle (Xbox Y), which no Quest
     // button sent - Quest Y is X (Square) and Quest X opens the item wheel, which menus don't have. In menus Quest X now sends Y.
     // 0.22.244 (owner, 16 Nov: "x and Y in the map screen have swapped functions - fix that"): the prompts name X and Y, so in menus Quest X = X and Quest Y = Y
     str("menu_left_primary", "x", b, 128); cfg.menuLPrimary = parseOut(b); str("menu_left_secondary", "y", b, 128); cfg.menuLSecondary = parseOut(b);
     cfg.menuGestSteam = GetPrivateProfileIntW(L"gotvr", L"menu_gesture_steamvr", 1, ini) != 0;
+    usePromptXY = GetPrivateProfileIntW(L"gotvr", L"use_prompt_xy", 1, ini) != 0 ? 1 : 0;   // 22 Nov, read only
+    logf("controls: while Jin uses something in the world (his mode 7: a horse, a shrine) the left X / Y are the game's own X / Y: %s (use_prompt_xy)", usePromptXY.load() ? "ON" : "off");
     {   // is SteamVR the OpenXR runtime of this run? vr_runtime = steamvr, or auto / empty with SteamVR as the system's active runtime (what the loader then picks)
         wchar_t rt[32] = L"", act[MAX_PATH] = L""; GetPrivateProfileStringW(L"gotvr", L"vr_runtime", L"auto", rt, 32, ini); DWORD bytes = sizeof act;
         if (!_wcsicmp(rt, L"steamvr")) cfg.steamRuntime = 1;
@@ -350,7 +372,7 @@ static std::atomic<u64> simDrawNeutralArmedAt{0};
 static std::atomic<int> simDrawNeutralMs{0};
 #endif
 static std::atomic<float> headYawNow{0}, headPitchNow{0}; static std::atomic<bool> headingReset{true}; static std::atomic<int> headYawOk{0}; static std::atomic<u64> nMoveStarts{0}, nHeadMoves{0};
-static std::atomic<float> viewHold{0};
+static view_turn::State viewTurn;
 static std::atomic<float> camPosW[3] = {}; static std::atomic<int> camPosOk{0}; static float flatCamPos[3] = {0, 0, 0}; static bool flatCamOk = false; static std::atomic<u64> nLoadFace{0};   /* 0.19.91 the game camera's world position (from the pose hook) */                                       // yaw (deg, + = left) the composed view is turned past the game camera
 static float lastGameYaw = 0; static bool lastYawOk = false; static u64 lastPoll = 0; static std::atomic<u64> bleedUntil{0}; static bool catching = false;
 static std::atomic<u64> drawnSeenAt{0}, nDrawnBleed{0}, nMoveBleed{0}; static std::atomic<float> bleedDeg{0};   /* 0.22.9 polls holding the view while moving, degrees of game-camera turn kept out of the view */
@@ -393,7 +415,8 @@ static std::atomic<bool> sceneFacingPending{false};
 static void recenterView();               // 0.18.7: the wheel's "Recenter view" (= F11), defined with the hotkeys
 static void animHold(int shortHold);       // 0.18.9: the game's animation owns Jin's arms (flute until you move / dodge; takedown / quick attack 2.5 s)
 static void animMoved();                   // 0.18.9: you moved or dodged: a flute hold ends
-static void pulse(int h, float amp, u32 ms) { if (!S) return; S->hapPulseAmp[h] = amp; S->hapPulseMs[h] = ms; InterlockedIncrement(&S->hapPulseSeq[h]); }
+static float contactLevelAt(int h, u64 now);
+static void pulse(int h, float amp, u32 ms) { if (!S || h<0 || h>1) return; S->hapPulseAmp[h] = fmaxf(amp,contactLevelAt(h,nowMs())); S->hapPulseMs[h] = ms; InterlockedIncrement(&S->hapPulseSeq[h]); }
 // 0.22.112 (owner: "there was no left controller rumble when shooting the bowgun"): the host plays a one-shot pulse, but from the next frame on it plays the
 // game's rumble level for that hand instead - the game's own shot rumble (a weak level on the low motor = the left hand) took the pulse over, and when
 // that level fell to nothing the host stopped the hand, the pulse with it. A held pulse also lifts the hand's LEVEL to amp for ms, so the host keeps it
@@ -402,16 +425,68 @@ static float gameLv[2] = {0.0f, 0.0f}; static float holdAmp[2] = {0.0f, 0.0f}; s
 static inline float hapMix(float game, float hold, bool holding) { return holding && hold > game ? hold : game; }
 // Pickup feedback has its own short floor, so pouch-hover/tension pulses cannot erase it.
 static float grabAmp[2] = {}; static u64 grabUntil[2] = {};
+// Collision producers publish accepted contacts, once per fresh body tick.
+// They do not write the OpenXR mailbox from an animation/physics worker.
+static SRWLOCK contactFeedbackLock = SRWLOCK_INIT;
+static contact_feedback::BatchGate contactGate[2];
+static contact_feedback::Envelope contactPending[2], contactFloor[2];
+static bool contactCancel[2]={};
+static float contactLevelAt(int h, u64 now) {
+    AcquireSRWLockShared(&contactFeedbackLock);
+    const float level=contactFloor[h].level(now);
+    ReleaseSRWLockShared(&contactFeedbackLock);
+    return level;
+}
+static void contactFeedbackFrame(int h, u64 now, u64 epoch, bool enabled, bool valid,
+                                 const contact_feedback::Contact *contacts, unsigned count) {
+    if (h<0 || h>1) return;
+    AcquireSRWLockExclusive(&contactFeedbackLock);
+    const auto &g=contactGate[h];
+    const bool interrupted=!enabled || !valid || !g.have || epoch!=g.epoch || now<g.sample || now-g.sample>250;
+    const auto p=contactGate[h].step(now,epoch,enabled,valid,contacts,count);
+    if (interrupted || !contactGate[h].have) { contactPending[h].reset(); contactCancel[h]=true; }
+    else contactPending[h].add(now,p);
+    ReleaseSRWLockExclusive(&contactFeedbackLock);
+}
 static float hapLevelAt(int h, u64 now) {
     const float ordinary = hapMix(gameLv[h], holdAmp[h], holdUntil[h] && now < holdUntil[h]);
-    return hapMix(ordinary, grabAmp[h], grabUntil[h] && now < grabUntil[h]);
+    const float pickup=hapMix(ordinary, grabAmp[h], grabUntil[h] && now < grabUntil[h]);
+    return fmaxf(pickup,contactLevelAt(h,now));
 }
-static void pulseHeld(int h, float amp, u32 ms) { if (h < 0 || h > 1) return; pulse(h, amp, ms); holdAmp[h] = amp; holdUntil[h] = nowMs() + ms; if (S) S->hapLevel[h] = hapLevelAt(h, nowMs()); nHeldPulses++; }
+static void contactFeedbackTick(u64 now, const bool allowed[2]) {
+    contact_feedback::Pulse p[2]; bool refresh[2];
+    AcquireSRWLockExclusive(&contactFeedbackLock);
+    for (int h=0;h<2;++h) {
+        if (!allowed[h]) { contactGate[h].reset(); contactPending[h].reset(); }
+        p[h]=contactPending[h].take(now);
+        refresh[h]=contactFloor[h].until!=0 || p[h].milliseconds;
+        if (contactCancel[h] || !allowed[h] || !contactFloor[h].level(now)) contactFloor[h].reset();
+        contactCancel[h]=false;
+        if (allowed[h]) contactFloor[h].add(now,p[h]);
+    }
+    ReleaseSRWLockExclusive(&contactFeedbackLock);
+    for (int h=0;h<2;++h) {
+        if (!refresh[h]) continue;
+        const float level=hapLevelAt(h,now);
+        if (p[h].milliseconds) pulse(h,level,p[h].milliseconds);
+        if (S) S->hapLevel[h]=level;
+    }
+}
+// 23 Nov (owner: "Dont let the rumble of charging a heavy stop the rumble from hitting an enemy"): there is ONE held pulse per hand, and the newest one
+// replaced it whatever its strength - the heavy charge's cue (weak, sent while you charge) arriving a tick after the hit's rumble (full) cut the hit's
+// rumble down to the cue. A held pulse that is still playing is no longer replaced by a WEAKER one: the weaker one waits, and plays what is left of its
+// own time when the stronger one ends (hapHoldTick). A stronger or equal one replaces it at once, as before.
+static float heldNextAmp[2] = {0.0f, 0.0f}; static u64 heldNextUntil[2] = {0, 0}; static std::atomic<u64> nHeldWaited{0};
+static void pulseHeld(int h, float amp, u32 ms) { if (h < 0 || h > 1) return; const u64 t = nowMs();
+    if (holdUntil[h] && t < holdUntil[h] && amp < holdAmp[h]) { if (t + ms > holdUntil[h] && (!heldNextUntil[h] || t + ms > heldNextUntil[h] || amp > heldNextAmp[h])) { heldNextAmp[h] = amp; heldNextUntil[h] = t + ms; } nHeldWaited++; nHeldPulses++; return; }
+    heldNextUntil[h] = 0; pulse(h, amp, ms); holdAmp[h] = amp; holdUntil[h] = t + ms; if (S) S->hapLevel[h] = hapLevelAt(h, t); nHeldPulses++; }
 static void pulseGrab(int h, float amp, u32 ms) { if (h < 0 || h > 1) return; amp = 1.0f; if (ms < 120) ms = 120; grabAmp[h] = amp; grabUntil[h] = nowMs() + ms; pulseHeld(h, amp, ms); }
 static inline float blowLeftHum(float breath) { const float b = breath < 0 ? 0.0f : breath > 1 ? 1.0f : breath; return 0.18f + 0.32f * b; }   // 0.22.113 the left hand while the breath is held
 static void hapHoldTick(u64 now) { for (int h = 0; h < 2; h++) {
     const bool refresh = holdUntil[h] || grabUntil[h];
-    if (holdUntil[h] && now >= holdUntil[h]) holdUntil[h] = 0;
+    if (holdUntil[h] && now >= holdUntil[h]) { holdUntil[h] = 0;
+        if (heldNextUntil[h] > now + 5) { const u64 nu = heldNextUntil[h]; const float na = heldNextAmp[h]; heldNextUntil[h] = 0; pulse(h, na, (u32)(nu - now)); holdAmp[h] = na; holdUntil[h] = nu; }   /* 23 Nov the weaker held pulse that waited */
+        else heldNextUntil[h] = 0; }
     if (grabUntil[h] && now >= grabUntil[h]) grabUntil[h] = 0;
     if (refresh && S) S->hapLevel[h] = hapLevelAt(h, now);
 } }
@@ -421,18 +496,14 @@ static float wrap180(float a) { while (a > 180) a -= 360; while (a < -180) a += 
 // tick (game thread): for a frame or two the view had the camera's new yaw plus the old offset - a small overshoot, then back.
 // The offset (viewHold) is now the one authority, changed atomically by both threads, and the game camera's turn comes off it in
 // the same render-camera update that sees the turn: the composed view does not move at all while the game camera catches up.
-static void holdAdd(float d) { float o = viewHold.load(); while (!viewHold.compare_exchange_weak(o, wrap180(o + d))) {} }
-// 0.22.18 (owner: "when I snap rotate, the arms come late ... have the body instantly follow"): the YOUR-turns-only total (snap / smooth turns, degrees,
-// not wrapped). viewHold also moves to keep the game camera's own swings out of the view - those must not turn the body or the hands; this one only
-// counts what you turned, so the body and the hand targets can be turned by exactly that, at once (gotvr.cpp fp::). Wrapped to +-180; differences
-// are taken with wrap180. userTurnSeq is odd while a turn is being written: turnSnapshot() returns a viewHold and a userTurnDeg that belong together
-// Writers are serialized: manual input and assisted parry turns. Camera bleed changes viewHold alone.
-static std::atomic<float> userTurnDeg{0.0f}; static std::atomic<u32> userTurnSeq{0};
-static SRWLOCK userTurnLock = SRWLOCK_INIT;
-static void userTurn(float d) { AcquireSRWLockExclusive(&userTurnLock); userTurnSeq++; holdAdd(d); float o = userTurnDeg.load(); while (!userTurnDeg.compare_exchange_weak(o, wrap180(o + d))) {} userTurnSeq++; ReleaseSRWLockExclusive(&userTurnLock); }
+static void holdAdd(float d) { viewTurn.add(d,false); }
+// The camera's compensation and the player's accumulated turn are read and
+// changed as one lock-free value. The old bounded seqlock retry fell back to two
+// independent reads, exposing a half-applied turn if its writer was preempted.
+static void userTurn(float d) { viewTurn.add(d,true); }
 static void turnSnapshot(float &hold, float &turn) {
-    for (int i = 0; i < 64; i++) { const u32 s0 = userTurnSeq.load(); if (s0 & 1u) continue; hold = viewHold.load(); turn = userTurnDeg.load(); if (userTurnSeq.load() == s0) return; }
-    hold = viewHold.load(); turn = userTurnDeg.load(); }
+    const auto value=viewTurn.read();hold=value.hold;turn=value.turn;
+}
 static void gameTick(float gy) {   // game thread, every render-camera update of CAM-A
     if (lastYawOk && nowMs() < bleedUntil.load() && !g_mythStandoff.load() && !activityBody()) { const float d = wrap180(gy - lastGameYaw); if (d != 0.0f) { holdAdd(-d); bleedDeg = bleedDeg.load() + fabsf(d); } }   /* 0.19.29 not in a standoff: its circling camera is not the view */
     lastGameYaw = gy; lastYawOk = true; gameYaw = gy; gameYawOk = 1;
@@ -517,12 +588,21 @@ static void finishActionStick(XINPUT_GAMEPAD &g, u64 now) {
         actionStickUntil=now+150;
     } else if(now<actionStickUntil) g.sThumbRX=g.sThumbRY=0;
 }
-// One evaluation of the VR pad. ctxFlat = theatre / menu (plain pad semantics). Returns false when VR input is not live.
+// One evaluation of the VR pad. ctxFlat = theatre / menu (plain pad semantics).
+// An available device remains connected with neutral controls while input is not live.
+// Device presence cannot depend on a first focused input poll: the game may
+// stop querying a disconnected user before the host finishes starting. Publish
+// a neutral configured VR pad immediately; focus/tracking still govern actions.
+static bool padPresent(){return everActive || (cfg.enabled && g_cfg.xr==4 && !g_playFlat);}
 static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
+    static menu_gesture::Cinematic cinematicMenu;
     memset(&g, 0, sizeof g); nPolls++;
-    if (!cfg.enabled || !S) return false;
+    if (!cfg.enabled) { cinematicMenu.reset();return false; }
+    if (!S) { cinematicMenu.reset();return padPresent(); }
     GvHand hd[2]; GvPose head{}; u32 act = 0, hv = 0; LONG64 smp = 0;
-    if (!gvRead(&S->inSeq, [&] { act = S->inActive; hd[0] = S->hand[0]; hd[1] = S->hand[1]; smp = S->inSamples; })) return everActive;
+    if (!gvRead(&S->inSeq, [&] { act = S->inActive; hd[0] = S->hand[0]; hd[1] = S->hand[1]; smp = S->inSamples; })) { cinematicMenu.reset();return padPresent(); }
+    if(tutorial_trace::active()){auto &r=tutorial_trace::raw;r.valid=true;r.active=act;r.samples=(uint64_t)smp;r.readAt=GetTickCount64();
+        for(int h=0;h<2;++h){r.axes[h*2]=hd[h].stick[0];r.axes[h*2+1]=hd[h].stick[1];r.buttons[h]=hd[h].buttons;}}
     static input_context::MenuRelease menuRelease;
     if(menuReleaseEnabled)for(unsigned h=0;h<2;++h)hd[h].buttons=menuRelease.filter(h,hd[h].buttons,ctxFlat,
         !ctxFlat&&wasFlat,GV_BTN_PRIMARY|GV_BTN_SECONDARY|GV_BTN_MENU|GV_BTN_STICK);
@@ -546,36 +626,54 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
     static LONG64 lastSmp = -1; static u64 lastSmpT = 0; const u64 now = nowMs();
     if (smp != lastSmp) { lastSmp = smp; lastSmpT = now; }
     const bool live = act && now - lastSmpT < 250;   // XR-002: older than 250 ms / not focused -> neutral (but stay connected)
-    if (!live) { gvWriteBegin(&S->ovSeq);S->ovActivity=0;gvWriteEnd(&S->ovSeq); headingReset = true; if (everActive) nStale++; snap.on = false; cancelContextActions(); trigWas[0] = trigWas[1] = false; ovPublish(atHeadWas, false); return everActive; }
+    if(tutorial_trace::active()){tutorial_trace::raw.live=live;tutorial_trace::raw.age=now-lastSmpT;}
+    const bool childCinematic=cinematicInput();
+    struct ScenePress { const XINPUT_GAMEPAD &g; u32 raw; bool on, flat, cine; ~ScenePress() { if (on) scenePressNote(raw, flat, cine, g.wButtons); } } scenePress{g, hd[0].buttons & (u32)(GV_BTN_PRIMARY | GV_BTN_SECONDARY), live, ctxFlat, childCinematic};   // 22 Nov
+    cinematicMenu.context(live&&!ctxFlat&&childCinematic,now);
+    const bool contactAllowed[2]={live&&!ctxFlat&&!childCinematic&&!activityBody()&&(hd[0].poseValid&5)==5,
+                                  live&&!ctxFlat&&!childCinematic&&!activityBody()&&(hd[1].poseValid&5)==5};
+    contactFeedbackTick(now,contactAllowed);
+    if (!live) { gvWriteBegin(&S->ovSeq);S->ovActivity=0;gvWriteEnd(&S->ovSeq); headingReset = true; if (everActive) nStale++; snap.on = false; cancelContextActions(); trigWas[0] = trigWas[1] = false; ovPublish(atHeadWas, false); return padPresent(); }
     if (ctxFlat) headingReset = true;
     everActive = true; nActive++;
     const bool nativeActivity=activityBody()&&!ctxFlat;
+    const bool nativeInput=nativeActivity||(childCinematic&&!ctxFlat);
+    // These contexts return before turning. Remember a live neutral stick so
+    // the first fresh gameplay deflection works; a carried hold stays disarmed.
+    if(ctxFlat||nativeInput){float turnStick[2];radial(hd[1].stick,cfg.dead,turnStick);turnArmed=fabsf(turnStick[0])<0.35f;}
     // Context ownership must advance even when a scripted activity returns early.
     if (ctxFlat && !wasFlat) flatFrom = now;
     if (!ctxFlat && (kickFirst || (wasFlat && now - flatFrom >= 8000))) { kickFirst = false; kickAt = now + 1200; }   // 0.18.30: after start / a load
-    if (ctxFlat && !wasFlat) { if (gameYawOk.load()) { flatViewYaw = wrap180(gameYaw.load() + viewHold.load()); flatSaved = true; } flatCamOk = camPosOk.load() != 0; for (int k = 0; k < 3; k++) flatCamPos[k] = camPosW[k].load(); }
+    if (ctxFlat && !wasFlat) { if (gameYawOk.load()) { flatViewYaw = wrap180(gameYaw.load() + viewTurn.read().hold); flatSaved = true; } flatCamOk = camPosOk.load() != 0; for (int k = 0; k < 3; k++) flatCamPos[k] = camPosW[k].load(); }
     if (!ctxFlat && wasFlat) {
         // 0.19.91 (owner, v78: "I dont load into areas facing the proper way"): coming out of a menu, the view faces where it faced before it; coming out
         // of a LOAD (the game camera 30 m or more from where it was - fast travel, a new area, a respawn) the old direction means nothing: the view
         // faces the game camera (Jin's way) instead
         bool load = false; if (flatCamOk && camPosOk.load()) { float d2 = 0; for (int k = 0; k < 3; k++) { const float d = camPosW[k].load() - flatCamPos[k]; d2 += d * d; } load = d2 > (30.0f * g_cfg.unitsPerM) * (30.0f * g_cfg.unitsPerM); }
         if (load) { sceneFacingPending=true; turnSeq++; nLoadFace++; logf("controls: back from a load (the game camera moved) - facing queued until living first-person gameplay is ready"); }
-        else if (flatSaved && gameYawOk.load()) { viewHold = wrap180(flatViewYaw - gameYaw.load()); catching = fabsf(viewHold.load()) > 0.5f; turnSeq++; }
+        else if (flatSaved && gameYawOk.load()) { viewTurn.setHold(wrap180(flatViewYaw - gameYaw.load())); catching = fabsf(viewTurn.read().hold) > 0.5f; turnSeq++; }
         cancelContextActions();
         flatSaved = false; moveCapture(60);
     }
-    if(!ctxFlat&&!nativeActivity&&sceneFacingPending.load()&&gameplayFacingReady()&&sceneFacingPending.exchange(false))alignViewToGame();
+    if(!ctxFlat&&!nativeInput&&sceneFacingPending.load()&&gameplayFacingReady()&&sceneFacingPending.exchange(false))alignViewToGame();
     wasFlat = ctxFlat; if (!ctxFlat && flatArmReset) *flatArmReset = false;   // 0.22.120 the next flat context starts its held-input check afresh
     gvWriteBegin(&S->ovSeq);S->ovActivity=nativeActivity?(u32)g_activityMode.load():0;gvWriteEnd(&S->ovSeq);
     // Vive has no A/X buttons: its pad click is the activity's lower face button.
-    if(nativeActivity)for(int h=0;h<2;h++)if(strstr(S->inProfile[h],"/vive_controller") && (hd[h].buttons&GV_BTN_STICK))hd[h].buttons|=GV_BTN_PRIMARY;
+    if(nativeInput)for(int h=0;h<2;h++)if(strstr(S->inProfile[h],"/vive_controller") && (hd[h].buttons&GV_BTN_STICK))hd[h].buttons|=GV_BTN_PRIMARY;
     static scripted_activity::InputGate activityGate;
-    const bool activityChanged=activityGate.transition(nativeActivity);
+    const bool activityChanged=activityGate.transition(nativeInput);
     for(int h=0;h<2;h++)activityGate.filter(h,activityChanged,hd[h].buttons,hd[h].trigger,hd[h].squeeze);
-    if(activityChanged){cancelContextActions();forceUntil=0;forceMask=0;prevBtn[0]=prevBtn[1]=0;trigWas[0]=trigWas[1]=false;headingReset=true;}
-    if(nativeActivity) {
+    if(activityChanged){cinematicMenu.reset();cancelContextActions();forceUntil=0;forceMask=0;prevBtn[0]=prevBtn[1]=0;trigWas[0]=trigWas[1]=false;headingReset=true;}
+    if(nativeInput) {
         ovPublish(atHeadWas,false);
         snap.on=false;catching=false;cancelContextActions();stickMag=0;rsDriveUntil=0;lungeUntil=0;
+        // SteamVR consumes some controllers' physical menu button. The
+        // existing pause shortcut must also work while a cinematic owns input.
+        if(childCinematic){bool consume=false;
+            if(cinematicMenu.step(cfg.menuGest||(cfg.menuGestSteam&&cfg.steamRuntime),
+                (hd[0].buttons&GV_BTN_SECONDARY)!=0,hd[0].trigger,now,(u32)cfg.menuGestMs,consume))g.wButtons|=XB_START;
+            if(consume){hd[0].buttons&=~(u32)GV_BTN_SECONDARY;hd[0].trigger=0;}
+        }
         // Native activity prompts use gamepad A/B/X/Y, not combat shortcuts.
         const u32 b0=hd[0].buttons,b1=hd[1].buttons;
         if(b1&GV_BTN_PRIMARY)g.wButtons|=XB_A;if(b1&GV_BTN_SECONDARY)g.wButtons|=XB_B;
@@ -584,7 +682,14 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
         g.bLeftTrigger=(BYTE)(255.f*fmaxf(0.f,fminf(1.f,hd[0].trigger)));
         g.bRightTrigger=(BYTE)(255.f*fmaxf(0.f,fminf(1.f,hd[1].trigger)));
         if(hd[0].squeeze>.6f)g.wButtons|=XB_LB;if(hd[1].squeeze>.6f)g.wButtons|=XB_RB;
-        if(g_activityMode.load()==scripted_activity::Haiku){
+        // CAnimLadder owns the body, but its native ascent/descent still needs
+        // the left stick. This branch returns before ordinary locomotion; keep
+        // ladder axes unrotated by headset/camera yaw and use the same deadzone.
+        if(ladderBody()){
+            float ls[2];radial(hd[0].stick,cfg.dead,ls);
+            g.sThumbLX=axis(ls[0]);g.sThumbLY=axis(ls[1]);
+        }
+        if(nativeActivity&&g_activityMode.load()==scripted_activity::Haiku){
             float rs[2];radial(hd[1].stick,cfg.dead,rs);
             if(fabsf(rs[0])+fabsf(rs[1])>.05f){g.sThumbRX=axis(rs[0]);g.sThumbRY=axis(rs[1]);}
             else if(headYawOk.load()&&gameYawOk.load()){
@@ -635,14 +740,32 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
     { static u64 seenTurn = 0; const u64 ts = turnSeq.load(); if (ts != seenTurn) { seenTurn = ts; if (moveFix.load() != 0.0f) { moveFix = 0.0f; logf("controls: movement direction correction cleared (a turn / menu exit resets the game's own frame)"); } } }
     const bool headMove = cfg.moveHead && headYawOk.load() && gameYawOk.load();
     if (headMove) nHeadMoves++;
+    // 23 Nov (owner: "add a task for making the setting for walking either be head-based (default) or controller direction based, using the VR modding
+    // playbook"). Playbook 03-input-and-locomotion: where "forward" is for locomotion is its own setting with its own source (DeusExHRVR's
+    // MovementDirection: Headset / Controller); "unset means native" - a missing key keeps today's head-based walking; and redirecting movement means
+    // evaluating BOTH stick axes against the chosen forward and emitting the pair (movement_policy::rotate below already does, for any basis).
+    // move_direction = controller ([controls]): the left stick's forward is where the LEFT controller points, on the ground plane - its pointing (aim)
+    // ray's yaw against the headset's in the same tracking sample, added to the head's world yaw (both move with the player, so turning and walking
+    // cancel: playbook INPUT-010's "difference between two tracked points"). A controller pointing within 15 deg of straight up / down, or not tracked,
+    // keeps its last direction; with none yet, the head's. Everything downstream (the body's follow, the stick's world yaw) reads the same basis.
+    static float ctrlYawW = 0.0f; static bool ctrlYawHave = false; static u64 ctrlToldAt = 0; bool ctrlMove = false;
+    if (cfg.moveDir == 1 && headYawOk.load() && gameYawOk.load() && !ctxFlat) {
+        auto fwd = [](const GvPose &p, float &yawDeg, float &horiz) { const float x = p.q[0], y = p.q[1], z = p.q[2], w = p.q[3]; const float fx = -2.0f * (x * z + w * y), fy = -2.0f * (y * z - w * x), fz = -(1.0f - 2.0f * (x * x + y * y));
+            horiz = sqrtf(fx * fx + fz * fz); yawDeg = atan2f(-fx, -fz) * 57.2957795f; return std::isfinite(fx + fy + fz) && fabsf(fx * fx + fy * fy + fz * fz - 1.0f) < 0.05f; };
+        float cy = 0, ch = 0, hy = 0, hh = 0; const bool aimOk = hv && (hd[0].poseValid & 2u) != 0 && fwd(hd[0].aim, cy, ch) && fwd(head, hy, hh);
+        if (aimOk && ch > 0.2588f && hh > 0.2588f) { const float wy = wrap180(headYawNow.load() + wrap180(cy - hy));
+            ctrlYawW = ctrlYawHave ? wrap180(ctrlYawW + wrap180(wy - ctrlYawW) * 0.35f) : wy; ctrlYawHave = true; }
+        ctrlMove = ctrlYawHave;
+        if (now - ctrlToldAt > 30000) { ctrlToldAt = now; logf("controls: walking follows the left controller's pointing direction (move_direction controller) - %s, %.0f deg from where your head faces", ctrlMove ? "live" : "no controller direction yet: the head's is used", ctrlMove ? wrap180(ctrlYawW - headYawNow.load()) : 0.0f); } }
+    else ctrlYawHave = false;
     // One horizontal reference, also used by body follow. The camera publisher
     // handles the near-vertical singularity; no second 45-degree heading latch.
     // Actual root motion is diagnostic only: collision/animation must not learn
     // a persistent rotation of the user's stick.
     moveFix = 0.0f;
-    const float basis = headMove ? headYawNow.load() : moveYawOk.load() ? moveYaw.load()
-                       : gameYaw.load() + viewHold.load();
-    const float yoStick = gameYawOk.load() ? wrap180(basis - gameYaw.load()) : viewHold.load();
+    const float basis = ctrlMove ? ctrlYawW : headMove ? headYawNow.load() : moveYawOk.load() ? moveYaw.load()
+                       : gameYaw.load() + viewTurn.read().hold;
+    const float yoStick = gameYawOk.load() ? wrap180(basis - gameYaw.load()) : viewTurn.read().hold;
     if (!ctxFlat && stickMag.load() > 0.05f && gameYawOk.load()) {
         stickWorldYaw = movement_policy::intendedYaw(basis, ls[0], ls[1]); stickAt = now;
     }
@@ -689,9 +812,11 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
         // assassination is the assassination - the game's X (Square), the arms to the game's animation - from its edge to its release; the wheel never sees it
         const bool xNow = btn(0, GV_BTN_PRIMARY); static bool xW = false; const u64 tx = GetTickCount64(); const bool xMode = assnX.load() != 0 && assnOn.load() != 0 && !ctxFlat;
         if (xNow && !xW) { assnXHeld = xMode && chainOpen(tx, assnOfferUntil.load());
+            promptXHeld = !assnXHeld && useAnimNow(ctxFlat); if (promptXHeld) { const u64 n = ++nPromptXY; if (n <= 40) logf("controls: the left X button while Jin uses something in the world (mode 7) -> the game's X (no wheel, no heal) (%llu so far; use_prompt_xy)", (unsigned long long)n); }
             if (assnXHeld) { lSecAt = tx; assnPressAt = tx; assnPressTarget = assnTarget.load(); if (!bowHeld.load()) animHold(1); const u64 n = ++nAssnX; if (n <= 40) logf("controls: the left X button while the game offers an assassination -> the assassination (the game's X; no heal, no wheel) (%llu so far)", (unsigned long long)n); } }
-        if (!xNow || ctxFlat) assnXHeld = false; xW = xNow; if (assnXHeld) g.wButtons |= XB_X; }
-    if (btn(0, GV_BTN_PRIMARY) && !assnXHeld) apply(cfg.out[C_LPRIMARY].m, g); { const bool secNow = btn(0, GV_BTN_SECONDARY) && !stanceY(); static bool secW = false; const u64 tc = GetTickCount64(); const bool secEdge = secNow && !secW;
+        if (!xNow || ctxFlat) { assnXHeld = false; promptXHeld = false; } xW = xNow; if (assnXHeld || promptXHeld) g.wButtons |= XB_X; }
+    if (btn(0, GV_BTN_PRIMARY) && !assnXHeld && !promptXHeld) apply(cfg.out[C_LPRIMARY].m, g); { const bool secNow = btn(0, GV_BTN_SECONDARY) && !stanceY(); static bool secW = false; const u64 tc = GetTickCount64(); const bool secEdge = secNow && !secW;
+        if (secEdge) promptYHeld = useAnimNow(ctxFlat); if (!secNow || ctxFlat) promptYHeld = false;   // 22 Nov use_prompt_xy (an offered assassination / chain still comes first below)
         static AssnY ay; const bool xMode = assnX.load() != 0, aOn = assnOn.load() != 0 && !ctxFlat, oldChain = !ctxFlat && chainOpen(tc, chainUntil.load()), chainNow = oldChain || (aOn && chainOpen(tc, assnChainUntil.load())), offerNow = aOn && chainOpen(tc, assnOfferUntil.load());   // 0.22.235
         if (secEdge) assnYTri = xMode && aOn && (offerNow || chainNow); if (!secNow || ctxFlat || !xMode) assnYTri = false;   // 0.22.246 Y while the game offers an assassination or its chain: Triangle, from the press to its release
         if (secEdge && assnYTri) { assnChainPressAt = tc; if (!bowHeld.load()) animHold(1); nChainY++; logf("controls: the left Y button while the game offers an assassination -> Triangle (the chain assassination; %s)", oldChain ? "your kill's window" : chainNow ? "the game's prompt on another enemy" : "the prompt is up");  }
@@ -703,12 +828,14 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
         if (assnYTri) g.wButtons |= XB_Y;
         else if (ar == 2 || (secNow && oldChain && !xMode)) { g.wButtons |= XB_Y; if (secEdge) { nChainY++; logf("controls: the assassinate button -> Triangle (the chain assassination, %s)", oldChain ? "your kill's window" : "the game's prompt on another enemy"); } }
         else if (secNow && ctxFlat) apply(cfg.menuLSecondary.m & ~(u32)(OX_WHEEL | OX_HUD | OX_RECENTER | OX_ANIM | OX_ANIMS), g);   // 0.22.244 a menu / the map: Quest Y = the game's Y
+        else if (secNow && promptYHeld) { g.wButtons |= XB_Y; if (secEdge) { const u64 n = ++nPromptXY; if (n <= 40) logf("controls: the left Y button while Jin uses something in the world (mode 7) -> the game's Y (%llu so far; use_prompt_xy)", (unsigned long long)n); } }
         else if (secNow) { if (!quietLeftSecondary || ar == 1) apply(cfg.out[C_LSECONDARY].m, g); else if (secEdge) { assnWhy = 1; const u64 n = ++nYQuiet; if (n <= 20) logf("controls: the left Y button -> nothing (the game offers no assassination%s; assassinate_y_only / katana_y_attack 0) (%llu so far)", xMode ? " or chain" : "", (unsigned long long)n); } }
         secW = secNow; } if (btn(0, GV_BTN_MENU)) apply(cfg.out[C_LMENU].m, g);
     if (btn(1, GV_BTN_PRIMARY)) apply(cfg.out[C_RPRIMARY].m, g); if (btn(1, GV_BTN_SECONDARY)) apply(cfg.out[C_RSECONDARY].m, g); if (btn(1, GV_BTN_MENU)) apply(cfg.out[C_RMENU].m, g);
+    { static bool dW = false; const bool dN = !ctxFlat && (g.wButtons & XB_B) != 0; if (dN && !dW) g_dodgeAt = GetTickCount64(); dW = dN; }   // 22 Nov: the dodge press in play (flank_rule.h: a dodge, then a blow not from the enemy's front)
     {   // 0.18.9: press edges of outputs that hand Jin's arms to the game's animation (anim / anim_short)
         static const struct { int h; u32 bit; int c; } eb[] = {{0, GV_BTN_PRIMARY, C_LPRIMARY}, {0, GV_BTN_SECONDARY, C_LSECONDARY}, {1, GV_BTN_PRIMARY, C_RPRIMARY}, {1, GV_BTN_SECONDARY, C_RSECONDARY}};
-        for (auto &x : eb) if ((hd[x.h].buttons & x.bit) && !(prevBtn[x.h] & x.bit) && !(x.c == C_LPRIMARY && assnXHeld) && !(x.c == C_LSECONDARY && (assnYTri || stanceY() || (quietLeftSecondary && !lsecAssn && !chainOpen(GetTickCount64(), chainUntil.load()))))) { const u32 m = cfg.out[x.c].m; if (!bowHeld.load()) { if (m & OX_ANIM) animHold(0); if (m & OX_ANIMS) animHold(1); }   /* 0.19.63 (owner, v66: "when switching bows ... gets rid of VR arm control"): the bow switch (Y) is no takedown */ if (x.c == C_RSECONDARY) animMoved(); }
+        for (auto &x : eb) if ((hd[x.h].buttons & x.bit) && !(prevBtn[x.h] & x.bit) && !(x.c == C_LPRIMARY && (assnXHeld || promptXHeld)) && !(x.c == C_LSECONDARY && (assnYTri || promptYHeld || stanceY() || (quietLeftSecondary && !lsecAssn && !chainOpen(GetTickCount64(), chainUntil.load()))))) { const u32 m = cfg.out[x.c].m; if (!bowHeld.load()) { if (m & OX_ANIM) animHold(0); if (m & OX_ANIMS) animHold(1); }   /* 0.19.63 (owner, v66: "when switching bows ... gets rid of VR arm control"): the bow switch (Y) is no takedown */ if (x.c == C_RSECONDARY) animMoved(); }
         if (ls[0] * ls[0] + ls[1] * ls[1] > 0.25f) animMoved();
     }
     // 0.19.17 (owner: "make the heal button (B) work for getting the player revived when dead"): the game's Iron Will (a lethal blow survived for
@@ -796,7 +923,7 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
     int wheelHand = -1; bool wheelHeld = false;
     {   static const struct { int c, h; u32 bit; } wb[] = {{C_LPRIMARY, 0, GV_BTN_PRIMARY}, {C_LSECONDARY, 0, GV_BTN_SECONDARY}, {C_LMENU, 0, GV_BTN_MENU}, {C_LSTICKCLICK, 0, GV_BTN_STICK},
                                                            {C_RPRIMARY, 1, GV_BTN_PRIMARY}, {C_RSECONDARY, 1, GV_BTN_SECONDARY}, {C_RMENU, 1, GV_BTN_MENU}, {C_RSTICKCLICK, 1, GV_BTN_STICK}};
-        for (auto &x : wb) if (cfg.out[x.c].m & OX_WHEEL) { if (wheelHand < 0) wheelHand = x.h; if ((hd[x.h].buttons & x.bit) && !(x.c == C_LPRIMARY && assnXHeld)) { wheelHeld = true; wheelHand = x.h; } }   /* 0.22.246 not the assassination's X */
+        for (auto &x : wb) if (cfg.out[x.c].m & OX_WHEEL) { if (wheelHand < 0) wheelHand = x.h; if ((hd[x.h].buttons & x.bit) && !(x.c == C_LPRIMARY && (assnXHeld || promptXHeld))) { wheelHeld = true; wheelHand = x.h; } }   /* 0.22.246 not the assassination's X */
         for (int h = 0; h < 2; h++) {
             if (cfg.out[h ? C_RTRIGGER : C_LTRIGGER].m & OX_WHEEL) { if (wheelHand < 0) wheelHand = h; if (!atHead[h] && hd[h].trigger > 0.6f && !trigFist[h] && !fistWait(h)) { wheelHeld = true; wheelHand = h; } }
             if (cfg.out[h ? C_RGRIP : C_LGRIP].m & OX_WHEEL) { if (wheelHand < 0) wheelHand = h; if (hd[h].squeeze > 0.6f) { wheelHeld = true; wheelHand = h; } }
@@ -847,7 +974,7 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
     // its catch-up do not apply - the catch-up pushed the game's orbiting camera round Jin to close an offset that only means something in first person.
     // There the right stick is the game's own camera stick, nothing turns the VR view, and the mod pushes nothing (no catch-up, no start-up kick).
     const bool gameCam = g_gameCamView.load(std::memory_order_relaxed) != 0;
-    if (gameCam) { snap.on = false; catching = false; turnArmed = false; if (!stickBusy && !actionStickBusy(now)) { g.sThumbRX = axis(rs[0]); g.sThumbRY = axis(rs[1]); } nGameCamPolls++; }
+    if (gameCam) { snap.on = false; catching = false; turnArmed = fabsf(rs[0]) < 0.35f; if (!stickBusy && !actionStickBusy(now)) { g.sThumbRX = axis(rs[0]); g.sThumbRY = axis(rs[1]); } nGameCamPolls++; }
     else if (bowHeld.load()) { static bool aArmed = true; const float m = fmaxf(fabsf(rs[0]), fabsf(rs[1]));
         if (m < 0.35f) aArmed = true;
         else if (aArmed && m > 0.7f) { aArmed = false; bowArrowDir = bowStickButton(rs[0], rs[1]); bowArrowUntil = now + 90; nBowArrowType++; if (blowOnCfg && blowgunOn.load()) { dartL.forget(); dartItem = -1; blowEventAt = now; } else { arrowL.forget(); arrowItem = -1; }   /* 0.22.66 another ammo type: its item is not known until the next shot */
@@ -879,7 +1006,7 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
         else kickAt = 0;   // you took the right stick: no kick
     }
     const bool chordBusy = kicking || actionOwnsStick || (g.wButtons & XB_RIGHT);   // 0.18.7: a played stick flick owns the stick
-    const float yawOff = viewHold.load();
+    const float yawOff = viewTurn.read().hold;
     // catch-up with hysteresis (0.18.12): starts above 2 deg, stops below 0.5 deg - the game camera's own inertia after the stick is
     // released only moves the offset (invisible), it no longer re-triggers small back-and-forth stick corrections
     if (fabsf(yawOff) > 2.0f) catching = true; else if (fabsf(yawOff) < 0.5f) catching = false;
@@ -1147,7 +1274,7 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
     for (int h = 0; h < 2; h++) { trigWas[h] = hd[h].trigger > 0.6f && !trigFist[h] && !fistWait(h); prevBtn[h] = hd[h].buttons; }   // 0.18.74 a held-back pull is not a press yet
     finishActionStick(g,now);
     if (g.wButtons & XB_BACK) focusAt = now;   /* 0.19.34 */
-    if (r3Log) { r3Log = false; logf("controls: right stick click (crouch; to the game 100 ms later, a clean press of 150 ms or more) -> the game gets buttons 0x%04x now | left stick %.2f %.2f | right stick %.2f %.2f (camera catch-up %d, view offset %.1f) | Jin's mode %d | menu %d", (unsigned)g.wButtons, g.sThumbLX / 32767.0f, g.sThumbLY / 32767.0f, g.sThumbRX / 32767.0f, g.sThumbRY / 32767.0f, catching ? 1 : 0, viewHold.load(), g_jinMode.load(), ctxFlat ? 1 : 0); }
+    if (r3Log) { r3Log = false; logf("controls: right stick click (crouch; to the game 100 ms later, a clean press of 150 ms or more) -> the game gets buttons 0x%04x now | left stick %.2f %.2f | right stick %.2f %.2f (camera catch-up %d, view offset %.1f) | Jin's mode %d | menu %d", (unsigned)g.wButtons, g.sThumbLX / 32767.0f, g.sThumbLY / 32767.0f, g.sThumbRX / 32767.0f, g.sThumbRY / 32767.0f, catching ? 1 : 0, viewTurn.read().hold, g_jinMode.load(), ctxFlat ? 1 : 0); }
     { static bool aWas = false; const bool a = (g.wButtons & XB_A) != 0 && !(now < bowArrowUntil && bowArrowDir == (u32)XB_A); if (a && !aWas) jumpAt = now; aWas = a; }   /* 0.19.78 the bow's arrow-type A is no jump */
     // Generated guard/heading-catch-up inputs are not physical player activity.
     // They otherwise prevent idle suppression for the whole time a sword is held.

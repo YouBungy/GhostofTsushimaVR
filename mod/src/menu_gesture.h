@@ -36,6 +36,27 @@ struct Hold {
     }
     float progress(uint64_t now, uint32_t holdMs) const { if (!from || fired || !holdMs) return 0.0f; const float p = (float)(now - from) / (float)holdMs; return p > 1.0f ? 1.0f : p; }
 };
+// Native cinematics own the body, so their pause chord does not depend on VR
+// equipment. Keep this separate from the ordinary gameplay/unarmed gesture.
+struct Cinematic {
+    Hold hold{};uint64_t sampleAt=0;bool owns=false;
+    void reset(){hold={};sampleAt=0;owns=false;}
+    void context(bool active,uint64_t now){
+        if(!active||now<sampleAt||(sampleAt&&now-sampleAt>=250))reset();
+        sampleAt=active?now:0;
+    }
+    bool step(bool enabled,bool upper,float trigger,uint64_t now,uint32_t holdMs,bool &consume){
+        consume=false;
+        if(!enabled){reset();return false;}
+        if(!upper&&trigger<.15f){hold={};owns=false;}
+        const bool chord=upper&&trigger>.6f;
+        if(chord)owns=true;
+        // Once fired, a partial release cannot rearm the chord. Both inputs
+        // must be released; while owned neither Y nor LT reaches a prompt.
+        const bool press=hold.step(chord||(owns&&hold.fired),chord,now,holdMs);
+        consume=owns;return press;
+    }
+};
 inline bool selfTest() {
     bool ok = true;
     const float head[3] = {0.0f, 1.6f, 0.0f}, qI[4] = {0, 0, 0, 1};

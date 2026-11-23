@@ -7,10 +7,11 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <math.h>
+#include "presentation_transition.h"
 
 #define GV_MAGIC 0x52565447u /* 'GTVR' */
 #define GV_WUI_N 16
-#define GV_VERSION 43u   // 33: 0.22.186 / host 0.18.61 R3-3 the grips each eye image's hands were posed from (GvSlotX::grip / gripOk; guide 4.7, rule 2's rigid move); 32: 32: 0.22.183 / host 0.18.55 R3-2 each eye image's raw XR pose and its world anchor (GvSlot::raw / ancO / ancL / ancOk - afwmotion.h); 31: 0.22.157 / host 0.18.32 W2 each eye image's motion vectors (mvOn, mvW/H/Frame, names _mv<i>, R16G16_FLOAT); 30: 30: 0.22.108 / host 0.18.27 the other eye's layer (GvLayer, Plan B transparents / the near pass); 29: 0.22.89 the world-UI element set holds 16 (GV_WUI_N)
+#define GV_VERSION 48u   // 33: 0.22.186 / host 0.18.61 R3-3 the grips each eye image's hands were posed from (GvSlotX::grip / gripOk; guide 4.7, rule 2's rigid move); 32: 32: 0.22.183 / host 0.18.55 R3-2 each eye image's raw XR pose and its world anchor (GvSlot::raw / ancO / ancL / ancOk - afwmotion.h); 31: 0.22.157 / host 0.18.32 W2 each eye image's motion vectors (mvOn, mvW/H/Frame, names _mv<i>, R16G16_FLOAT); 30: 30: 0.22.108 / host 0.18.27 the other eye's layer (GvLayer, Plan B transparents / the near pass); 29: 0.22.89 the world-UI element set holds 16 (GV_WUI_N)
 #define GV_LAYCOUNT 3        /* v30: other-eye layer images (round-robin like the eye images), names Local\GoTVR_<pid>_g<gen>_lay<i> (RGBA16F) and _lzd<i> (R32F) */
 #define GV_TEXCOUNT 6        /* 2 eyes x 3 buffers (game writes round-robin, never waits on the host) */
 #define GV_UITEX 3           /* v8: UI-layer images, own size (the UI target's), names Local\GoTVR_<pid>_u<uiGen>_ui<i> */
@@ -60,7 +61,9 @@ struct GvSlot {                 // one per eye and buffer, written by the game a
 // at the block's end so every older field keeps its offset), written and read under that GvSlot's seqlock. raw = the XR eye pose the image was
 // rendered with, never re-based (GvSlot::pose is re-based into the newest image's anchor when afw_anchor_rebase is on); ancO / ancL = the world
 // anchor it was composed on (world = ancO + ancL * room, ancL row-major, columns = the room's unit axes in world units); ancOk 0 = none
-struct GvSlotX { GvPose raw; float ancO[3]; float ancL[9]; uint32_t ancOk; uint32_t rebFrame; GvPose grip[2]; uint32_t gripOk; uint32_t gripPad; uint32_t mvW, mvH, mvFrame; float guideMs; };   // v33 R3-3 (guide 4.7): grip[h] = the controller grip pose (LOCAL, the room of this image's anchor) the image's hands were posed from; gripOk bit h   // rebFrame: the frame whose anchor GvSlot::pose is in (its own until re-based)
+// v45: depth-grid raster jitter travels under the same seqlock as color/depth/motion.
+// v46: native camera-cut serial belongs to that same rendered image.
+struct GvSlotX { GvPose raw; float ancO[3]; float ancL[9]; uint32_t ancOk; uint32_t rebFrame; GvPose grip[2]; uint32_t gripOk; uint32_t gripPad; uint32_t mvW, mvH, mvFrame; float guideMs; float guideJitter[2]; uint32_t guideJitterValid; uint64_t guideCutSerial; };   // v33 R3-3 (guide 4.7): grip[h] = the controller grip pose (LOCAL, the room of this image's anchor) the image's hands were posed from; gripOk bit h   // rebFrame: the frame whose anchor GvSlot::pose is in (its own until re-based)
 enum : uint32_t { GV_SLOT_THEATER = 1u, GV_SLOT_CROP169 = 2u, GV_SLOT_FLAT = 4u, GV_SLOT_MOVEBIT = 8u, GV_SLOT_HEROBIT = 16u, GV_SLOT_NATIVE = 32u };   // 0.22.166 HEROBIT: bit 5 of this image's depth texels = a texel of Jin / what he holds that this eye sees (nhero.h, afw_native_hands)   // 0.22.75 MOVEBIT: bit 4 of this image's depth texels = moving (mvfix; AFW_MASTER_PLAN Phase 3)   // CROP169: a 16:9 video letterboxed in the frame; FLAT: a normal flat game frame (no eye pose)
 // v30 (0.22.108 / host 0.18.27, docs/AFW_TRANSPARENCY_PLAN.md 4 Plan B, docs/AFW_VIDEOS_20261102_1318.md 3.2-3.3): the layer the game rendered this tick for
 // the eye the host WARPS (eye B), written at Present right after the eye A image it belongs to, in the SAME copy list (fence = A's GvSlot::fence).
@@ -163,7 +166,7 @@ struct GvShared {
     uint32_t ovAtHead;                // bit 0 left hand, bit 1 right hand in the gesture zone
     uint32_t ovGestSeq[2]; char ovGestName[2][24];   // bumped per fired gesture, with its name
     // v15 (owner: "have the Meta controller reset position button properly call the reset view function in game"): host -> game,
-    // bumped when the runtime announces a recentre of the LOCAL space (XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING: holding
+    // published inside poseSeq with the valid pose packet after a LOCAL origin change (holding
     // the Meta / Oculus button, or Virtual Desktop's own reset); the game runs its own recenter (= F11) right after the change
     volatile LONG hostRecenterSeq;
     // v16 wrist HUD (docs/WRIST_HUD.md): game -> host, seqlock. Jin's health (hero+0x1974 / +0x1970) and resolve (0 / 0 until W0 finds
@@ -233,7 +236,7 @@ struct GvShared {
     // size), mvFrame[i] = the frame tag of the image they belong to (== depthFrame when sent), mvSpan = the ticks they span (afw_temporal)
     volatile LONG mvOn; uint32_t mvW[GV_TEXCOUNT], mvH[GV_TEXCOUNT], mvFrame[GV_TEXCOUNT]; uint32_t mvFmt, mvSpan;
     GvSlotX slotX[2][3];   // v32 R3-2: per GvSlot (same indices), under that slot's seqlock
-    volatile LONG nativeFgPace; // v35 host -> game: follow XR application tickets while native FG owns cadence
+    volatile LONG nativeFgPace; // 0 off, 1 ticket pacing, 2 known 2x ticket pacing with stable display-rate floor
     alignas(8) volatile LONG64 imageLease[GV_TEXCOUNT + GV_LAYCOUNT]; // v36: borrowed until consumer GPU completion
     volatile LONG renderEpoch; uint32_t slotEpoch[2][3]; uint32_t handStill; // v37: capture-time camera/mode identity, under each slot seqlock
     // Under the corresponding wui[].seq; appended to preserve old field offsets.
@@ -243,9 +246,21 @@ struct GvShared {
     uint32_t ovActivity; // v41 activity telemetry, under ovSeq
     volatile LONG sceneFadeRequest,sceneFadeBlack,sceneFadeApplied; // v42 transition handshake
     alignas(8) volatile LONG64 nativeFgAccepted; // v43 epoch/frame pair, host acknowledges queued copies/guides
+    // v44: measured XR refresh; optical 0 inactive, 1 active/unknown,
+    // 2..4 configured factor (not proof of runtime delivery or loop-rate guesses).
+    volatile LONG displayRefreshMilliHz, opticalFgMultiplier;
+    // v47: captured LOCAL origin, under the corresponding slot/wui/uiPose/arm seqlock.
+    uint32_t slotLocalOrigin[2][3], wuiLocalOrigin[GV_UITEX], uiPanelLocalOrigin, armLocalOrigin;
+    // v48: game-thread-only presentation bridge; never changes image/guide identity.
+    alignas(8) volatile LONG presentationSeq;
+    presentation_transition::Record presentationTransition;
 };
 // v30: the old fields keep their v29 offsets (host and DLL ship together, but a reordered field would still be read wrong by a stale tool)
 #ifndef GV_NO_LAYOUT_ASSERT
+static_assert(offsetof(GvShared,presentationSeq)==6640 && offsetof(GvShared,presentationTransition)==6648 && sizeof(GvShared)==6688,"v48 transition must append after the entire v47 mapping");
+static_assert(offsetof(GvShared,slotLocalOrigin)==offsetof(GvShared,opticalFgMultiplier)+sizeof(LONG),"origin fields must be appended");
+static_assert(sizeof(((GvShared*)0)->slotLocalOrigin)==24 && sizeof(((GvShared*)0)->wuiLocalOrigin)==12,"v47 origin array sizes changed");
+static_assert(offsetof(GvShared,wuiLocalOrigin)==offsetof(GvShared,slotLocalOrigin)+24 && offsetof(GvShared,uiPanelLocalOrigin)==offsetof(GvShared,slotLocalOrigin)+36 && offsetof(GvShared,armLocalOrigin)==offsetof(GvShared,slotLocalOrigin)+40,"v47 origin offsets changed");
 static_assert(offsetof(GvShared, version) == 4 && offsetof(GvShared, poseSeq) == 204 && offsetof(GvShared, texGen) == 336 && offsetof(GvShared, slot) == 368, "GvShared v29 head moved");
 static_assert(offsetof(GvShared, ui) == 1024 && offsetof(GvShared, inSeq) == 1424 && offsetof(GvShared, depthOn) == 2192 && offsetof(GvShared, wui) == 2264, "GvShared v29 middle moved");
 static_assert(offsetof(GvShared, depthW) == 4636 && offsetof(GvShared, afwOn) == 4688 && offsetof(GvShared, hostAfwWarps) == 4704 && offsetof(GvShared, poseFrame) == 4744 && sizeof(GvSlot) == 96, "GvShared v29 tail moved");

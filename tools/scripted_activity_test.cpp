@@ -12,6 +12,9 @@ int main(){State s;Observation o;o.valid=o.alive=true;o.hero=1;o.count=1;o.membe
  s.launch(1,12,clashHero);assert(s.observe(o)==Clash&&!s.held.actor);s.launch(3,13,clashEnemy);assert(s.observe(o)==Clash&&!s.held.actor);
  s.launch(2,14,clashEnemy);assert(s.observe(o)==Clash&&s.held.actor==2);o.count=0;assert(s.observe(o)==Clash&&s.held.actor==2);s.stop(12);assert(s.observe(o)==None);o.count=1;
  s.launch(1,12,clashHero);assert(s.observe(o)==Clash);s.launch(1,12,123);assert(s.observe(o)==None);
+ // 22 Nov: Jin's side of the Khotun bind is a clash from the tick it is launched - before the scene's membership is seen (count 0) - and ends with it
+ o.count=0;s.launch(1,15,clashHeroKhan);assert(s.observe(o)==Clash&&!s.held.actor);s.stop(15);assert(s.observe(o)==None);
+ s.launch(1,15,0xf415045c2b3907ddULL);assert(s.observe(o)==Clash);s.launch(1,15,123);assert(s.observe(o)==None);o.count=1;
  o.scene=2+0x930;assert(s.observe(o)==Cutscene);o.scene++;assert(s.observe(o)==None);
  s.launch(1,20,haikuStart);assert(s.observe(o)==Haiku);o.alive=false;assert(s.observe(o)==None);
  o.alive=true;o.hero=4;assert(s.observe(o)==None);o.valid=false;assert(s.observe(o)==None);

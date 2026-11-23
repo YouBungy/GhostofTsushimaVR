@@ -1,6 +1,7 @@
 // GoTVR 0.18.48 the attack intent around the blade contact (melee.h): the design doc's [COMBAT DESIGN] attack parameters.
-// Pure, self-tested, no game access. Units: cm, ms, m/s. All positions BODY-relative (the hand / tip minus Jin's root), so walking,
-// turning the stick or a lunge is never a swing (playbook INPUT-010).
+// Pure, self-tested, no game access. Units: cm, ms, m/s. Intent uses coherent tracked hand-to-head
+// positions, without game locomotion or head rotation (playbook INPUT-010). Subtracting Jin's
+// root from a rendered blade is NOT equivalent: those can belong to different simulation times.
 //  - Swing (design doc "Minimum Speed", "Minimum Travel Distance"; "Rumble feedback light attack / heavy attack"): the blade tip's
 //    speed over the last 150 ms past minSpeed with at least minTravelCm of tip travel -> one swing event (a light tick in the hand),
 //    re-armed when the tip slows under rearmSpeed (playbook / FEAR: re-arm on low speed, not on a timer).
@@ -32,13 +33,35 @@ static inline float dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; 
 static inline float len(V3 a) { return sqrtf(dot(a, a)); }
 struct Cfg {
     float minSpeed = 2.2f, minTravelCm = 18.0f, rearmSpeed = 0.8f;        // swing (shared with melee::Cfg's minSpeed / minTravelCm)
-    int chargeMs = 450; float chargeMoveCm = 25.0f; int graceMs = 250; float chargeTrigger = 0.6f;   // heavy charge
+    int chargeMs = 450; float chargeMoveCm = 35.0f; int graceMs = 250; float chargeTrigger = 0.6f;   // heavy charge
     bool heavyTwoHands = false; int heavySwingMs = 300;   // 0.18.62 (owner: "hold trigger to charge the attack, then just swing for a heavy attack (trigger can still be held)")
     float lungeCm = 35.0f, lungeHeavyCm = 60.0f, lungeMod = 0.5f, fullSpeed = 8.0f; int lungeCooldownMs = 600; float standoffCm = 70.0f;   // lunge
     float weight = 0.0f;                                                   // katana weight (0 = rigid)
     float sagDeg = 3.0f, twoHandFactor = 0.33f, lagSoftDeg = 16.0f, lagMaxDeg = 28.0f, damping = 0.85f;   // 0.18.58 weight model
 };
 enum : uint32_t { E_SWING = 1, E_CHARGE_START = 2, E_CHARGED = 4, E_CHARGE_LOST = 8 };
+// LOCAL metres -> player-relative centimetres, axes right/forward/up. Never use
+// headset orientation here: looking around must not move an otherwise still sword.
+static inline V3 relativeGrip(const float *hand,const float *head) {
+    return v3((hand[0]-head[0])*100.f, -(hand[2]-head[2])*100.f, (hand[1]-head[1])*100.f);
+}
+static inline V3 relativeTip(const float *hand,const float *q,const float *head,float lengthCm) {
+    const float x=q[0],y=q[1],z=q[2],w=q[3];
+    const V3 direction=v3(-2.f*(x*z+w*y),1.f-2.f*(x*x+y*y),-2.f*(y*z-w*x));
+    return add(relativeGrip(hand,head),mul(direction,lengthCm));
+}
+struct ChargePulse { float amplitude=0; int ms=0,mask=0; };
+struct ChargeHaptics {
+    uint64_t last=0;
+    ChargePulse step(uint64_t now,uint32_t event,int phase,uint64_t began,int chargeMs,float full) {
+        if(event&E_CHARGED){last=now;return {full,90,3};}
+        if(event&E_CHARGE_START){last=now;return {.3f,25,2};}
+        if(phase==1&&now>=last&&now-last>=150){last=now;
+            const float p=chargeMs>0?fminf(1.f,float(now-began)/chargeMs):1.f;
+            return {.3f+.3f*p,25,3};}
+        return {}; // Charged: silence until a real swing/contact or a new charge.
+    }
+};
 static const int HN = 12;
 struct Intent {
     // tip history (body-relative cm) for the swing window
@@ -48,9 +71,13 @@ struct Intent {
     int charge = 0; uint64_t chargeAt = 0, releasedAt = 0; V3 chargeHand[2];   // 0 none, 1 charging, 2 charged
     uint64_t lastLunge = 0, heavyUntil = 0, lastNow = 0; uint32_t swings = 0, heavies = 0, restarts = 0; float swDz = 0.0f; float swDx = 0.0f, swDy = 0.0f;   /* 0.22.234 the tip's level travel over the swing (cm, the game's axes) */   /* 0.19.31 swDz: the tip's rise over the swing (cm, + = up) */
     // one frame. tip: the blade tip, hands[0..1]: left / right grip, all body-relative cm; twoHands: both on the hilt; trigger 0..1
-    uint32_t step(uint64_t now, V3 tip, const V3 *hands, bool twoHands, float trigger, const Cfg &c) {
+    bool thrustStroke = false; // belongs to the recognized stroke, never the next held charge
+    uint32_t step(uint64_t now, V3 tip, const V3 *hands, bool twoHands, float trigger, const Cfg &c, bool allowSwing=true, bool thrust=false) {
         uint32_t ev = 0; lastNow = now;
-        if (n > 0 && (now <= tms[n - 1] || now - tms[n - 1] > 100)) { n = 0; motionAt = 0; }   // a hitch: start again
+        // Suppress BEFORE recognition can spend a charge. Do not carry a draw,
+        // recenter or unavailable-tracking segment into the next allowed swing.
+        if(!allowSwing){n=0;motionAt=0;armed=true;thrustStroke=false;}
+        if (n > 0 && (now <= tms[n - 1] || now - tms[n - 1] > 100)) { n = 0; motionAt = 0; thrustStroke=false; }   // a hitch: start again
         // Recognition happens after sufficient travel; it is not the start of
         // the motion. Preserve onset so a parrying stroke recognized late is
         // not mistaken for a new counterattack. This does not change detection.
@@ -62,10 +89,15 @@ struct Intent {
         if (n == HN) { for (int i = 1; i < HN; i++) { tp[i - 1] = tp[i]; tms[i - 1] = tms[i]; } n--; }
         tp[n] = tip; tms[n] = now; n++;
         int o = n - 1; while (o > 0 && now - tms[o - 1] <= 150) o--;
+        // A charged stroke starts after a deliberate still hold. Including that
+        // hold in its velocity adds a rate-dependent delay. Match the thrust
+        // classifier's moving segment; keep the full history for ordinary swings.
+        if(charge==2 && motionAt)while(o<n-1 && tms[o]<motionAt)++o;
         float speed = 0, travel = 0;
         if (o < n - 1) { for (int i = o + 1; i < n; i++) travel += len(sub(tp[i], tp[i - 1])); const float dt = (now - tms[o]) * 0.001f; speed = dt > 0 ? len(sub(tip, tp[o])) * 0.01f / dt : 0; }
         lastSpeed = speed;
-        if (armed && speed >= c.minSpeed && travel >= c.minTravelCm) { armed = false; swings++; ev |= E_SWING; swDz = tip.z - tp[o].z; swDx = tip.x - tp[o].x; swDy = tip.y - tp[o].y;
+        if (allowSwing && armed && ((speed >= c.minSpeed && travel >= c.minTravelCm) || (thrust && charge==2))) { armed = false; swings++; ev |= E_SWING; swDz = tip.z - tp[o].z; swDx = tip.x - tp[o].x; swDy = tip.y - tp[o].y;
+            thrustStroke = thrust && charge==2;
             swingBeganAt = motionAt ? motionAt : tms[o];
             if (charge == 2) { charge = 0; releasedAt = 0; heavies++; heavyUntil = now + (uint64_t)c.heavySwingMs; } }   // 0.18.62 the charged swing IS the heavy attack (its blows within heavySwingMs)
         else if (!armed && speed < c.rearmSpeed) armed = true;
@@ -86,6 +118,7 @@ struct Intent {
         return ev;
     }
     bool heavyReady() const { return charge == 2 || lastNow < heavyUntil; }
+    int strikeKind() const { return heavyReady() ? (thrustStroke && lastNow<heavyUntil ? 2 : 1) : 0; }
     void spend() { if (charge == 2) { charge = 0; releasedAt = 0; heavies++; } heavyUntil = 0; }
     // the lunge for a blow at closing speed `speed` toward an enemy `dist` cm away (horizontal): the distance to travel (0 = none)
     float lunge(uint64_t now, float speed, float dist, bool heavy, const Cfg &c) {
@@ -142,7 +175,7 @@ static inline bool selfTest() {
     { Cfg c2 = c; c2.heavyTwoHands = true; Intent O; for (int i = 0; i < 40; i++) { t += 18; O.step(t, v3(0, 0, 0), h, false, 1.0f, c2); } ok &= !O.heavyReady() && O.charge == 0; }
     { Intent O1; uint32_t e1 = 0; for (int i = 0; i < 30; i++) { t += 18; e1 |= O1.step(t, v3(0, 0, 0), h, false, 1.0f, c); } ok &= (e1 & E_CHARGED) && O1.heavyReady(); }   // 0.18.62 one hand charges too (default)
     { Intent O2; uint32_t e2 = 0; V3 hh[2] = {h[0], h[1]}; for (int i = 0; i < 30; i++) { t += 18; hh[0] = v3((float)(i * 6), 0, 0); e2 |= O2.step(t, v3(0, 0, 0), hh, false, 1.0f, c); } ok &= (e2 & E_CHARGED) != 0; }   // 0.18.63 the free left hand waving does not spend it
-    Intent M; for (int i = 0; i < 20; i++) { t += 18; V3 hm[2] = {h[0], h[1]}; if (i >= 15) hm[1].x += 30; M.step(t, v3(0, 0, 0), hm, true, 1.0f, c); } ok &= M.charge == 1 && M.restarts == 1;
+    Intent M; for (int i = 0; i < 20; i++) { t += 18; V3 hm[2] = {h[0], h[1]}; if (i >= 15) hm[1].x += c.chargeMoveCm + 5; M.step(t, v3(0, 0, 0), hm, true, 1.0f, c); } ok &= M.charge == 1 && M.restarts == 1;
     // charged then swing (moving is fine once charged), trigger let go: kept for the grace, then lost; spent by a blow
     for (int i = 0; i < 5; i++) { t += 18; const V3 hm[2] = {v3(i * 7.f, 0, 100), v3(i * 7.f, 10, 100)}; H.step(t, v3(i * 7.2f, 0, 0), hm, true, 1.0f, c); } ok &= H.heavyReady();
     t += 18; H.step(t, v3(0, 0, 0), h, true, 0.0f, c); ok &= H.heavyReady(); t += 300; H.step(t, v3(0, 0, 0), h, true, 0.0f, c); ok &= !H.heavyReady();

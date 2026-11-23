@@ -15,6 +15,7 @@ static float rect[4] = {0.015f, 0.865f, 0.235f, 0.125f};   // x, y, w, h as frac
 static float widthM = 0.10f, alongM = 0.11f, outM = 0.045f, sideM = 0.07f, rollDeg = 0.0f, upperM = 0.30f, lowerM = 0.29f, wristM = 0.10f; static u64 nBone = 0;
 static vit::GlanceCfg gcfg; static vit::Glance glance; static vit::HandAtHead atHead;
 static bool shownNow = false, cutNow = false, headNow = false; static XrPosef pose{}; static int px[4] = {0, 0, 0, 0};
+static u32 poseOrigin=0;static float armFilter[3]{};
 static u32 lastChg = 0; static u64 nShown = 0, nFrames = 0; static LARGE_INTEGER qf{}, ql{};
 static void load(const wchar_t *dir) {
     wchar_t ini[MAX_PATH]; swprintf(ini, MAX_PATH, L"%ls\\gotvr.ini", dir);
@@ -61,6 +62,8 @@ static void decide(const XrPosef &head, bool headOk, u32 uiW, u32 uiH) {
     shownNow = cutNow = false; nFrames++;
     if (!qf.QuadPart) QueryPerformanceFrequency(&qf); LARGE_INTEGER qn; QueryPerformanceCounter(&qn); const float dt = ql.QuadPart ? fminf(0.1f, (float)(qn.QuadPart - ql.QuadPart) / (float)qf.QuadPart) : 0.0f; ql = qn;
     if (!on || !headOk || !uiW || !uiH) return;
+    const u32 origin=(u32)S->hostRecenterSeq;
+    if(poseOrigin!=origin){poseOrigin=origin;memset(armFilter,0,sizeof armFilter);glance={};atHead={};}
     GvHand hd{}, hr{}; u32 act = 0; gvRead(&S->inSeq, [&] { hd = S->hand[0]; hr = S->hand[1]; act = S->inActive; });
     if (!act || !(hd.poseValid & 1)) return;   // no tracked left hand: the room panel keeps the whole HUD
     // v22 (owner, v74: "make sure the health indicator on the forearm doesn't pop up when you hold right trigger, and make sure the HUD cutout of the
@@ -91,8 +94,8 @@ static void decide(const XrPosef &head, bool headOk, u32 uiW, u32 uiH) {
         // 0.15.6 (owner, session 21: "not flush along the forearm ... nor glued onto the forearm bone"): Jin's own drawn forearm from the game
         // DLL (shared v18, relative to the grip) - the panel sits ON that bone, wristM up from his wrist joint, outM above its centre line
         float boneW[3] = {0, 0, 0}; bool bone = false;
-        { float ed[3], wd[3]; u32 aok = 0; gvRead(&S->armSeq, [&] { memcpy(ed, S->armElbowD, 12); memcpy(wd, S->armWristD, 12); aok = S->armOk; });
-          if (aok && fromAim == 2) { float E2[3]; for (int k = 0; k < 3; k++) { E2[k] = ed[k] - wd[k]; boneW[k] = hd.grip.p[k] + wd[k]; } const float el = sqrtf(E2[0] * E2[0] + E2[1] * E2[1] + E2[2] * E2[2]);
+        { float ed[3], wd[3]; u32 aok = 0,armOrigin=UINT32_MAX; const bool armRead=gvRead(&S->armSeq, [&] { memcpy(ed, S->armElbowD, 12); memcpy(wd, S->armWristD, 12); aok = S->armOk;armOrigin=S->armLocalOrigin; });
+          if (armRead && aok && armOrigin==origin && fromAim == 2) { float E2[3]; for (int k = 0; k < 3; k++) { E2[k] = ed[k] - wd[k]; boneW[k] = hd.grip.p[k] + wd[k]; } const float el = sqrtf(E2[0] * E2[0] + E2[1] * E2[1] + E2[2] * E2[2]);
               if (el > 0.1f) { for (int k = 0; k < 3; k++) A[k] = E2[k] / el; bone = true; nBone++; } } }
         if (bone) {}
         else if (fromAim == 1 && (hd.poseValid & 2)) { const XrQuaternionf qa = {hd.aim.q[0], hd.aim.q[1], hd.aim.q[2], hd.aim.q[3]}; rot(qa, zA, A); }
@@ -108,7 +111,7 @@ static void decide(const XrPosef &head, bool headOk, u32 uiW, u32 uiH) {
                         const float pd = P[0] * D[0] + P[1] * D[1] + P[2] * D[2]; for (int k = 0; k < 3; k++) P[k] -= pd * D[k]; const float pl = sqrtf(P[0] * P[0] + P[1] * P[1] + P[2] * P[2]);
                         for (int k = 0; k < 3; k++) El[k] = Sh[k] + D[k] * a + (pl > 1e-4f ? P[k] / pl * h : 0.0f); }
                     float E2[3] = {El[0] - G[0], El[1] - G[1], El[2] - G[2]}; const float el = sqrtf(E2[0] * E2[0] + E2[1] * E2[1] + E2[2] * E2[2]);
-                    if (el > 1e-3f) { static float Af[3] = {0, 0, 0}; const float bk = 0.35f;   // a light filter on the (already wrist-free) line
+                    if (el > 1e-3f) { float *Af=armFilter; const float bk = 0.35f;   // a light filter on the (already wrist-free) line
                         for (int k = 0; k < 3; k++) Af[k] = Af[k] * (1.0f - bk) + E2[k] / el * bk; const float al = sqrtf(Af[0] * Af[0] + Af[1] * Af[1] + Af[2] * Af[2]);
                         if (al > 1e-3f) for (int k = 0; k < 3; k++) A[k] = Af[k] / al; } } } }
         float up[3] = {0, 1, 0}; float d = up[0] * A[0] + up[1] * A[1] + up[2] * A[2];

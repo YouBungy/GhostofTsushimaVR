@@ -45,6 +45,15 @@ struct State {
     uint64_t askedAt = 0;
     bool wantsBlack() const { return phase == Dark || held; }
     bool busy() const { return phase != Idle; }
+    // A suspended body update cannot own an unbounded headset fade. The outer
+    // camera lifecycle may cancel after this deadline without using a stale
+    // body/horse pose to perform the normal alignment turn.
+    bool expired(uint64_t now,int maxMs,int darkMs=700) const {
+        if(!busy())return false;
+        const uint64_t start=phase==Seat?since:askedAt;
+        const int limit=phase==Seat?maxMs:darkMs;
+        return now<start || now-start>=uint64_t(limit>0?limit:0);
+    }
 };
 // 0.22.237 (owner: "when unarmed on horseback, could you make it so when the horse turns a certain amount away from the player's view, the player's view
 // tweens to face it"). What is compared is the horse's facing with the facing the view was last aligned to (ref) - not with where your head happens to

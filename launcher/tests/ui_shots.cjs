@@ -4,7 +4,7 @@ const fs = require('fs'), path = require('path');
 const ui = path.resolve(process.argv[2]), out = path.resolve(process.argv[3]), liveIni = fs.readFileSync(process.argv[4], 'utf8');
 const values = {}; let sec = '';
 for (const line of liveIni.split(/\r?\n/)) { const t = line.trim(); if (t.startsWith('[')) { sec = t.slice(1, -1).toLowerCase(); continue; } if (sec !== 'gotvr' || !t || t[0] === ';') continue; const i = t.indexOf('='); if (i > 0) { const k = t.slice(0, i).trim(); if (!(k in values)) values[k] = t.slice(i + 1).trim(); } }
-const dir = path.resolve(process.argv[5] || path.dirname(path.dirname(process.argv[4])));
+const dir = process.env.GOTVR_TEST_GAME_DIR || path.join(out, 'fixture-game');
 const file = (p, present = true) => ({path: p, present, size: 3310592, modified: '2026-11-08 12:52', sha256: 'ab12cd34ef56ab12cd34ef56'});
 const payload = {complete: true, ownerDefaults: true, files: [{path: 'xinput1_4.dll', size: 3310592}, {path: 'GoTVR\\GoTVRHost.exe', size: 2173952}, {path: 'GoTVR\\openxr_loader.dll', size: 2086400}, {path: 'GoTVR\\fonts\\OFL.txt', size: 4399}, {path: 'GoTVR\\fonts\\ShipporiMincho-SemiBold-sub.ttf', size: 235816}]};
 const scenarios = {

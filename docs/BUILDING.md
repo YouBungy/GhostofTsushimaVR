@@ -87,7 +87,7 @@ Run `sh tools/check_publish.sh --all` to scan every indexed file, and
 before checking. The gate checks the proposed tree, not ignored private evidence.
 Old public history needs a separately approved rewrite; a clean tip does not erase it.
 Publish compiled artifacts through a separately authorized GitHub Release with matching
-commit identification and MD5 checksums, not as tracked files.
+commit identification and SHA-256 checksums, not as tracked files.
 
 The optional `python tools/build_afw_row_checks.py --compiler <clang++.exe>`
 checks wide foreground occluders against the actual AFW shader on a D3D11 GPU.

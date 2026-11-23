@@ -18,7 +18,7 @@ static const wchar_t *kGameExe = L"GhostOfTsushima.exe";
 static const unsigned kGameBuildStamp = 1782230973u;
 static const wchar_t *kHostExe = L"GoTVRHost.exe";
 static const wchar_t *kSteamAppId = L"2215430";
-static const char *kOwnerDefaultsSha = "175b85c75d5492ae621f2c0f0395feb2e2e7b7805caf4d7fe0783a8dad3149cf";
+static const char *kOwnerDefaultsSha = "6f726b75b18e8542d4816be9177d98ec5495155b0b6c1982a1e27d5a1a5a424a";
 
 struct Error { std::string code, message; };
 

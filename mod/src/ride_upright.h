@@ -12,6 +12,8 @@
 // It fades in 1.2 s after riding begins (the mount animation is not straightened) over 0.4 s, and out at once when riding ends.
 // Poses are row-major 4x4 per joint: rows 0..2 the axes, floats 12..14 the place (model space, z up).
 namespace ride_upright {
+constexpr float sideMax = 0.14f;   // the most a seated rider's hips -> neck line leans to a side (its sideways part; 8 deg)
+inline bool seatBelievable(const float *line) { return line && std::isfinite(line[0] + line[1] + line[2]) && line[2] > 0.8f && line[2] <= 1.0001f && std::fabs(line[1]) <= sideMax; }
 inline bool norm(float *v) { const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); if (!(l > 1e-6f) || !std::isfinite(l)) return false; v[0] /= l; v[1] /= l; v[2] /= l; return true; }
 // R (row-major 3x3, acting on column vectors: v' = R v): the shortest turn that takes unit a onto unit b, scaled by w (0..1) in angle; false when there is nothing to turn
 inline bool between(const float *a, const float *b, float w, float maxDeg, float R[9], float *angDeg) {
@@ -52,7 +54,10 @@ struct State {
         fix[0] = fix[1] = fix[2] = 0.0f; if (!(dt > 0.0f) || !std::isfinite(dt)) dt = 0.0f; if (dt > 0.05f) dt = 0.05f; t += dt;
         float n[3] = {d[0], d[1], d[2]}; if (!norm(n)) return false;
         { float k = (t - startS) / (fadeS > 0.01f ? fadeS : 0.01f); k = k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k; w = k * k * (3.0f - 2.0f * k); }
-        sitting = seated && t > startS + fadeS && n[2] > 0.906f;
+        // 22 Nov (owner: "going on the horse to the castle, my head wasn't over my body"; his ini's saved seat was a line 16 deg to the LEFT and 11 deg
+        // forward of straight up, and the ride was turned 34 deg onto it - the view 58 cm sideways): a rider who SITS does not lean sideways. A line more
+        // than 8 deg to either side (0.14) is not a seat and teaches nothing (the forward / back limit stays 25 deg).
+        sitting = seated && t > startS + fadeS && n[2] > 0.906f && std::fabs(n[1]) <= sideMax;
         if (sitting) {   // sitting, within 25 deg of straight up: this is "upright"
             const float a = refLearned ? 1.0f - std::exp(-dt / 0.5f) : 1.0f; for (int k = 0; k < 3; k++) ref[k] += (n[k] - ref[k]) * a; if (!norm(ref)) { ref[0] = ref[1] = 0.0f; ref[2] = 1.0f; } refLearned = true; }
         if (w <= 0.0f) { lastDeg = 0.0f; return false; }
@@ -94,5 +99,10 @@ inline bool selfTest() {
         State n; n.step(up, false, 0.011f, R, fx); ok &= !n.seat(rise, 0.011f, tr, 60.0f) && !n.pvLearned;   // never seen sitting: nothing is known, nothing moves
         State f; for (int i = 0; i < 300; i++) { f.step(up, true, 0.011f, R, fx); f.seat(sit, 0.011f, tr, 60.0f); } f.off(); f.step(up, false, 0.011f, R, fx); ok &= !f.seat(rise, 0.011f, tr, 60.0f);   // riding begins again: faded in from nothing
         float last = 0.0f; bool grew = true; for (int i = 0; i < 200; i++) { f.step(up, false, 0.011f, R, fx); f.seat(rise, 0.011f, tr, 60.0f); if (-tr[0] < last - 1e-4f) grew = false; last = -tr[0]; } ok &= grew && std::fabs(last - 14.0f) < 0.05f; }
+    {   // 22 Nov: a line leaning to the side is not a seat - it teaches nothing, and a saved one like it is not believed (the owner's saved seat)
+        State s; float R[9], fx[3]; const float side[3] = {0.1841f * 60.0f, 0.2739f * 60.0f, 0.9440f * 60.0f}, good[3] = {0.14f * 60.0f, 0.05f * 60.0f, 0.989f * 60.0f};
+        for (int i = 0; i < 300; i++) s.step(side, true, 0.011f, R, fx); ok &= !s.refLearned && !s.sitting && s.ref[2] == 1.0f;
+        for (int i = 0; i < 300; i++) s.step(good, true, 0.011f, R, fx); ok &= s.refLearned && s.sitting;
+        const float saved[3] = {0.1841f, 0.2739f, 0.9440f}, fine[3] = {0.20f, 0.02f, 0.9796f}; ok &= !seatBelievable(saved) && seatBelievable(fine); }
     return ok; }
 }

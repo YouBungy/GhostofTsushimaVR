@@ -28,6 +28,10 @@ third-partyMods/
 .tools/
 dist/
 installed_build/
+/release/
+HANDOFF-*.md
+claude-*/
+docs/SCRIPTED_DIAGNOSTICS_REVIEW_*.md
 HANDOFF*/
 GPTHANDOFF*/
 
