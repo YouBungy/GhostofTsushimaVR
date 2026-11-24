@@ -22,7 +22,8 @@ struct Entry { const char *name; int max; bool editable; int min = 0; };
 inline const std::vector<Entry> &all() {
     static const std::vector<Entry> e = {
         {"TextureQuality", 3, true}, {"TextureFiltering", 4, true}, {"ShadowQuality", 4, true}, {"LevelOfDetail", 3, true},
-        {"TerrainDetail", 2, true}, {"VolumetricFogQuality", 4, true}, {"HairQuality", 4, true}, {"ScreenSpaceShadows", 3, true, 1},   // not Off: the see-through arms (BUG-80) {"ParticleLighting", 3, true}, {"WaterCaustics", 1, true},
+        {"TerrainDetail", 2, true}, {"VolumetricFogQuality", 4, true}, {"HairQuality", 4, true}, {"ScreenSpaceShadows", 3, true, 1}, // not Off: the see-through arms (BUG-80)
+        {"ParticleLighting", 3, true}, {"WaterCaustics", 1, true},
         {"Bloom", 1, true}, {"AsyncCompute", 1, true}, {"VSync", 4, true}, {"ReflexMode", 3, true},
         // shown, never written: GoTVR needs these off, or sets them itself
         {"AmbientOcclusionQuality", 4, false}, {"ScreenSpaceReflections", 3, false},   // see-through arms / hand ghost in first person
@@ -35,25 +36,28 @@ inline const std::vector<Entry> &all() {
 inline const Entry *find(const std::string &n) { for (auto &e : all()) if (n == e.name) return &e; return nullptr; }
 
 // Current values (only names that exist as REG_DWORD). false when the key does not exist.
-inline bool readAll(std::map<std::string, DWORD> &out) {
-    HKEY h; if (RegOpenKeyExW(HKEY_CURRENT_USER, kKey, 0, KEY_READ, &h) != ERROR_SUCCESS) return false;
+inline bool readAll(std::map<std::string, DWORD> &out, std::wstring *resolved = nullptr) {
+    out.clear(); std::wstring path=kKey; HKEY h=nullptr;
+    const auto result=startup_graphics::openProfile(path,KEY_READ,h);
+    if(resolved)*resolved=path;
+    if(result!=ERROR_SUCCESS)return false;
     for (auto &e : all()) {
         DWORD t = 0, v = 0, c = sizeof v;
         if (RegQueryValueExA(h, e.name, nullptr, &t, (LPBYTE)&v, &c) == ERROR_SUCCESS && t == REG_DWORD && c == 4) out[e.name] = v;
     }
     RegCloseKey(h); return true;
 }
-inline std::string revisionOf(const std::map<std::string, DWORD> &m) {
-    std::string s; for (auto &kv : m) s += kv.first + "=" + std::to_string(kv.second) + "\n";
+inline std::string revisionOf(const std::map<std::string, DWORD> &m, const std::wstring &path) {
+    std::string s=win::utf8(path)+"\n"; for (auto &kv : m) s += kv.first + "=" + std::to_string(kv.second) + "\n";
     return win::sha256(s);
 }
 
 // The same shape as inifiles::read, so the UI treats it like a settings file (section "Graphics").
 inline std::string read() {
-    std::map<std::string, DWORD> m; bool ok = readAll(m);
-    json::Writer w; w.beginObject().kv("id", "game").kv("label", "Game graphics").kv("path", "HKCU\\" + win::utf8(kKey));
+    std::map<std::string, DWORD> m; std::wstring path; bool ok = readAll(m,&path);
+    json::Writer w; w.beginObject().kv("id", "game").kv("label", "Game graphics").kv("path", "HKCU\\" + win::utf8(path));
     if (!ok) { w.kv("exists", false).endObject(); return w.text(); }
-    w.kv("exists", true).kv("revision", revisionOf(m)).key("entries").beginArray();
+    w.kv("exists", true).kv("revision", revisionOf(m,path)).key("entries").beginArray();
     for (auto &kv : m) w.beginObject().kv("section", "Graphics").kv("key", kv.first).kv("value", std::to_string(kv.second)).kvInt("count", 1).endObject();
     w.endArray().endObject();
     return w.text();
@@ -62,9 +66,9 @@ inline std::string read() {
 // changes: [{section, key, value}] - value a whole number as text
 inline std::string save(const json::Value &changes, const std::string &revision, std::string &err, std::string &code) {
     if (win::processRunning(L"GhostOfTsushima.exe")) { code = "running"; err = "Close the game before saving its graphics settings: it writes its own settings back when it exits."; return ""; }
-    std::map<std::string, DWORD> cur;
-    if (!readAll(cur)) { code = "missing"; err = "The game's graphics settings were not found. Start the game once and open its graphics menu."; return ""; }
-    if (revisionOf(cur) != revision) { code = "changed"; err = "The game's graphics settings changed since the launcher read them. Nothing was saved."; return ""; }
+    std::map<std::string, DWORD> cur; std::wstring path;
+    if (!readAll(cur,&path)) { code = "missing"; err = "The game's graphics settings were not found. Start the game once and open its graphics menu."; return ""; }
+    if (revisionOf(cur,path) != revision) { code = "changed"; err = "The game's graphics settings changed since the launcher read them. Nothing was saved."; return ""; }
     if (changes.type != json::Value::Array || changes.a.empty()) { code = "empty"; err = "There are no changes to save."; return ""; }
     std::vector<std::pair<std::string, DWORD>> todo;
     for (auto &c : changes.a) {
@@ -78,18 +82,21 @@ inline std::string save(const json::Value &changes, const std::string &revision,
     std::vector<std::string> changed;
     if (!todo.empty()) {
         // backup of every value read, before anything is written
-        json::Writer b; b.beginObject().kv("key", "HKCU\\" + win::utf8(kKey)).kv("saved", win::utf8(win::stamp())).key("values").beginObject();
+        json::Writer b; b.beginObject().kv("key", "HKCU\\" + win::utf8(path)).kv("saved", win::utf8(win::stamp())).key("values").beginObject();
         for (auto &kv : cur) b.kvInt(kv.first.c_str(), (long long)kv.second);
         b.endObject().endObject();
         std::wstring dir = win::join(svc::stateDir(), L"backups"), e;
         if (!win::makeDirs(dir) || !win::writeFileAtomic(win::join(dir, L"game-graphics-" + win::stamp() + L".json"), b.text(), &e)) { code = "io"; err = "Could not back up the game's graphics settings, so nothing was saved."; return ""; }
-        HKEY h; if (RegOpenKeyExW(HKEY_CURRENT_USER, kKey, 0, KEY_READ | KEY_SET_VALUE, &h) != ERROR_SUCCESS) { code = "io"; err = "Could not open the game's graphics settings for writing."; return ""; }
+        std::map<std::string,DWORD> latest;std::wstring latestPath;
+        if(!readAll(latest,&latestPath)||revisionOf(latest,latestPath)!=revision){code="changed";err="The game's graphics settings changed before saving. Nothing was saved.";return "";}
+        HKEY h; if (RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, KEY_READ | KEY_SET_VALUE, &h) != ERROR_SUCCESS) { code = "io"; err = "Could not open the game's graphics settings for writing."; return ""; }
         for (auto &t : todo) {
             DWORD v = t.second, back = 0, ty = 0, c = 4;
             bool ok = RegSetValueExA(h, t.first.c_str(), 0, REG_DWORD, (const BYTE *)&v, 4) == ERROR_SUCCESS &&
                       RegQueryValueExA(h, t.first.c_str(), nullptr, &ty, (LPBYTE)&back, &c) == ERROR_SUCCESS && ty == REG_DWORD && back == v;
             if (!ok) {   // put back what was already written
                 for (auto &d : changed) { DWORD o = cur[d]; RegSetValueExA(h, d.c_str(), 0, REG_DWORD, (const BYTE *)&o, 4); }
+                DWORD original=cur[t.first];RegSetValueExA(h,t.first.c_str(),0,REG_DWORD,(const BYTE*)&original,4);
                 RegCloseKey(h); code = "verify"; err = t.first + " did not save; the earlier values were put back."; return "";
             }
             changed.push_back(t.first);
@@ -145,7 +152,19 @@ public:
         GetPrivateProfileStringW(L"gotvr", L"vr_aa", L"taa", value, 32, ini.c_str());
         const int upscaler = startup_graphics::upscalerOf(value);   // dlss / fsr / none (TAA)
         GetPrivateProfileStringW(L"gotvr", startup_graphics::qualityKey(upscaler), startup_graphics::qualityDefault(upscaler), value, 32, ini.c_str());
-        const auto desired = startup_graphics::chooseFor(upscaler, value);
+        return prepareChoice(startup_graphics::chooseFor(upscaler,value),backups,err);
+    }
+
+    bool prepareText(const std::string& text,const std::wstring& backups,std::string& err){
+        const auto section=ini::read(text);
+        auto get=[&](const char* key,const char* fallback){auto it=section.keys.find(key);return it==section.keys.end()?std::string(fallback):it->second[0].value;};
+        if(get("xr","0")!="4" || !_stricmp(get("play_mode","vr").c_str(),"flat"))return true;
+        const int upscaler=startup_graphics::upscalerOf(win::wide(get("vr_aa","taa")).c_str());
+        const auto quality=get(upscaler==startup_graphics::kFsr?"fsr_quality":"dlss_quality",upscaler==startup_graphics::kFsr?"quality":"game");
+        return prepareChoice(startup_graphics::chooseFor(upscaler,win::wide(quality).c_str()),backups,err);
+    }
+
+    bool prepareChoice(startup_graphics::Choice desired,const std::wstring& backups,std::string& err){
         if (desired.method < 0) return true;
 
         std::wstring path = kKey;

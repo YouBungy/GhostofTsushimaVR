@@ -90,7 +90,7 @@ window.GOTVR_SETTINGS = [
   G('fsr_sharpness', {id: 'fsr_sharpness', label: 'FSR sharpening', category: 'Picture', type: 'number', min: -1, max: 1, step: 0.1, fallback: '-1',
     help: '-1 keeps the game\'s own sharpening. 0 turns FSR\'s sharpening off (thin edges can shimmer less in a headset); up to 1 is stronger.', locked: s => s.vr_aa !== 'FSR' ? 'Choose AMD FSR 3 first.' : ''}),
   G('dlss_quality', {id: 'dlss_quality', label: 'DLSS quality', category: 'Picture', type: 'select', options: [['game', 'Use game setting'], ['quality', 'Quality'], ['balanced', 'Balanced'], ['performance', 'Performance'], ['ultra_performance', 'Ultra performance'], ['dlaa', 'DLAA · native resolution']],
-    help: 'Quality keeps detail; Performance renders less. Applies at next launch.', locked: s => s.vr_aa !== 'DLSS' ? 'Choose NVIDIA DLSS first.' : ''}),
+    help: 'Quality keeps detail; Performance renders less. Save prepares the game for your next launch, including launches through Steam.', locked: s => s.vr_aa !== 'DLSS' ? 'Choose NVIDIA DLSS first.' : ''}),
   G('render_size_dynamic', {id: 'render_size_dynamic', label: 'Adaptive resolution', category: 'Picture', type: 'toggle', help: 'Let the mod lower the render size under sustained load. The selected resolution is its ceiling.'}),
   G('cutscene_bars_scale', {id: 'cutscene_bars_scale', label: 'Letterbox bar multiplier', category: 'Picture', type: 'number', unit: '×', min: 1, max: 4, step: 0.1, fallback: '1.5', source: 'mod/src/gotvr.cpp / camlb', restart: true,
     help: 'Size of the game’s cutscene bars. 1× is the original size; 1.5× is the default. Applies at next launch.'}),

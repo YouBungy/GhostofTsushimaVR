@@ -7,6 +7,7 @@
 #include "json.h"
 #include "ini.h"
 #include "profile.h"
+#include <functional>
 
 namespace inifiles {
 
@@ -53,7 +54,8 @@ inline std::string read(const std::wstring &game, const std::string &id, std::st
 }
 
 // changes: [{section, key, value}]
-inline std::string save(const std::wstring &game, const std::string &id, const json::Value &changes, const std::string &revision, std::string &err, std::string &code) {
+using BeforeCommit=std::function<bool(const std::string&,std::string&,std::string&)>;
+inline std::string save(const std::wstring &game, const std::string &id, const json::Value &changes, const std::string &revision, std::string &err, std::string &code, const BeforeCommit &beforeCommit={}) {
     const File *f = find(id); if (!f) { err = "Unknown settings file."; return ""; }
     if (win::processRunning(L"GhostOfTsushima.exe") || win::processRunning(L"GoTVRHost.exe")) { code = "running"; err = "Close the game before saving. The mod and its companions read and write these files while it runs."; return ""; }
     std::wstring p = path(game, *f); std::string t;
@@ -77,6 +79,7 @@ inline std::string save(const std::wstring &game, const std::string &id, const j
         for (auto &k : r.appended) appended.push_back(sec + "." + k);
     }
     if (out != t) {
+        if(beforeCommit && !beforeCommit(out,err,code))return "";
         std::wstring backup = p + L".launcher-" + win::stamp() + L".bak";
         if (!CopyFileW(p.c_str(), backup.c_str(), TRUE)) { code = "io"; err = "Could not back up the file, so nothing was saved."; return ""; }
         std::wstring e;

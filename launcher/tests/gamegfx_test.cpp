@@ -1,5 +1,6 @@
 // The game graphics settings (registry) read/save rules, under Wine: locked names, ranges, no new values, revision check.
 #include "../src/gamegfx.h"
+#include "../src/inifiles.h"
 #include <cstdio>
 static int fails = 0;
 #define CHECK(x) do { if (!(x)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #x); fails++; } } while (0)
@@ -31,6 +32,8 @@ int wmain() {
     CHECK(e.empty() && !ok.empty());
     std::map<std::string, DWORD> m; gamegfx::readAll(m);
     CHECK(m["TextureQuality"] == 1 && m["MotionBlurScale"] == 0x3f400000 && m["LensFlares"] == 1 && !m.count("ShadowQuality"));
+    CHECK(gamegfx::find("ParticleLighting")&&gamegfx::find("ParticleLighting")->editable);
+    CHECK(gamegfx::find("WaterCaustics")&&gamegfx::find("WaterCaustics")->editable);
     const auto state = svc::stateDir();
     CHECK(win::makeDirs(state));
     const auto ini = win::join(state, L"startup-fixture.ini");
@@ -146,7 +149,47 @@ int wmain() {
     CHECK(RegDeleteKeyW(HKEY_CURRENT_USER, testKey.c_str()) == ERROR_SUCCESS);
     { gamegfx::LaunchGraphics launch; CHECK(launch.prepare(ini, backups, e)); launch.commit(); }
     CHECK(RegQueryValueExA(h, "UpscaleMethod", nullptr, nullptr, (BYTE *)&rootMethod, &rootSize) == ERROR_SUCCESS);
-    CHECK(rootMethod == 1 && graphics().empty());
+    CHECK(rootMethod == 1 && graphics().at("UpscaleMethod")==1);
+    CHECK(J(gamegfx::read()).str("path")=="HKCU\\"+win::utf8(testRoot));
+    CHECK(RegSetValueExA(h,"TextureQuality",0,REG_DWORD,(BYTE*)&tq,4)==ERROR_SUCCESS);
+    CHECK(RegSetValueExA(h,"ParticleLighting",0,REG_DWORD,(BYTE*)&lf,4)==ERROR_SUCCESS);
+    CHECK(RegSetValueExA(h,"WaterCaustics",0,REG_DWORD,(BYTE*)&lf,4)==ERROR_SUCCESS);
+    e.clear();code.clear();rev=J(gamegfx::read()).str("revision");
+    CHECK(!gamegfx::save(chg("TextureQuality","2"),rev,e,code).empty());
+    CHECK(graphics().at("TextureQuality")==2);
+    e.clear();code.clear();rev=J(gamegfx::read()).str("revision");
+    CHECK(!gamegfx::save(chg("ParticleLighting","0"),rev,e,code).empty());
+    CHECK(graphics().at("ParticleLighting")==0);
+    // DLL startup and Save use the same profile and case-insensitive INI values.
+    const auto beforeText=graphics();
+    {gamegfx::LaunchGraphics launch;CHECK(launch.prepareText("[GoTVR]\nxr=4\nvr_aa=dlss\ndlss_quality=balanced\n",backups,e));
+        CHECK(graphics().at("UpscaleMethod")==1&&graphics().at("UpscaleQuality")==2);}
+    CHECK(graphics()==beforeText); // Failed INI save must undo registry preparation.
+    {gamegfx::LaunchGraphics launch;CHECK(launch.prepareText("[gotvr]\nxr=4\nvr_aa=DLSS\ndlss_quality=dlaa\n",backups,e));launch.commit();}
+    CHECK(graphics().at("AA")==4&&graphics().at("UpscaleMethod")==0);
+    const auto fixture=win::join(state,L"graphics-save-game");CHECK(win::makeDirs(win::join(fixture,L"GoTVR")));
+    const auto file=win::join(fixture,L"GoTVR\\gotvr.ini");
+    const std::string original="[gotvr]\nxr=4\nvr_aa=dlss\ndlss_quality=dlaa\nunknown_calibration=unchanged\n";
+    CHECK(win::writeFileAtomic(file,original));
+    const auto change=J("[{\"section\":\"gotvr\",\"key\":\"dlss_quality\",\"value\":\"quality\"}]");
+    const auto beforeFailure=graphics();
+    {gamegfx::LaunchGraphics launch;e.clear();code.clear();
+        auto result=inifiles::save(fixture,"gotvr",change,win::sha256(original),e,code,[&](const std::string& proposed,std::string& error,std::string& errorCode){
+            CHECK(launch.prepareText(proposed,backups,error));error="fixture abort before INI commit";errorCode="fixture";return false;
+        });CHECK(result.empty());}
+    std::string afterFailure;CHECK(win::readFile(file,afterFailure)&&afterFailure==original);CHECK(graphics()==beforeFailure);
+    {gamegfx::LaunchGraphics launch;e.clear();code.clear();
+        auto result=inifiles::save(fixture,"gotvr",change,win::sha256(original),e,code,[&](const std::string& proposed,std::string& error,std::string&){return launch.prepareText(proposed,backups,error);});
+        CHECK(!result.empty()&&e.empty());if(!result.empty())launch.commit();}
+    CHECK(graphics().at("AA")==3&&graphics().at("UpscaleMethod")==1&&graphics().at("UpscaleQuality")==3);
+    CHECK(win::readFile(file,afterFailure)&&afterFailure.find("unknown_calibration=unchanged")!=std::string::npos);
+    // A newly created profile must not accept a revision from another path.
+    const auto rootSnapshot=graphics();const auto rootRevision=J(gamegfx::read()).str("revision");
+    CHECK(RegCreateKeyExW(HKEY_CURRENT_USER,testKey.c_str(),0,nullptr,0,KEY_ALL_ACCESS,nullptr,&modern,nullptr)==ERROR_SUCCESS);
+    for(const auto& item:rootSnapshot)CHECK(RegSetValueExA(modern,item.first.c_str(),0,REG_DWORD,(const BYTE*)&item.second,4)==ERROR_SUCCESS);
+    RegCloseKey(modern);e.clear();code.clear();
+    CHECK(gamegfx::save(chg("TextureQuality","1"),rootRevision,e,code).empty()&&code=="changed");
+    CHECK(RegDeleteKeyW(HKEY_CURRENT_USER,testKey.c_str())==ERROR_SUCCESS);
     RegCloseKey(h);
     printf(fails ? "graphics tests FAILED\n" : "graphics tests passed\n");
     RegDeleteKeyW(HKEY_CURRENT_USER, testRoot.c_str());

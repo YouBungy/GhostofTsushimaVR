@@ -222,6 +222,11 @@ static std::string dispatch(const std::string &action, const json::Value &args, 
     }
     if (g_gameDir.empty() || !svc::isGameDir(g_gameDir)) { err = {"nogame", "No Ghost of Tsushima folder is selected."}; return ""; }
     if (action == "readConfig") return svc::configJson(g_gameDir);
+    if (action == "settingsSnapshot") {
+        json::Writer w;w.beginObject().kv("gameRunning",svc::gameRunning()).kv("profile",win::utf8(prof::name(g_gameDir))).key("files").beginObject();
+        for(const auto& f:inifiles::all()){std::string e;auto result=inifiles::read(g_gameDir,f.id,e);if(!e.empty()){err={"read",e};return "";}w.key(f.id).raw(result);}
+        w.key("game").raw(gamegfx::read()).endObject().endObject();return w.text();
+    }
     if (action == "saveConfig") {
         const json::Value *patch = args.get("patch");
         if (!patch) { err = {"invalid", "No changes were sent."}; return ""; }
@@ -266,7 +271,19 @@ static std::string dispatch(const std::string &action, const json::Value &args, 
             if (!e.empty()) err = {code.empty() ? "invalid" : code, e};
             return r;
         }
-        std::string e, code; std::string r = inifiles::save(g_gameDir, args.str("id"), ch ? *ch : none, args.str("revision"), e, code);
+        std::string e, code;gamegfx::LaunchGraphics graphics;
+        bool syncGraphics=false;
+        if(args.str("id")=="gotvr" && ch && ch->type==json::Value::Array)for(const auto& c:ch->a){
+            const auto k=c.str("key");if(!_stricmp(c.str("section").c_str(),"gotvr") &&
+                (!_stricmp(k.c_str(),"vr_aa")||!_stricmp(k.c_str(),"dlss_quality")||!_stricmp(k.c_str(),"fsr_quality")||!_stricmp(k.c_str(),"xr")||!_stricmp(k.c_str(),"play_mode")))syncGraphics=true;
+        }
+        inifiles::BeforeCommit prepare;
+        if(syncGraphics)prepare=[&](const std::string& proposed,std::string& error,std::string& errorCode){
+            if(graphics.prepareText(proposed,win::join(svc::stateDir(),L"backups"),error))return true;
+            errorCode="graphics";return false;
+        };
+        std::string r = inifiles::save(g_gameDir, args.str("id"), ch ? *ch : none, args.str("revision"), e, code,prepare);
+        if(e.empty()&&!r.empty())graphics.commit(); // Otherwise the registry edits roll back with the failed INI save.
         if (!e.empty()) err = {code.empty() ? "invalid" : code, e};
         return r;
     }

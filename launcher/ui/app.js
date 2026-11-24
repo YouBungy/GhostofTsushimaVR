@@ -18,6 +18,7 @@
   // Detected by the launcher (never assumed): companions, OpenXR runtimes, headset, the INI files.
   let comps=null, rtScan=null, probeRes=null, probing=false, rel={}, relBusy={}, prog=null, det=null, detRaw=null;
   let iniList=null, iniId='gotvr', iniData={}, rawDraft={};
+  let settingsReading=false,settingsEpoch=0;const externalChanges=new Set();
   // The launcher's own release on GitHub (update.h) and the two notices at the top of every page.
   let upd=null, updErr='', updChecking=false, updBusy=false, updProg=null, updLater=false, modLater=false, buildLater=false, gpuLater=false;
   const ofxrOn=()=>!!comps?.ofxr?.installed, cheekyOn=()=>!!comps?.cheeky?.installed;
@@ -47,6 +48,9 @@
     let v=val(def.file,def.section,def.key);
     if(v===undefined&&def.file==='gotvr'&&!fileOk('gotvr'))v=owner[def.key];
     if(v===undefined&&fileOk(def.file)){inherited.add(def.id);v=def.fallback;}
+    // INI enum values are case-insensitive to the mod. Match the UI's option
+    // spelling without rewriting the file or disabling DLSS/FSR controls.
+    if(v!==undefined&&def.options){const option=def.options.find(([x])=>lc(x)===lc(v));if(option)v=option[0];}
     return v;
   }
   function buildSaved(){
@@ -57,10 +61,34 @@
     s.mode=Object.keys(modes).find(m=>Object.entries(modes[m].keys).every(([k,v])=>s[k]===v))||'custom';
     return s;
   }
-  function applyConfig(){saved=buildSaved();draft={...saved};}
+  function applyConfig(){saved=buildSaved();draft={...saved};externalChanges.clear();}
   async function loadSettingsFiles(keepRawDraft=true){
+    ++settingsEpoch;
     for(const f of SETTING_FILES){try{iniData[f]=await N.call('readIni',{id:f});}catch{iniData[f]={exists:false};}if(!keepRawDraft||!rawDraft[f])rawDraft[f]={};}
     applyConfig();
+  }
+  async function syncSettings(){
+    if(booting||busy||settingsReading||document.hidden||!installed()||!N.available)return;
+    settingsReading=true;const folder=inst.installation.dir,epoch=settingsEpoch;
+    try{
+      const current=await N.call('settingsSnapshot');
+      if(busy||epoch!==settingsEpoch||folder!==inst?.installation?.dir||!current.files)return;
+      const edits=Object.fromEntries(Object.entries(draft).filter(([k,v])=>!same(saved[k],v)));
+      const protectedFiles=dirtyFiles();for(const f of Object.keys(rawDraft))if(rawChanges(f).length)protectedFiles.add(f);
+      const profileChanged=inst.installation.profile&&current.profile!==inst.installation.profile;
+      let changed=inst.gameRunning!==current.gameRunning;
+      inst.gameRunning=current.gameRunning;
+      if(profileChanged&&protectedFiles.size){externalChanges.add('gotvr');render();return;}
+      inst.installation.profile=current.profile;
+      for(const [f,fresh] of Object.entries(current.files)){
+        const old=iniData[f];
+        if(old?.exists===fresh.exists&&old?.revision===fresh.revision&&old?.path===fresh.path)continue;
+        if(protectedFiles.has(f)){externalChanges.add(f);changed=true;continue;}
+        iniData[f]=fresh;externalChanges.delete(f);changed=true;
+      }
+      if(changed){saved=buildSaved();draft={...saved,...edits};render();}
+    }catch{/* A transient read error must not replace live values with defaults. */}
+    finally{settingsReading=false;}
   }
   // The edits Save would write: [{file, section, key, value, id}]
   function patchList(){
@@ -136,7 +164,7 @@
   function sel(id,items,value,disabled=false){return `<select id="f-${id}" data-key="${id}" ${disabled?'disabled':''}>${opts(items,value)}</select>`;}
   function field(id,label,items,value,help='',disabled=false){return `<div class="field"><label for="f-${id}">${label}</label>${sel(id,items,value,disabled)}${help?`<small>${help}</small>`:''}</div>`;}
   function input(def,extraDisabled=false){
-    const lock=lockOf(def),shown=lock&&def.showsWhenLocked?def.showsWhenLocked(ctx()):null,v=shown??draft[def.id]??'',dis=!!lock||extraDisabled||(def.file&&!fileOk(def.file)&&!def.composite)||(def.composite&&!ofxrTargets().length);
+    const lock=lockOf(def),shown=lock&&def.showsWhenLocked?def.showsWhenLocked(ctx()):null,v=shown??draft[def.id]??'',dis=!!busy||!!lock||extraDisabled||(def.file&&!fileOk(def.file)&&!def.composite)||(def.composite&&!ofxrTargets().length);
     if(def.type==='select')return sel(def.id,optionsOf(def),v,dis);
     if(def.type==='display')return `<span class="num"><input type="text" id="f-${def.id}" value="${esc(shownValue(def,v))}" disabled></span>`;   // shown only, never written
     if(def.type==='toggle')return `<input type="checkbox" id="f-${def.id}" data-key="${def.id}" ${v==='1'?'checked':''} ${dis?'disabled':''}>`;
@@ -155,7 +183,7 @@
   const shortPath=p=>{p=String(p||'');return p.length>46?'…'+p.slice(-45):p;};
   const kb=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
   const modeItems=()=>{const m=Object.entries(modes).map(([k,v])=>[k,v.label]);if(saved.mode==='custom')m.push(['custom',`Custom · xr=${saved.xr||'?'} same_frame=${saved.vr_same_frame||'?'} afw=${saved.vr_afw||'?'}`]);return m;};
-  async function withBusy(label,fn){busy=label;render();try{return await fn();}finally{busy='';render();}}
+  async function withBusy(label,fn){++settingsEpoch;busy=label;render();try{return await fn();}finally{busy='';render();}}
 
   // ---------------------------------------------------------------- services
   async function refresh(){inst=await N.call('inspect');if(installed())await loadSettingsFiles();}
@@ -314,8 +342,11 @@
     if(blocked){modal('Unsaved edits in All INI files',`<p>${esc(FILE_LABEL[blocked])} also has unsaved edits under Settings → All INI files. Save or discard those first.</p>`);return false;}
     const done=[];
     try{
-      await withBusy('Saving…',async()=>{for(const [f,changes] of Object.entries(byFile)){await N.call('saveIni',{id:f,changes,revision:iniData[f].revision});done.push(f);}});
-      await loadSettingsFiles();render();
+      // A saved DLSS/FSR choice also updates its native startup values. Save
+      // ordinary game graphics first so their revision is not made stale by it.
+      await withBusy('Saving…',async()=>{for(const f of Object.keys(byFile).sort((a,b)=>a==='game'?-1:b==='game'?1:0)){
+        await N.call('saveIni',{id:f,changes:byFile[f],revision:iniData[f].revision});done.push(f);
+      }await loadSettingsFiles();});render();
       const n=Object.values(byFile).reduce((a,c)=>a+c.length,0);
       notify(`Saved ${n} value${n>1?'s':''} to ${done.map(f=>FILE_LABEL[f]).join(', ')}. ${done.includes('game')?'The previous game graphics values were backed up in %LOCALAPPDATA%\\GoTVR\\Launcher\\backups. ':''}${done.some(f=>f!=='game')?'Each previous INI was kept as a backup beside it.':''}`);
       return true;
@@ -378,6 +409,7 @@
   function notices(){
     if(booting)return '';
     let h='';
+    if(externalChanges.size)h+=`<div class="report-status notice-bar"><div><h2>Saved settings changed</h2><p>${[...externalChanges].map(f=>esc(FILE_LABEL[f]||f)).join(', ')} changed outside the launcher. Your unsaved edits are still here.</p><button data-action="settings-reload">Reload saved settings</button></div></div>`;
     if(otherGameBuild()&&!buildLater)h+=`<div class="report-status notice-bar"><span class="report-symbol" aria-hidden="true">!</span><div><h2>This version of the game is not the one GoTVR supports</h2><p>GoTVR switches on only for the game build it was made for. The GhostOfTsushima.exe in your game folder is a different version, so the mod stays off: the game starts on your monitor with nothing in the headset, and its log says UNSUPPORTED BUILD. Check Updates for a GoTVR release made for your version of the game.</p><div class="setup-actions"><button data-action="build-later">OK</button></div></div></div>`;
     if(installed()&&noDlssGpu()&&!gpuLater)h+=`<div class="report-status notice-bar"><span class="report-symbol" aria-hidden="true">!</span><div><h2>DLSS needs an NVIDIA RTX graphics card</h2><p>Windows reports ${esc((inst.gpu.adapters||[]).map(a=>a.name).join(', ')||'no RTX card')}. Anti-aliasing is set to NVIDIA DLSS, which this card cannot run, so the picture would not be what GoTVR expects. AMD FSR 3 upscales on every card; TAA renders at full size${draft.vr_frame_generation==='2'?'. DLSS frame generation is switched off with either':''}.</p><div class="setup-actions"><button class="primary" data-action="gpu-fsr">Switch to FSR</button><button data-action="gpu-taa">Switch to TAA</button><button data-action="gpu-later">Keep DLSS</button></div></div></div>`;
     if(upd?.updateAvailable&&(!updLater||updBusy))h+=`<div class="report-status notice-bar"><span class="report-symbol" aria-hidden="true">↻</span><div><h2>A new GoTVR release is out</h2><p>${relName(upd.latest)}${upd.latest.title?' — '+esc(upd.latest.title):''}${upd.latest.published?' · '+esc(upd.latest.published.slice(0,10)):''}</p>${upd.canUpdate?'':`<p>This is the folder version of the launcher, which does not replace itself. Get the new GoTVRLauncher.exe from <span class="path">${esc(upd.page)}</span>.</p>`}<div class="upd-progress">${updProgressHtml()}</div><div class="setup-actions">${upd.canUpdate?`<button class="primary" data-action="upd-apply" ${updBusy?'disabled':''}>${updBusy?'Updating…':'Update now'}</button>`:''}<button data-action="upd-later" ${updBusy?'disabled':''}>Later</button></div></div></div>`;
@@ -551,6 +583,7 @@
     if(!booting&&!installed()&&['play','settings','updates'].includes(page))page='setup';
     clearTimeout(toastTimer);$('#toast').classList.remove('visible');render();
     if(page==='crash')loadReport();   // fresh every time the page is opened: the logs change with every session
+    syncSettings();
   }
   // ---------------------------------------------------------------- the Report page (crash-report.js draws it; report.h does the work)
   const R=window.GOTVR_REPORT;
@@ -600,6 +633,7 @@
     if(el.dataset.ini){iniId=el.dataset.ini;if(!iniData[iniId]?.entries)openRaw(iniId);else render();return;}
     if(el.hasAttribute('data-system')){category='System';query='';}
     const action=el.dataset.action;if(!action)return;
+    if(action==='settings-reload'){modal('Reload saved settings?','<p>This discards your unsaved edits and reads the current game and mod settings.</p>','Reload',async()=>{try{await loadSettingsFiles(false);render();syncSettings();}catch(err){failModal('Could not reload',err);}});return;}
     if(action==='pick'){pick();return;}
     if(action==='upd-check'){checkUpdate(true);return;}
     if(action==='upd-apply'){applyUpdate();return;}
@@ -636,6 +670,8 @@
     if(action==='launch'){launch();return;}
   });
   window.addEventListener('beforeunload',e=>{if(dirty()||Object.keys(iniData).some(id=>rawChanges(id).length)){e.preventDefault();e.returnValue='';}});
+  window.addEventListener('focus',syncSettings);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncSettings();});
 
   // ---------------------------------------------------------------- start: read-only inspection, zero writes
   applyConfig();
@@ -646,6 +682,6 @@
     checkUpdate(false);   // one request to GitHub for the newest release's description; nothing is downloaded until you ask
     await loadDetections();
     // Watch for a headset being plugged in / switched (read-only, every 5 s while the window is visible).
-    setInterval(()=>{if(installed()&&!document.hidden&&!probing)detectNow(true);},5000);
+    setInterval(()=>{syncSettings();if(installed()&&!document.hidden&&!probing)detectNow(true);},5000);
   })();
 })();

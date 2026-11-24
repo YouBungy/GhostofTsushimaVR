@@ -37,6 +37,22 @@ A version label alone does not identify a build: use its commit and binary hashe
 
 ## Build and installation
 
+After a launcher replacement, update both executables in the main workspace's
+`launcher/dist/GoTVRLauncher/` and `launcher/dist/GoTVRLauncher-single/`, as well as
+the canonical checkout's release package and the installed game-root launcher.
+The main workspace is the canonical checkout's parent, not another source tree.
+Back up the replaced executables and verify matching hashes. Updating only the
+copies under the canonical checkout does not satisfy the owner's install request.
+
+Launcher graphics read/save/launch operations must resolve the same current-user
+registry profile. Include the resolved path in conflict revisions. Background
+refresh is read-only and preserves pending edits; saving explicit DLSS/FSR choices
+prepares the game's startup values as part of the INI transaction, so launching
+through Steam also takes them on the next run. Roll back the registry preparation
+if the INI save fails. Do not apply saved defaults merely by opening the launcher.
+The game's Graphics page and mod-owned upscaler controls retain distinct owners;
+never overwrite calibration or turn game polling into automatic INI writes.
+
 Desktop back-buffer writes must use the queue passed to **native DXGI** creation,
 including the per-buffer queues supplied by native ResizeBuffers1. GetDevice and
 the engine's queue zero do not establish present ownership. Streamline replaces
