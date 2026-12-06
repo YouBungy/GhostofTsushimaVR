@@ -11,12 +11,18 @@ p.add_argument('--headers',type=Path,default=root/'mod/src')
 p.add_argument('--output',type=Path,default=root/'build/training-contact-input-check')
 a=p.parse_args()
 s=a.source.read_text()
-begin=s.index('static void noteInput(int kind,u64 now){')
-end=s.index('static bool nativeSwordRecord(',begin) if 'static bool nativeSwordRecord(' in s[begin:] else s.index('struct HitScope {',begin)
-production=s[begin:end]
+def definition(marker):
+    begin=s.index(marker);depth=0
+    for i in range(s.index('{',begin),len(s)):
+        depth+=(s[i]=='{')-(s[i]=='}')
+        if not depth:return s[begin:i+1]
+    raise ValueError(marker)
+production='\n'.join(definition(marker) for marker in ('static void noteInput(int kind,u64 now){','static bool contact(u8 *target,int kind,u64 stroke){','static void retryTick(u64 now) {'))
 pre=r'''
 #include "training_contact.h"
 #include "training_lifecycle.h"
+#include "training_impact.h"
+#include "training_charge_move.h"
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -44,8 +50,15 @@ static training_thrust::Context inputOwner{};
 static training_thrust::Request request;
 static training_contact::Gate contactGate;
 static training_lifecycle::Trace lifecycle;
+static training_impact::Plan impactPlan;
+static training_impact::Choices impactChoices;
+static u64 typedSerial=0,markerSerial=0;
+// The input fixture needs the per-press animation receipt that noteInput clears.
+static struct {u64 serial=0;} launchedClock;
+static std::atomic<u64> paidStroke{0},issuedPaidStroke{0};static training_charge_move::Lease paidMove;
 static training_lifecycle::Plan lifecyclePlan(training_thrust::Context){return {};}
-static u64 inputAt=0,inputSerial=0,inputDeniedSerial=0;static int inputKind=-1;
+static u64 inputAt=0,inputSerial=0,inputDeniedSerial=0,inputStroke=0;static int inputKind=-1;
+static std::atomic<u64> recognizedStroke{0};static std::atomic<int>g_jinMode{0};
 // Only external input/native scheduling is stubbed. The production contact and
 // noteInput functions below retain their actual lock/read/reuse/retirement path.
 static bool start(u64 now){
@@ -61,11 +74,18 @@ static bool startHeavy(u64 now,u32 ms){
  vrin::forcePressFresh(vrin::XB_Y,ms,40);return true;
 }
 '''
+retry_deps='''
+namespace fp{static std::atomic<int>rigKind{634};}
+static int retryOn=1;static std::atomic<u64> g_mode16At{0},nRetries{0};
+static struct{u64 serial=0;} selectedImpact;
+static std::atomic<u64>trainingPadSerial{0};
+'''
 tests=r'''
 static void check(bool ok,const char *why){if(!ok){std::fprintf(stderr,"FAIL %s\n",why);std::exit(1);}}
 static void reset(){
  owner={10,7,true};inputOwner={};request={};contactGate={};
- inputAt=inputSerial=inputDeniedSerial=0;inputKind=-1;clockNow=1000;
+ inputAt=inputSerial=inputDeniedSerial=inputStroke=0;recognizedStroke=0;g_jinMode=0;inputKind=-1;clockNow=1000;
+ typedSerial=trainingPadSerial=selectedImpact.serial=0;lifecycle={};fp::rigKind=634;retryOn=1;
  vrin::nForced=vrin::forceUntil=vrin::forceFrom=0;vrin::forceMask=0;vrin::presses=0;
 }
 static u8 *target=(u8*)20;
@@ -76,6 +96,36 @@ static void delivered(int kind){
  check(contactGate.take(owner,clockNow,owner.hero,20,vrin::nForced,idOf(kind)),"native hit consumes first contact authorization");
 }
 int main(){
+ // Last headset run: input 44 reached the receiver callback and launched six
+ // actions, but no known typed action was logged. It was replayed as input 45.
+ for(int source=0;source<4;++source){
+  reset();const u64 stroke=106357845+source;recognizedStroke=stroke;
+  check(contact(target,0,stroke),"original lesson input");
+  if(source==0)for(int i=0;i<6;++i)lifecycle.launch(owner,clockNow+47+i,1,0xd4d2e52b1ed5e4eeULL);
+  if(source==1)lifecycle.observeDelivery(owner,1,9,0,1,0,1);
+  if(source==2)trainingPadSerial=1;
+  if(source==3)selectedImpact.serial=1;
+  clockNow+=562;retryTick(clockNow);
+  check(vrin::presses==1,"observed native or delivered controller input never repeats the slash");
+ }
+ // A returned or resting sword cannot launch the same animation again after
+ // the first native stroke ended. A button actually swallowed while the
+ // player was staggered still gets its one timed opportunity to launch.
+ for(int kind=0;kind<2;++kind)for(int test=0;test<8;++test){
+  reset();const u64 stroke=2000+kind*10+test;
+  check(contact(target,kind,stroke),"physical contact arms retry scenario");
+  clockNow=1250;
+  if(test==0)typedSerial=1;
+  if(test==1)typedSerial=7;
+  if(test==2)contactGate.consumed=true;
+  if(test==3)recognizedStroke=stroke+1;
+  if(test==4)g_jinMode=16;
+  if(test==5)vrin::forceUntil=clockNow+500;
+  if(test==6)clockNow=1701;
+  if(test==7)fp::rigKind=655;
+  retryTick(clockNow);retryTick(clockNow+150);
+  check(vrin::presses==(test==1?2:1),"only an unconfirmed swallowed press may be retried once");
+ }
  // Owner run: an authorized native swing missed, then a different physical
  // contact 578ms later reused its spent-down-edge because no hit consumed it.
  // A fresh stroke needs fresh input even when the prior native hit never came.
@@ -124,14 +174,14 @@ int main(){
   check(contact(target,kind,1000)&&vrin::presses==1,"fresh pre-contact noteInput does not double press");
   check(contact(target,kind,1000)&&vrin::presses==1,"pending same stroke remains idempotent");
  }
- // Native rejection can require a fresh input for a still-unconsumed contact.
- // The production contact() re-presses correctly; its Gate must not keep the
- // old serial while reporting that the new request was armed successfully.
+ // Only a genuine rejection BEFORE the first physical touch can be replaced.
  for(int kind=0;kind<3;++kind){
   reset();check(contact(target,kind,1000),"initial pending physical contact");
   if(kind==2)check(request.launch(owner,1450,training_thrust::piercingAction),"rejected thrust came from its launched native action");
   inputDeniedSerial=1;clockNow=kind==2?1500:1120;
-  check(contact(target,kind,1000),"same unconsumed stroke can retry denied native input");
+  check(!contact(target,kind,1000)&&vrin::presses==1,"native rejection after physical touch cannot animate a second attack");
+  contactGate={}; // Independent scenario: a genuine native pre-contact telegraph was refused.
+  check(contact(target,kind,1000),"first physical contact can replace a genuinely refused pre-contact input");
   check(vrin::presses==2&&contactGate.serial==2,"retry must own the actual newly sent input");
   check(!contactGate.take(owner,clockNow+10,owner.hero,20,1,idOf(kind)),"old denied input remains refused");
   check(contactGate.take(owner,clockNow+100,owner.hero,20,2,idOf(kind)),"new native record accepted once");
@@ -160,7 +210,7 @@ int main(){
 }
 '''
 out=a.output;out.mkdir(parents=True,exist_ok=True)
-cpp=out/'training_contact_input.cpp';cpp.write_text(pre+production+tests)
+cpp=out/'training_contact_input.cpp';cpp.write_text(pre+retry_deps+production+tests)
 exe=out/'training_contact_input_test.exe'
 compiler=a.compiler/'clang++.exe' if a.compiler.is_dir() else a.compiler
 subprocess.run([str(compiler),'-std=c++17','-O2','-static','-I',str(a.headers),'-I',str(root/'mod/src'),str(cpp),'-o',str(exe)],check=True)

@@ -5,6 +5,7 @@
 #include "json.h"
 #include "ini.h"
 #include "profile.h"
+#include "../../mod/src/game_builds.h"
 #include <shobjidl.h>
 #include <shellapi.h>
 #include <set>
@@ -13,12 +14,9 @@
 namespace svc {
 
 static const wchar_t *kGameExe = L"GhostOfTsushima.exe";
-// The mod hooks only the game build it was made for and leaves any other alone (mod/src/gotvr.cpp EXPECTED_TIMESTAMP: the exe's link time in its PE
-// header) - the game then starts flat on the monitor with nothing in the headset. Keep this equal to that constant (tools/build_launcher.py checks).
-static const unsigned kGameBuildStamp = 1782230973u;
 static const wchar_t *kHostExe = L"GoTVRHost.exe";
 static const wchar_t *kSteamAppId = L"2215430";
-static const char *kOwnerDefaultsSha = "6f726b75b18e8542d4816be9177d98ec5495155b0b6c1982a1e27d5a1a5a424a";
+static const char *kOwnerDefaultsSha = "831914cd2190685108f51fdf2b37e6fd1edf9b18c9ce65059795c81a27166ba0";
 
 struct Error { std::string code, message; };
 
@@ -126,7 +124,7 @@ inline unsigned gameStamp(const std::wstring &dir) {
     unsigned ts = 0; memcpy(&ts, b + e + 8, 4); return ts;
 }
 // "supported" = the build this mod hooks, "other" = another game version (the mod stays off), "unknown" = the exe could not be read
-inline const char *gameBuild(const std::wstring &dir) { const unsigned s = gameStamp(dir); return !s ? "unknown" : s == kGameBuildStamp ? "supported" : "other"; }
+inline const char *gameBuild(const std::wstring &dir) { const unsigned s = gameStamp(dir); return !s ? "unknown" : game_builds::find(s) ? "supported" : "other"; }
 
 // The graphics cards Windows presents (DXGI), for the launcher's "DLSS needs an NVIDIA RTX card" notice. dlss = an NVIDIA adapter whose name carries RTX
 // (DLSS and DLSS frame generation do not run on GTX, AMD or Intel cards). Read once: the adapters do not change while the launcher is open.
@@ -140,7 +138,14 @@ inline std::string gpuJson() {
             DXGI_ADAPTER_DESC1 d{};
             if (SUCCEEDED(a->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
                 const std::string n = win::utf8(d.Description); any = true; if (d.VendorId == 0x10DE && n.find("RTX") != std::string::npos) dlss = true;
-                w.beginObject().kv("name", n).kvInt("vendor", (long long)d.VendorId).kvInt("memoryMb", (long long)(d.DedicatedVideoMemory >> 20)).endObject();
+                LARGE_INTEGER driver{};
+                const HRESULT driverResult = a->CheckInterfaceSupport(__uuidof(IDXGIDevice), &driver);
+                char version[64] = {};
+                if (SUCCEEDED(driverResult)) snprintf(version, sizeof version, "%u.%u.%u.%u",
+                    HIWORD(driver.HighPart), LOWORD(driver.HighPart), HIWORD(driver.LowPart), LOWORD(driver.LowPart));
+                w.beginObject().kv("name", n).kvInt("vendor", (long long)d.VendorId)
+                    .kvInt("device", (long long)d.DeviceId).kvInt("memoryMb", (long long)(d.DedicatedVideoMemory >> 20))
+                    .kv("driverVersion", version).kv("driverVersionKnown", SUCCEEDED(driverResult)).endObject();
             }
             a->Release();
         }

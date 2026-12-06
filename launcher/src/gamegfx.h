@@ -5,12 +5,14 @@
 // Reading never writes. Saving changes only the names the player changed, only names that are editable here, only values
 // inside the game's own range, only values that already exist (nothing is created), never while the game runs, after a
 // revision check; the previous values are written to a backup file first, and every write is read back.
-// Shown but never written by the launcher: the settings GoTVR needs off or controls itself (see catalog.js).
+// Locked compatibility settings are prepared before VR launch, with backup/rollback;
+// reading or opening the launcher never writes them (see catalog.js).
 #pragma once
 #include "win.h"
 #include "json.h"
 #include "services.h"
 #include "../../mod/src/startup_graphics.h"
+#include "../../mod/src/vr_graphics_policy.h"
 #include <map>
 
 namespace gamegfx {
@@ -25,11 +27,12 @@ inline const std::vector<Entry> &all() {
         {"TerrainDetail", 2, true}, {"VolumetricFogQuality", 4, true}, {"HairQuality", 4, true}, {"ScreenSpaceShadows", 3, true, 1}, // not Off: the see-through arms (BUG-80)
         {"ParticleLighting", 3, true}, {"WaterCaustics", 1, true},
         {"Bloom", 1, true}, {"AsyncCompute", 1, true}, {"VSync", 4, true}, {"ReflexMode", 3, true},
-        // shown, never written: GoTVR needs these off, or sets them itself
+        // Not freely editable: required compatibility values are prepared at VR launch.
         {"AmbientOcclusionQuality", 4, false}, {"ScreenSpaceReflections", 3, false},   // see-through arms / hand ghost in first person
-        {"DOFQuality", 5, false}, {"MotionBlurScale", -1, false}, {"FilmGrainStrength", -1, false}, {"Vignette", 1, false},
+        {"DOFQuality", 5, true}, {"MotionBlurScale", -1, false}, {"FilmGrainStrength", -1, false}, {"Vignette", 1, false},
         {"LensFlares", 1, false}, {"ScreenEffects", 1, false}, {"FrameGen", 2, false}, {"DLSSG", 1, false},
-        {"AA", 6, false}, {"UpscaleMethod", 3, false}, {"UpscaleQuality", 5, false},
+        {"AA", 6, false}, {"UpscaleMethod", 3, false}, {"UpscaleQuality", 5, false}, {"UpscaleSharpness", 1000, true},
+        {"Fullscreen", 1, false}, {"ExclusiveFullscreen", 1, false},
     };
     return e;
 }
@@ -75,7 +78,7 @@ inline std::string save(const json::Value &changes, const std::string &revision,
         std::string k = c.str("key"); const json::Value *v = c.get("value"); const Entry *e = find(k);
         if (!e || !e->editable) { code = "invalid"; err = k + " is not changed by the launcher."; return ""; }
         if (!cur.count(k)) { code = "invalid"; err = k + " is not in the game's saved settings yet; it is not created by the launcher."; return ""; }
-        if (!v || v->type != json::Value::String || v->s.empty() || v->s.size() > 2 || v->s.find_first_not_of("0123456789") != std::string::npos) { code = "invalid"; err = "Invalid value for " + k + "."; return ""; }
+        if (!v || v->type != json::Value::String || v->s.empty() || v->s.size() > std::to_string(e->max).size() || v->s.find_first_not_of("0123456789") != std::string::npos) { code = "invalid"; err = "Invalid value for " + k + "."; return ""; }
         int n = std::stoi(v->s); if (n < e->min || n > e->max) { code = "invalid"; err = k + " must be from " + std::to_string(e->min) + " to " + std::to_string(e->max) + "."; return ""; }
         if ((DWORD)n != cur[k]) todo.push_back({k, (DWORD)n});
     }
@@ -86,7 +89,7 @@ inline std::string save(const json::Value &changes, const std::string &revision,
         for (auto &kv : cur) b.kvInt(kv.first.c_str(), (long long)kv.second);
         b.endObject().endObject();
         std::wstring dir = win::join(svc::stateDir(), L"backups"), e;
-        if (!win::makeDirs(dir) || !win::writeFileAtomic(win::join(dir, L"game-graphics-" + win::stamp() + L".json"), b.text(), &e)) { code = "io"; err = "Could not back up the game's graphics settings, so nothing was saved."; return ""; }
+        if (!win::makeDirs(dir) || !win::writeFileAtomic(win::join(dir, L"game-graphics-" + win::backupStamp() + L".json"), b.text(), &e)) { code = "io"; err = "Could not back up the game's graphics settings, so nothing was saved."; return ""; }
         std::map<std::string,DWORD> latest;std::wstring latestPath;
         if(!readAll(latest,&latestPath)||revisionOf(latest,latestPath)!=revision){code="changed";err="The game's graphics settings changed before saving. Nothing was saved.";return "";}
         HKEY h; if (RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, KEY_READ | KEY_SET_VALUE, &h) != ERROR_SUCCESS) { code = "io"; err = "Could not open the game's graphics settings for writing."; return ""; }
@@ -152,7 +155,8 @@ public:
         GetPrivateProfileStringW(L"gotvr", L"vr_aa", L"taa", value, 32, ini.c_str());
         const int upscaler = startup_graphics::upscalerOf(value);   // dlss / fsr / none (TAA)
         GetPrivateProfileStringW(L"gotvr", startup_graphics::qualityKey(upscaler), startup_graphics::qualityDefault(upscaler), value, 32, ini.c_str());
-        return prepareChoice(startup_graphics::chooseFor(upscaler,value),backups,err);
+        const bool headsetSize = GetPrivateProfileIntW(L"gotvr", L"render_size", 2304, ini.c_str()) != 0;
+        return prepareChoice(startup_graphics::chooseFor(upscaler,value),backups,err,true,headsetSize);
     }
 
     bool prepareText(const std::string& text,const std::wstring& backups,std::string& err){
@@ -164,9 +168,8 @@ public:
         return prepareChoice(startup_graphics::chooseFor(upscaler,win::wide(quality).c_str()),backups,err);
     }
 
-    bool prepareChoice(startup_graphics::Choice desired,const std::wstring& backups,std::string& err){
-        if (desired.method < 0) return true;
-
+    bool prepareChoice(startup_graphics::Choice desired,const std::wstring& backups,std::string& err,
+                       bool vrLaunch=false,bool headsetSize=false){
         std::wstring path = kKey;
         HKEY read = nullptr;
         const LSTATUS opened = startup_graphics::openProfile(path, KEY_READ, read);
@@ -177,18 +180,20 @@ public:
         }
 
         std::vector<Edit> profile, todo;
+        bool graphicsAvailable=desired.method>=0;
         for (auto field : {std::pair<const char *, int>{"UpscaleMethod", desired.method},
                           {"UpscaleQuality", desired.quality}, {"AA", desired.aa}}) {
             if (field.second < 0) continue;
             DWORD previous;
             if (!readDword(read, field.first, previous)) {
-                RegCloseKey(read);
-                return true;
+                // Missing upscaler fields remain game-owned. VSync is independent
+                // and still needs preparing when its existing value is available.
+                profile.clear();todo.clear();graphicsAvailable=false;break;
             }
             profile.push_back({field.first, previous, (DWORD)field.second});
             if (previous != (DWORD)field.second) todo.push_back(profile.back());
         }
-        if (desired.aa < 0) {
+        if (graphicsAvailable && desired.aa < 0) {
             DWORD previous;
             if (readDword(read, "AA", previous)) {
                 const int aa = startup_graphics::antiAliasingForSaved(desired.method, desired.aa, previous);
@@ -198,6 +203,34 @@ public:
                 }
             }
         }
+        DWORD sync;
+        if(readDword(read,"VSync",sync)) {
+            profile.push_back({"VSync",sync,0});
+            if(sync)todo.push_back(profile.back());
+        }
+        if(vrLaunch) {
+            // The game can restore these through its Defaults button. Live AO/SSR
+            // toggles have previously rebuilt targets unsafely; prepare only their
+            // existing, known values here, before the game creates any resources.
+            const auto require=[&](const char* name,DWORD wanted,DWORD maximum,bool onlyOff=false){
+                DWORD previous;
+                if(!readDword(read,name,previous)||previous>maximum||(onlyOff&&previous!=0))return;
+                profile.push_back({name,previous,wanted});
+                if(previous!=wanted)todo.push_back(profile.back());
+            };
+            for(const auto& field:vr_graphics_policy::off) {
+                if(!strcmp(field.name,"VSync"))continue; // already prepared independently
+                require(field.name,0,field.registryMax);
+            }
+            require("DLSSG",0,1); // older native FG key, when present; OFXR is independent
+            require("ScreenSpaceShadows",1,3,true); // retain every already-enabled quality
+            if(headsetSize) {
+                // The headset-size hook owns the native windowed resize path only.
+                // Do not bypass its fullscreen guard or alter desktop size/refresh.
+                require("Fullscreen",0,1);
+                require("ExclusiveFullscreen",0,1);
+            }
+        }
         RegCloseKey(read);
         if (todo.empty()) return true;
 
@@ -205,8 +238,7 @@ public:
         receipt.beginObject().kv("key", "HKCU\\" + win::utf8(path)).key("values").beginObject();
         for (const auto &edit : todo) receipt.kvInt(edit.name, edit.previous);
         receipt.endObject().endObject();
-        const auto file = win::join(backups, L"startup-graphics-" + win::stamp()
-                                    + L"-" + std::to_wstring(GetTickCount64()) + L".json");
+        const auto file = win::join(backups, L"startup-graphics-" + win::backupStamp() + L".json");
         if (!win::makeDirs(backups) || !win::writeFileAtomic(file, receipt.text())) {
             err = "Could not back up the game's graphics settings before launch.";
             return false;

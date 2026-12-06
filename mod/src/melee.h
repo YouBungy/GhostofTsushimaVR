@@ -39,11 +39,11 @@ struct Cfg {
     float contactCm = 6.0f;     // extra margin around the target capsule (sword_hit_contact_cm)
     int cooldownMs = 220;       // between any two hits (sword_hit_cooldown_ms)
     int sameTargetMs = 450;     /* 0.19.31 the same target again only after a new swing, or this long after its last hit */
-    int rearmMs = 120;          // the blade must be out of that target this long before it can hit it again (sword_hit_rearm_ms)
+    int rearmMs = 40;           // the blade must be out of that target this long before it can hit it again (sword_hit_rearm_ms). 29 Nov 22:40 (owner: "make it 40 ms, not 120"; his 22:13 run: six recognised swings in 3.7 s after one hit refused - at 30 game ticks a second 120 ms is five samples in a row)
     int maxGapMs = 100;         // a sample gap above this is a hitch: the history restarts
     float bladeSkipCm = 4.0f;   // the first cm of the blade from the guard do not cut
     int oneTarget = 1;          /* 0.19.52 (owner: "only let me hit one enemy at a time"): a swing that hit one target hits no other until a new swing begins */
-    float exitCm = 12.0f;       /* 0.19.51 after a hit the blade must be this far outside the target's capsule (beyond contactCm) for rearmMs before it can hit it again */
+    float exitCm = 4.0f;        /* 29 Nov 22:40 (owner: "drop the extra 12 cm to 4") */ /* 0.19.51 after a hit the blade must be this far outside the target's capsule (beyond contactCm) for rearmMs before it can hit it again */
     // 22 Nov (owner, fourth headset run: "extending the hitbox didn't work right because I couldn't hit the last enemy" - his log: that
     // enemy stood 2.3 m away and about fifteen recognised swings in 10 s made no blade contact at all). A blade is tested where it IS at
     // each sample, plus the path of its TIP between two samples. With the frozen lesson's long blade the tip is metres past the enemy and
@@ -56,12 +56,15 @@ struct Cfg {
     int sweepMs = 0;
     float sweepStepCm = 15.0f;
 };
-struct Target { int id = -1; V3 a, b; float r = 30.0f; bool reeval = false, reevalPass = false; uint64_t swingAt = 0; };   /* 0.19.31 swingAt: your last recognised swing */   /* 0.19.21 reeval: a blade resting in it may still cut with a real swing (not while it attacks / just after a defence) */   // a capsule in world cm (feet .. head), id: stable per enemy
+struct Target { int id = -1; V3 a, b; float r = 30.0f; bool reeval = false, reevalPass = false; uint64_t swingAt = 0; uint64_t stroke = 0; int owner = -1;   /* 30 Nov 16:00 a second shape of one enemy (its shield arm): the id of that enemy's body shape, -1 = its own */ };   /* 0.19.31 swingAt: your last recognised swing */   /* 0.19.21 reeval: a blade resting in it may still cut with a real swing (not while it attacks / just after a defence) */   // a capsule in world cm (feet .. head), id: stable per enemy
+static inline int bodyOwnerId(int slot,uint32_t generation) { return slot*4096+(int)(generation&4095u); }
 static const int MAXT = 32, HIST = 8;
-struct Hit { int target = -1; float speed = 0, travel = 0; V3 at; };
+struct Hit { int target = -1; float speed = 0, travel = 0; V3 at; uint64_t stroke = 0; };
 struct Core {
     // blade samples (world cm): guard g, tip t, with their time
     V3 hg[HIST], ht[HIST], hb[HIST]; bool hbOk[HIST]; uint64_t hms[HIST]; int hn = 0;   /* 0.22.52 hb: the player's body at each sample */
+    int thBy[MAXT];
+    int hitOwner[MAXT]{}; uint64_t ownerStroke[MAXT]{}, ownerAt[MAXT]{};   /* 30 Nov 16:00 the shape whose hit set this shape's thAt (another shape of the same enemy), -1 = its own */
     int tid[MAXT]; uint64_t inAt[MAXT], thAt[MAXT]; bool inside[MAXT], passHit[MAXT];   /* 0.19.18 passHit: this pass already cut it (a pass that has not cut is evaluated again) */ uint64_t outSince[MAXT]; bool needExit[MAXT]; uint64_t exitSince[MAXT], swingAfter[MAXT]; V3 tpos[MAXT]; uint64_t tms[MAXT]; int nt = 0;
     uint64_t lastHit = 0; int lastHitId = -1; uint64_t lastHitSwing = 0; float peakSpeed = 0; uint32_t evaluated = 0, contacts = 0, tooSlow = 0, tooShort = 0, cooling = 0, hits = 0, notOut = 0, otherTarget = 0;
     // 22 Nov (owner, fifth run: "my sword just went through like air numerous seconds after parrying them"; his log: recognised swings of
@@ -74,24 +77,73 @@ struct Core {
     // this core reported used the pass up (passHit) and demanded that the blade leave the enemy by exitCm for rearmMs (needExit) - also when the
     // blow was then swallowed by a defence rule and the game never got it. In a close fight the blade does not leave the enemy's box, so nothing
     // counted again. unhit(): a reported contact that was NOT delivered gives the pass back; it is judged again from retryMs later.
+    uint64_t refusedPass[MAXT]{}; int refusedOwner[MAXT]{};
     uint64_t retryAt[MAXT]; uint32_t unhits = 0;
-    void unhit(int id, uint64_t now, uint64_t retryMs) { for (int i = 0; i < nt; i++) if (tid[i] == id) { passHit[i] = false; needExit[i] = false; exitSince[i] = 0; thAt[i] = 0; retryAt[i] = now + retryMs;
+    void unhit(int id, uint64_t now, uint64_t retryMs) { for (int z = 0; z < nt; z++) if (thBy[z] == id) { thAt[z] = 0; thBy[z] = -1; }   /* the pause it started for the enemy's other shapes goes with it */
+        for (int i = 0; i < nt; i++) if (tid[i] == id) { ownerAt[i]=ownerStroke[i]=0; passHit[i] = false; needExit[i] = false; exitSince[i] = 0; thAt[i] = 0; thBy[i] = -1; retryAt[i] = now + retryMs;
             if (lastHitId == id) { lastHit = 0; lastHitId = -1; } unhits++; return; } }
+    // A defensive brush did not damage this enemy. Reserve only that rejected
+    // stroke, so a new counter can start inside the same capsule.
+    void rejectStroke(int id,uint64_t stroke,uint64_t now) {
+        for (int i=0;i<nt;++i) if (tid[i]==id) {
+            if (stroke && ownerStroke[i]!=stroke) return;
+            refusedPass[i]=stroke; refusedOwner[i]=hitOwner[i];
+            unhit(id,now,stroke ? 0 : 150);
+            break;
+        }
+    }
     void reset() { hn = 0; nt = 0; }
     // 22 Nov: the blade's path is kept while no stroke is recognised yet (the frozen lesson: the targets are offered only after the
     // recognition, and the stroke has usually begun 50 - 250 ms before it). No target is looked at and none is remembered.
-    void seed(uint64_t now, V3 guard, V3 tip, const Cfg &c) {
+    void seed(uint64_t now, V3 guard, V3 tip, const Cfg &c, const V3 *body=nullptr) {
         nt = 0;
         if (hn > 0 && (now <= hms[hn - 1] || now - hms[hn - 1] > (uint64_t)c.maxGapMs)) hn = 0;
         if (hn == HIST) { for (int i = 1; i < HIST; i++) { hg[i - 1] = hg[i]; ht[i - 1] = ht[i]; hb[i - 1] = hb[i]; hbOk[i - 1] = hbOk[i]; hms[i - 1] = hms[i]; } hn--; }
-        hg[hn] = guard; ht[hn] = tip; hb[hn] = V3(); hbOk[hn] = false; hms[hn] = now; hn++; }
+        hg[hn] = guard; ht[hn] = tip; hb[hn] = body ? *body : V3(); hbOk[hn] = body!=nullptr; hms[hn] = now; hn++; }
+    // Which single body or shield lies under the current blade or its short
+    // continuation? A native attack button has no target parameter.
+    int guardTarget(uint64_t now, V3 guard, V3 tip, V3 body, const Target *targets,
+                    int count, const Cfg &cfg, float inputMs) const {
+        V3 moveGuard{}, moveTip{};
+        const int last = hn - 1;
+        if (last >= 0 && hbOk[last] && now > hms[last] &&
+            now-hms[last] <= (uint64_t)cfg.maxGapMs) {
+            const V3 bodyMove = sub(body, hb[last]);
+            moveGuard = sub(sub(guard, hg[last]), bodyMove);
+            moveTip = sub(sub(tip, ht[last]), bodyMove);
+            // Extrapolate at most one input pulse and half a blade length.
+            const float travel = fmaxf(len(moveGuard), len(moveTip));
+            const float factor = fminf(inputMs/(float)(now-hms[last]),
+                                       0.5f*len(sub(tip,guard))/fmaxf(travel,0.001f));
+            moveGuard = mul(moveGuard, factor);
+            moveTip = mul(moveTip, factor);
+        }
+        int matched = -1;
+        for (int i=0; i<count; ++i) {
+            const Target &target=targets[i];
+            const int owner=target.owner >= 0 ? target.owner : target.id;
+            if (owner==matched) continue;
+            const float reach=target.r+cfg.contactCm;
+            for (int sample=0; sample<=2; ++sample) {
+                const float t=0.5f*sample;
+                float u,v;
+                const float d2=segSeg(add(guard,mul(moveGuard,t)),add(tip,mul(moveTip,t)),
+                                      target.a,target.b,u,v);
+                if (!(d2<=reach*reach)) continue;
+                if (matched>=0) return -1;
+                matched=owner;
+                break;
+            }
+        }
+        return matched;
+    }
     // 0.19.51 a target struck without the blade's own contact (the riposte assist): it needs the blade to leave it AND a new swing begun after now
     void markStruck(int id, uint64_t now, uint64_t swingClockNow) {   /* now: step()'s clock; swingClockNow: Target::swingAt's clock */ for (int i = 0; i < nt; i++) if (tid[i] == id) { needExit[i] = true; exitSince[i] = 0; swingAfter[i] = swingClockNow; thAt[i] = now; return; }
         int i = nt; if (nt >= MAXT) { i = 0; for (int k = 1; k < nt; k++) if (tms[k] < tms[i]) i = k; } else nt++;
-        tid[i] = id; inAt[i] = 0; thAt[i] = now; inside[i] = false; passHit[i] = false; outSince[i] = 0; needExit[i] = true; exitSince[i] = 0; swingAfter[i] = swingClockNow; retryAt[i] = 0; tpos[i] = V3(); tms[i] = 0; }
+        tid[i] = id; refusedPass[i]=0; ownerAt[i]=ownerStroke[i]=0; inAt[i] = 0; thAt[i] = now; thBy[i] = -1; inside[i] = false; passHit[i] = false; outSince[i] = 0; needExit[i] = true; exitSince[i] = 0; swingAfter[i] = swingClockNow; retryAt[i] = 0; tpos[i] = V3(); tms[i] = 0; }
     int slot(int id, const V3 &mid, uint64_t now) { for (int i = 0; i < nt; i++) if (tid[i] == id) return i;
         int i = nt; if (nt >= MAXT) { i = 0; for (int k = 1; k < nt; k++) if (tms[k] < tms[i]) i = k; } else nt++;   // full: the one unseen longest
-        tid[i] = id; inAt[i] = 0; thAt[i] = 0; inside[i] = false; passHit[i] = false; outSince[i] = 0; needExit[i] = false; exitSince[i] = 0; swingAfter[i] = 0; retryAt[i] = 0; tpos[i] = mid; tms[i] = now; return i; }
+        tid[i] = id; refusedPass[i]=0; ownerAt[i]=ownerStroke[i]=0; inAt[i] = 0; thAt[i] = 0; thBy[i] = -1; inside[i] = false; passHit[i] = false; outSince[i] = 0; needExit[i] = false; exitSince[i] = 0; swingAfter[i] = 0; retryAt[i] = 0; tpos[i] = mid; tms[i] = now; return i; }
     // one frame: the blade guard -> tip now (world cm), the targets; returns the number of hits written to out.
     // selfVel (cm/s): the player's own body velocity - taken off the blade's, so walking / turning into an enemy with the blade held
     // out is not a swing (playbook INPUT-010: bill the swing, not the locomotion); an enemy running onto the blade still is.
@@ -127,6 +179,10 @@ struct Core {
             // 0.19.18 (owner: "I tried to attack the firecracker guy but nothing happened ... maybe my sword hitbox was already touching him before I
             // moved the sword"): a blade resting in the target was marked inside by a slow first touch and a swing that started there never counted;
             // now only a pass that already CUT stays quiet - one that has not is evaluated every frame until the swing is fast enough
+            if (refusedPass[si] && T.stroke && refusedPass[si]!=T.stroke) {
+                refusedPass[si]=0;
+                if (!passHit[si] && !needExit[si]) { inside[si]=false; outSince[si]=0; }
+            }
             if (retryAt[si] && now < retryAt[si]) continue;   /* 22 Nov: a swallowed contact is judged again a little later, not every sample */
             if (!inside[si]) inAt[si] = now;
             if (inside[si] && (passHit[si] || !c.reevalInside || !(T.reeval || T.reevalPass))) { if (T.reevalPass) stillInside++; continue; }   /* 0.19.48 (owner: "if my sword starts in an enemy too slow but I speed up my swing while it is in an enemy's hitbox it should still count"): a real swing's pass is judged every frame it stays inside (was its first 250 ms); never for an enemy you just defended (reevalPass is off then) */   /* 0.19.28 reevalPass: a real swing's pass, its first 250 ms */   // 0.19.20: back to "still in it from this pass" (reevalInside off by default - 0.19.18 broke parrying)
@@ -159,12 +215,33 @@ struct Core {
             if (travel < c.minTravelCm) { tooShort++; continue; }
             if (needExit[si]) { notOut++; continue; }   /* 0.19.51 the blade has not left it since the last hit */
             if (swingAfter[si] && T.swingAt <= swingAfter[si]) { notOut++; continue; }   /* 0.19.51 struck without the blade (the riposte assist): only a new swing cuts it again */
+            const int owner=T.owner >= 0 ? T.owner : T.id;
+            bool alreadyHit=false;
+            for (int j=0; j<nt; ++j) {
+                if (T.stroke && refusedPass[j]==T.stroke && refusedOwner[j]==owner) { alreadyHit=true; break; }
+                if (!ownerAt[j] || hitOwner[j]!=owner) continue;
+                if ((T.stroke && ownerStroke[j]==T.stroke) ||
+                    (now>=ownerAt[j] && now-ownerAt[j] < (uint64_t)c.cooldownMs)) { alreadyHit=true; break; }
+            }
+            if (alreadyHit) { cooling++; continue; }
             if (c.oneTarget && no > 0) { otherTarget++; continue; }   /* 0.19.52 one target per frame */
             if (c.oneTarget && lastHitId >= 0 && T.id != lastHitId && T.swingAt <= lastHitSwing) { otherTarget++; continue; }   /* 0.19.52 this swing already hit another one */
-            if (lastHit && now - lastHit < (uint64_t)c.cooldownMs) { cooling++; continue; }
+            // 30 Nov 14:09 (owner: "Remove the one enemy per swing rule FOR SURE"; "WE NEED TO MAKE SURE ENEMY INVULNERABILITY IS PER-ENEMY, NOT JUST GENERALLY"):
+            // the pause between two hits (cooldownMs, 220) was between ANY two - a swing through two enemies reaches the second inside it. With the
+            // one-enemy rule off it is that enemy's own pause; another enemy is judged on its own (speed, travel, its own exit / re-arm / new-swing rules).
+            if (lastHit && now - lastHit < (uint64_t)c.cooldownMs && (c.oneTarget || T.id == lastHitId)) { cooling++; continue; }
+            // 30 Nov 16:00 (owner: "a finisher played on an enemy"; his 15:5x run, 71970265 / 71970328: two cuts 63 ms apart on one guarding enemy, 248.8 ->
+            // 167.7 -> 90.0, and at 71814609 two in one tick, 255 -> 82 -> 0 - one through its body shape, one through its shield-arm shape, which has an id
+            // of its own, so the per-enemy pause above took them for two enemies). The pause is that ENEMY's: a hit on one of its shapes starts it for
+            // all of them (owner), and it is kept per shape (thAt), not only for the shape hit last.
+            if (!c.oneTarget && thAt[si] && now >= thAt[si] && now - thAt[si] < (uint64_t)c.cooldownMs) { cooling++; continue; }
             if (thAt[si] && now - thAt[si] < (uint64_t)c.sameTargetMs && T.swingAt <= thAt[si]) { cooling++; continue; }   /* 0.19.31 (owner: "I sometimes hit the same enemy twice mid swing") */
-            lastHit = now; lastHitId = T.id; lastHitSwing = T.swingAt; hits++; passHit[si] = true; thAt[si] = now; needExit[si] = true; exitSince[si] = 0;
-            if (no < maxOut) { out[no].target = T.id; out[no].speed = closing; out[no].travel = travel; out[no].at = cp; no++; }
+            if (no >= maxOut) continue;
+            hitOwner[si]=owner; ownerStroke[si]=T.stroke; ownerAt[si]=now;
+            lastHit = now; lastHitId = T.id; lastHitSwing = T.swingAt; hits++; passHit[si] = true; thAt[si] = now; thBy[si] = -1; needExit[si] = true; exitSince[si] = 0;
+            if (!c.oneTarget) { const int own = T.owner >= 0 ? T.owner : T.id;   // the same enemy's other shapes: the pause starts for them too
+                for (int q = 0; q < ntg; q++) { const Target &O = tg[q]; if (O.id == T.id || (O.owner >= 0 ? O.owner : O.id) != own) continue; for (int z = 0; z < nt; z++) if (tid[z] == O.id) { thAt[z] = now; thBy[z] = T.id; break; } } }
+            if (no < maxOut) { out[no].target = T.id; out[no].stroke = T.stroke; out[no].speed = closing; out[no].travel = travel; out[no].at = cp; no++; }
         }
         return no;
     }

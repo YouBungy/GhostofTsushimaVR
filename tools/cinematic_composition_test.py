@@ -23,7 +23,13 @@ def function(signature):
     return source[start:end]
 
 start = source.index('auto compose =', source.index('static scene_transition::CinematicYaw cinematicYaw;'))
-end = source.index('float o[16]; compose', start)
+opening = source.index('{', start)
+depth, end = 1, opening + 1
+while depth:
+    depth += (source[end] == '{') - (source[end] == '}')
+    end += 1
+assert source[end] == ';'
+end += 1
 compose = source[start:end]
 code = r'''
 #include <atomic>
@@ -74,6 +80,41 @@ code += r'''
    if(error>worst)worst=error;cases++;
   }
  }
+'''
+if not a.legacy:
+    code += r'''
+ // The entire scene remains first person for these two recorded child takes.
+ // The render uses a retained camera, the player's existing turn and a nonzero
+ // tracking reference. Check each eye, then a deliberate look after the entry.
+ struct Take{float head,actor,orbit;bool moves;};
+ for(Take take: {Take{-124.9f,-133.7f,139.1f,false},Take{-61.7f,-14.1f,117.3f,true}}){
+  scene_transition::TrainingLetterboxFacing facing;facing.owner=7;
+  g_ref=yawPose(29.f);
+  GvPose h=yawPose(54.f);
+  float hdSnap=wrap(take.head-take.orbit-25.f);
+  const float native=take.orbit*.01745329252f;
+  float gm[16]={};gm[0]=cosf(native);gm[1]=sinf(native);gm[4]=-gm[1];gm[5]=gm[0];gm[10]=gm[15]=1;
+'''
+    code += compose
+    code += r'''
+  float centre[16],delta=0;compose(&h,centre);
+  const bool moved=facing.take(7,centre[0],centre[1],take.actor,25.f,delta);
+  if(moved!=take.moves)return 2;
+  if(moved)hdSnap=wrap(hdSnap+delta);
+  for(int tick=0;tick<2;++tick){
+   h=yawPose(54.f+tick*23.f);
+   for(int eye=0;eye<2;++eye){
+    GvPose e=h;e.p[0]=eye?.032f:-.032f;
+    float rendered[16];compose(&e,rendered);
+    const float expected=(take.moves?take.actor:take.head)+tick*23.f;
+    const float error=fabsf(wrap(atan2f(rendered[1],rendered[0])*57.2957795f-expected));
+    worst=std::max(worst,error);++cases;
+    if(facing.take(7,rendered[0],rendered[1],take.actor,25.f,delta))return 3;
+   }
+  }
+ }
+'''
+code += r'''
  printf("%s actual camera composition: %u entry/head-turn/recenter cases, max heading error %.6f degrees\n",worst<.001f?"PASS":"FAIL",cases,worst);
  return worst<.001f?0:1;
 }

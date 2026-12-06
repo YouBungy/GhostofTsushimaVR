@@ -27,12 +27,25 @@ inline int number(const wchar_t *path,const wchar_t *section,const wchar_t *key,
     if(end==value || !end || *end || parsed<0 || parsed>4)return -2;
     return int(parsed);
 }
+// The shipped embedded INI uses enum names. v994's autonomous parse_settings
+// ignores those nonnumeric values and keeps its own defaults (OFXR, NVIDIA new).
+// In particular "dlss" must not be reinterpreted here as a DLSS-G request.
+inline int autonomousSelector(const wchar_t *path,const wchar_t *key,int fallback,bool generator) {
+    const int value=number(path,L"ofxr",key,fallback);
+    if(value!=-2)return value;
+    wchar_t text[64]={};
+    if(!GetPrivateProfileStringW(L"ofxr",key,L"",text,64,path))return value;
+    if(generator) {
+        if(!_wcsicmp(text,L"ofxr") || !_wcsicmp(text,L"dlss") || !_wcsicmp(text,L"fsr3"))return fallback;
+    } else if(!_wcsicmp(text,L"fidelityfx"))return fallback;
+    return value;
+}
 inline Result read(const wchar_t *appPath,const wchar_t *globalPath) {
     Result r; r.app=exists(appPath);
     const wchar_t *path=r.app?appPath:globalPath;
     r.available=exists(path); if(!r.available)return r;
-    r.generator=number(path,L"ofxr",L"frame_generation",0);
-    r.backend=number(path,L"ofxr",L"backend",2);
+    r.generator=autonomousSelector(path,L"frame_generation",0,true);
+    r.backend=autonomousSelector(path,L"backend",2,false);
     const auto prefs=[&](const wchar_t *section) {
         return ofxr_multiplier::Preferences{number(path,section,L"triple_frame_gen"),number(path,section,L"frame_multiplier")};
     };

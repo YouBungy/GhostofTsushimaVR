@@ -21,6 +21,7 @@ const base = {
 async function page(b, fixtures, w = 1366) {
   const pg = await b.newPage({viewport: {width: w, height: 900}});
   pg.errors = []; pg.on('pageerror', e => pg.errors.push(e.message));
+  await pg.addInitScript(()=>{addEventListener('DOMContentLoaded',()=>{const g=document.getElementById('guide');if(g)g.showModal=()=>{};});});   // the first-start walkthrough has its own test (guide_walkthrough.cjs); here it must not cover the page
   await pg.addInitScript(([fx, files]) => {
     const L = []; window.__calls = []; window.__fx = fx;
     const send = d => setTimeout(() => L.forEach(fn => fn({data: d})), 15);

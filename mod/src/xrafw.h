@@ -978,8 +978,10 @@ static bool composite(ID3D12GraphicsCommandList *c, int slot, int e, const GvLay
 // synthesis, no holes worth filling. So: one full-screen pass straight into the swapchain image, each output pixel marches its own display ray
 // through the native image's depth (afwref.h pairWarp: 0.2 m to infinity, 1-16 steps by the parallax - one for a pure turn - the first crossing ON
 // a surface, a revealed background taken from beside the near thing), one colour sample, no kept result, no copy. Scored against the full warp
-// (afwscore --selftest, AFW_LATE=1 on captures): no worse anywhere. One warp in 16 still goes through the kept result for the identity proof.
+// (afwscore --selftest, AFW_LATE=1 on captures): no worse anywhere. In the diagnostic A/B run, one warp in 16 goes through the kept result for its comparison.
+#include "hdr_eye_decode.h"
 static const char kPairSrc[] =
+    GOTVR_HDR_EYE_HLSL
     "cbuffer K : register(b0) { float4 aP, aR0, aR1, aR2, aT, bP, bR0, bR1, bR2, bT, dP, dR0, dR1, dR2, dT, sz, sz2, prm; };\n"
     "cbuffer W : register(b1) { uint which; };\n"
     "Texture2D<float4> CA : register(t0); Texture2D<float> DS : register(t1); SamplerState S0 : register(s0);\n"
@@ -1014,8 +1016,11 @@ static const char kPairSrc[] =
     "  [unroll] for (int l = 2; l <= 5; l++) { int2 ca = p0 >> l, cb = p1 >> l; if (cb.x - ca.x <= 1 && cb.y - ca.y <= 1) { float m = hzL(l, ca); if (cb.x != ca.x) m = max(m, hzL(l, int2(cb.x, ca.y))); if (cb.y != ca.y) { m = max(m, hzL(l, int2(ca.x, cb.y))); if (cb.x != ca.x) m = max(m, hzL(l, cb)); } return m; } }\n"
     "  return -1.0; }\n"
     "bool behindAt(float3 o3, float3 wa, float2 inf, float rz, out float sRz) { float d = dAt(rz > 0.0 ? at(o3, wa, rz) : inf); sRz = d > 1e-7 ? d / aP.w : 0.0; return d > 1e-7 && rz <= sRz; }\n"
+    // The root word remains 0/1 for ordinary targets. HDR supplies the bit pattern of paper white in nits.
+    "float4 pairColor(float4 value) { [branch] if (which > 1u) return eyeHDR(value, asfloat(which));\n"
+    "  return float4(which == 1u ? lin(value.rgb) : value.rgb, value.a); }\n"
     "float4 ps(float4 pos : SV_Position) : SV_Target {\n"
-    "  int dm = (int)(prm.y + 0.5); if (dm == 90) { float4 c0 = CA.SampleLevel(S0, pos.xy / sz.xy, 0); return float4((which & 1u) != 0u ? lin(c0.rgb) : c0.rgb, c0.a); }\n"   // research (pair_late_ab): the same pass without the march - what a full-screen pass costs here
+    "  int dm = (int)(prm.y + 0.5); if (dm == 90) { float4 c0 = CA.SampleLevel(S0, pos.xy / sz.xy, 0); return pairColor(c0); }\n"   // research (pair_late_ab): the same pass without the march - what a full-screen pass costs here
     "  float3 wa = rotT(aR0, aR1, aR2, rotR(dR0, dR1, dR2, ray(dT, pos.xy / sz.xy))); float3 o3 = rotT(aR0, aR1, aR2, dP.xyz - aP.xyz); float2 inf = proj(aT, wa); float2 uv = inf;\n"
     "  if (wa.z < -1e-6) {\n"
     "    float rzn = 5.0, rzMax = 1e9; bool small = length(o3) <= 0.008; if (small) { int2 tc = (int2(sz2.xy) + 31) / 32; rzMax = DD.Load(int3(clamp(int2(inf * sz2.xy) / 32, int2(0, 0), tc - 1), 0)) / aP.w; rzn = clamp(rzMax * 1.02 + 0.02, 0.02, 10.0); }\n"   // 0.18.34 from just before the nearest thing within 2 tiles (64-96 depth texels; a move under 8 mm)
@@ -1046,7 +1051,11 @@ static const char kPairSrc[] =
     "    else if (behind) { uv = at(o3, wa, fbF); float2 e = (uv - at(o3, wa, fbB)) * sz.xy; float el = length(e); if (el > 1e-6) uv += e / el / sz.xy; }\n"
     "    else uv = conv ? uf : inf; } }\n"
     "  }\n"
-    "  float4 c = CA.SampleLevel(S0, uv, 0); return float4((which & 1u) != 0u ? lin(c.rgb) : c.rgb, c.a); }\n";
+    // A late turn can expose pixels outside the rendered eye. CLAMP stretches
+    // the last row/column across that region (bright, watery peripheral trails).
+    // No source image exists there; keep uncovered pixels black, not invented.
+    "  if (!(wa.z < -1e-6 && all(uv >= 0.0) && all(uv <= 1.0))) return float4(0, 0, 0, 1);\n"
+    "  float4 c = CA.SampleLevel(S0, uv, 0); return pairColor(c); }\n";
 // 0.18.34 S6's baseline: the plain copy of an eye image into its swapchain image (what a pair shown without a late warp costs), timed in the same
 // conditions - the warp's own GPU time on a GPU the game keeps busy is mostly the game's work in between; the warp's real price is the difference
 static bool tBenchReady() { if (tbq && tbP) return true; if (!dev) return false; D3D12_QUERY_HEAP_DESC qd{}; qd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP; qd.Count = 3; if (FAILED(dev->CreateQueryHeap(&qd, IID_PPV_ARGS(&tbq)))) { tbq = nullptr; return false; }
@@ -1078,7 +1087,7 @@ static bool benchReady() { if (bqh && brbP) return true; if (!dev) return false;
     brb = buffer(D3D12_HEAP_TYPE_READBACK, 256, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_NONE); void *p = nullptr; if (!brb || FAILED(brb->Map(0, nullptr, &p))) return false; brbP = (u64 *)p; if (!tsFreq && queue) queue->GetTimestampFrequency(&tsFreq); return true; }
 static bool benchResult(double &warpMs, double &stepMs, double &plainMs) { if (!bUsed || !brbP || !tsFreq) return false; bUsed = false; const u64 *t = brbP; if (!(t[1] > t[0] && t[2] > t[1] && t[3] > t[2])) return false;
     const double f = 1000.0 / (double)tsFreq / (double)kBench; warpMs = (double)(t[1] - t[0]) * f; stepMs = (double)(t[2] - t[1]) * f; plainMs = (double)(t[3] - t[2]) * f; return true; }
-static bool tiles(u32 dw, u32 dh) { const u32 tw = (dw + 31) / 32, th = (dh + 31) / 32; if (tileT && dilT && tw == tileW && th == tileH && dw == pyrDW && dh == pyrDH) return true; if(!gpuIdle()) return false; if (tileT) { tileT->Release(); tileT = nullptr; } if (dilT) { dilT->Release(); dilT = nullptr; }
+static bool tiles(u32 dw, u32 dh) { const u32 tw = (dw + 31) / 32, th = (dh + 31) / 32; if (tileT && dilT && tw == tileW && th == tileH && dw == pyrDW && dh == pyrDH) return true; if((tileT || dilT) && !gpuIdle()) return false; if (tileT) { tileT->Release(); tileT = nullptr; } if (dilT) { dilT->Release(); dilT = nullptr; }
     D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC d{}; d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = tw; d.Height = th; d.DepthOrArraySize = 1; d.MipLevels = 1; d.Format = DXGI_FORMAT_R32_FLOAT; d.SampleDesc.Count = 1; d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     D3D12_RESOURCE_DESC da = d; { auto sz = [](u32 v, int l) { return (v + (1u << l) - 1) >> l; }; da.Width = sz(dw, 2) + sz(dw, 3); da.Height = std::max(sz(dh, 2), sz(dh, 3) + sz(dh, 4) + sz(dh, 5)); }   // 0.18.35 the pyramid atlas (levels 2-5)
     if (FAILED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &da, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&tileT))) || FAILED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&dilT)))) { if (tileT) tileT->Release(); tileT = nullptr; dilT = nullptr; return false; }
@@ -1105,9 +1114,11 @@ static bool init() {
     if (!rtv) { D3D12_DESCRIPTOR_HEAP_DESC hd{}; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV; hd.NumDescriptors = 2; if (FAILED(dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&rtv)))) { rtv = nullptr; pso->Release(); pso = nullptr; return false; } rtvSz = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV); }
     logf("PAIRWARP: the cheap pair warp ready (one pass into the swapchain image, target format %d)", (int)psoFmt); return true; }
 // eye e's native image a (its colour / depth in COMMON) reprojected to dst into img (RENDER_TARGET, W x H); the views must be current (afw::views)
-static bool warp(ID3D12GraphicsCommandList *c, int slot, int e, const Src &a, const GvPose &dst, const float *dfov, ID3D12Resource *img, u32 W, u32 H) {
+static bool warp(ID3D12GraphicsCommandList *c, int slot, int e, const Src &a, const GvPose &dst, const float *dfov, ID3D12Resource *img, u32 W, u32 H, float hdrPaperWhite = 0.0f) {
+    const bool hdr = hdrPaperWhite != 0.0f;
+    if (hdr && (!(hdrPaperWhite >= 40.0f && hdrPaperWhite <= 1000.0f) || psoFmt != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)) return false;
     if (!ready || slot < 0 || slot > 2 || e < 0 || e > 1 || !img || a.tex < 0 || a.tex >= GV_TEXCOUNT || !a.colour || !a.depth || !a.cam.dW || !a.cam.dH || !init() || !tiles(a.cam.dW, a.cam.dH)) return false;
-    const bool proof = psoId && (++tick & 15u) == 0u && targets(a.cam.dW, a.cam.dH, W, H);   // the identity proof: through the kept result, the full warp's check
+    const bool proof = !hdr && g_pairAb && psoId && (++tick & 15u) == 0u && targets(a.cam.dW, a.cam.dH, W, H);   // the identity proof: through the kept result, the full warp's check
     const UINT q0 = (UINT)((slot * 2 + 1) * kTs); collect(slot, 1); phBucket[slot][1] = 1;
     float k[kConsts]; constants(k, a.cam, nullptr, dst, dfov, W, H, 0.03f, dbg, 0); const UINT64 cbo = cbPairOff(slot, e); memcpy(cbPtr + cbo, k, sizeof k); const D3D12_GPU_VIRTUAL_ADDRESS cba = cbuf->GetGPUVirtualAddress() + cbo;
     if (qh && tsPtr[slot]) c->EndQuery(qh, D3D12_QUERY_TYPE_TIMESTAMP, q0);
@@ -1123,7 +1134,9 @@ static bool warp(ID3D12GraphicsCommandList *c, int slot, int e, const Src &a, co
         c->SetPipelineState(psoTDil); c->Dispatch((tileW + 7) / 8, (tileH + 7) / 8, 1); D3D12_RESOURCE_BARRIER t2[2] = {ub, barrier(dilT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)}; c->ResourceBarrier(2, t2); }
     if (qh && tsPtr[slot]) c->EndQuery(qh, D3D12_QUERY_TYPE_TIMESTAMP, q0 + 2);
     c->SetGraphicsRootSignature(rs); c->SetPipelineState(pso);
-    c->SetGraphicsRootConstantBufferView(0, cba); c->SetGraphicsRoot32BitConstant(1, srgbTarget(psoFmt) ? 1u : 0u, 0);
+    u32 colorMode = srgbTarget(psoFmt) ? 1u : 0u;
+    if (hdr) memcpy(&colorMode, &hdrPaperWhite, sizeof(colorMode));
+    c->SetGraphicsRootConstantBufferView(0, cba); c->SetGraphicsRoot32BitConstant(1, colorMode, 0);
     for (int t = 2; t <= 15; t++) c->SetGraphicsRootDescriptorTable(t, tab(t));
     D3D12_CPU_DESCRIPTOR_HANDLE rt = rtv->GetCPUDescriptorHandleForHeapStart(); rt.ptr += (SIZE_T)e * rtvSz; D3D12_RESOURCE_BARRIER ob{};
     if (proof) { rt = rtvAt(e); ob = barrier(outT[e], D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET); c->ResourceBarrier(1, &ob); }

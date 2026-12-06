@@ -11,6 +11,7 @@
 #include "../mod/src/gotvr_shared.h"
 using u32 = uint32_t;
 using u64 = uint64_t;
+static wchar_t g_dir[MAX_PATH]=L".";
 static GvShared shared{};
 static GvShared *S = &shared;
 static XrInstance inst{};

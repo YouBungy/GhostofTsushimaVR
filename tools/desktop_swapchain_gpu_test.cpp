@@ -32,10 +32,20 @@ static HRESULT STDMETHODCALLTYPE interposedCreate(IDXGIFactory2* f,IUnknown*,HWN
     const DXGI_SWAP_CHAIN_DESC1* d,const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* full,IDXGIOutput* output,IDXGISwapChain1** sc){
     return nativeCreate(f,internalPresentQueue,w,d,full,output,sc);
 }
+// Model an overlay (Steam's gameoverlayrenderer64) hooking ResizeBuffers1 on the
+// DXGI swapchain class: by patching the shared vtable, or the method body.
+static swapchain_queue::Resize1 overlayNext=nullptr;static int overlayCalls=0;
+static HRESULT STDMETHODCALLTYPE overlayResize1(IDXGISwapChain3* sc,UINT n,UINT w,UINT h,DXGI_FORMAT f,UINT flags,const UINT* masks,IUnknown* const* qs){
+    ++overlayCalls;return overlayNext(sc,n,w,h,f,flags,masks,qs);
+}
 int main(int argc, char** argv) {
-    const bool interposed=argc>1 && std::strcmp(argv[1],"--interposed-creation")==0;
+    const bool lateInterposed=argc>1 && std::strcmp(argv[1],"--late-interposed-queue")==0;
+    const bool overlayVtable=argc>1 && std::strcmp(argv[1],"--late-overlay-vtable")==0;
+    const bool overlayInline=argc>1 && std::strcmp(argv[1],"--late-overlay-inline")==0;
+    const bool late=lateInterposed || overlayVtable || overlayInline || (argc>1 && std::strcmp(argv[1],"--late-queue")==0);
+    const bool interposed=lateInterposed || (argc>1 && std::strcmp(argv[1],"--interposed-creation")==0);
     const bool oldInterposed=argc>1 && std::strcmp(argv[1],"--interposed-creation-old")==0;
-    const bool verified = interposed || (argc > 1 && std::strcmp(argv[1], "--verified-queue") == 0);
+    const bool verified = late || interposed || (argc > 1 && std::strcmp(argv[1], "--verified-queue") == 0);
     const bool readOnly = argc > 1 && std::strcmp(argv[1], "--unverified-read-only") == 0;
     const bool stale = argc > 1 && std::strcmp(argv[1], "--stale-buffer") == 0;
     const bool guardStale = argc > 1 && std::strcmp(argv[1], "--guard-stale-buffer") == 0;
@@ -65,7 +75,7 @@ int main(int argc, char** argv) {
                MH_EnableHook((void*)interposedCreate)!=MH_OK)return 11;
         }
     }
-    if(!oldInterposed && !swapchain_queue::install(logLine))return 6;
+    if(!late && !oldInterposed && !swapchain_queue::install(logLine))return 6;
     const wchar_t* cls = L"GoTVR swapchain fixture";
     WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = cls;
     RegisterClassW(&wc);
@@ -77,8 +87,29 @@ int main(int argc, char** argv) {
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; desc.BufferCount = 3;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     IDXGISwapChain1* base = nullptr;
-    HR(factory->CreateSwapChainForHwnd(q, window, &desc, nullptr, nullptr, &base));
+    HR(factory->CreateSwapChainForHwnd(late?writer:q, window, &desc, nullptr, nullptr, &base));
     IDXGISwapChain3* sc = nullptr; HR(base->QueryInterface(IID_PPV_ARGS(&sc))); base->Release();
+    if(late){
+        if(swapchain_queue::get(sc))return 13;
+        puts("Negative control: creation-only capture missed the existing swapchain");
+        if(!swapchain_queue::install(logLine))return 14;
+        if(overlayVtable||overlayInline){
+            void** vt=*reinterpret_cast<void***>(sc);void* target=vt[39];
+            if(overlayVtable){DWORD prot=0;if(!VirtualProtect(&vt[39],sizeof(void*),PAGE_READWRITE,&prot))return 16;
+                overlayNext=reinterpret_cast<swapchain_queue::Resize1>(vt[39]);vt[39]=reinterpret_cast<void*>(overlayResize1);VirtualProtect(&vt[39],sizeof(void*),prot,&prot);}
+            else if(MH_CreateHook(target,(void*)overlayResize1,(void**)&overlayNext)!=MH_OK || MH_EnableHook(target)!=MH_OK)return 16;
+            // Control: ordinary callers do reach the overlay hook.
+            {IUnknown* qs[]={writer,writer,writer};const UINT masks[]={1,1,1};overlayCalls=0;
+             HR(sc->ResizeBuffers1(3,64,64,desc.Format,0,masks,qs));if(overlayCalls!=1)return 17;}
+            overlayCalls=0;const bool ok=swapchain_queue::recover(sc);
+            std::printf("Overlay %s hook: late recovery %s, overlay calls during calibration %d\n",overlayVtable?"vtable":"inline",ok?"verified":"refused",overlayCalls);
+            if(overlayCalls!=0)return 18;
+            if(overlayVtable){if(!ok)return 19;DWORD prot=0;VirtualProtect(&vt[39],sizeof(void*),PAGE_READWRITE,&prot);
+                vt[39]=reinterpret_cast<void*>(overlayNext);VirtualProtect(&vt[39],sizeof(void*),prot,&prot);}
+            else{if(ok)return 20;if(MH_DisableHook(target)!=MH_OK)return 21;
+                if(!swapchain_queue::recover(sc))return 22;puts("Inline control: the unhooked method recovers");}
+        } else if(!swapchain_queue::recover(sc))return 14;
+    }
     ID3D12CommandAllocator* alloc = nullptr;
     HR(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc)));
     ID3D12GraphicsCommandList* cl = nullptr;
@@ -112,14 +143,15 @@ int main(int argc, char** argv) {
     unsigned indexMask = 0;
     for (int frame = 0; frame < 12; ++frame) {
         if(frame==4){gpu_fault::clear();HR(sc->ResizeBuffers(2,64,64,desc.Format,0));
-            if(!swapchain_queue::resized(sc))return 7;gpu_fault::bind(sc,cl);}
+            if(!(late?swapchain_queue::recover(sc):swapchain_queue::resized(sc)))return 7;gpu_fault::bind(sc,cl);}
         if(frame==8){IUnknown* qs[]={verified?writer:q,q,verified?writer:q};const UINT masks[]={1,1,1};
             gpu_fault::clear();HR(sc->ResizeBuffers1(3,64,64,desc.Format,0,masks,qs));
-            if(!swapchain_queue::resized(sc,qs))return 8;gpu_fault::bind(sc,cl);}
+            if(!(late?swapchain_queue::recover(sc):swapchain_queue::resized(sc,qs)))return 8;gpu_fault::bind(sc,cl);}
         const UINT idx = sc->GetCurrentBackBufferIndex(); indexMask |= 1u << idx;
         ID3D12Resource* bb = nullptr; HR(sc->GetBuffer(idx, IID_PPV_ARGS(&bb)));
         ID3D12CommandQueue* captured=swapchain_queue::get(bb);
         if(!captured)return 9;
+        if(late && !swapchain_queue::sameObject(captured,frame>=8 && idx==1?q:writer))return 15;
         if((interposed||oldInterposed)&&frame==0){
             const bool correct=swapchain_queue::sameObject(captured,internalPresentQueue);
             std::printf("Interposed creation: application queue=%p actual present queue=%p captured=%p correct=%d\n",q,internalPresentQueue,captured,correct);

@@ -6,6 +6,13 @@
 // 50C4AE..50C4F5. The native lookup clears context+171 at 5019CC. Participate
 // in its key/cache normally; never rewrite a cached PSO object or its hash.
 namespace headwear_clip {
+// Hide ownership is published by simulation. A native right eye increments
+// the render ID once more without running simulation. A current-render
+// publication is also valid when the camera has just refreshed it.
+inline bool hasFirstPersonSample(uint32_t render,int nativePhase,uint32_t published){
+    return uint32_t(render-published)<=2u ||
+        (nativePhase==1 && uint32_t(render-1u-published)<=2u);
+}
 struct Bound {
     uintptr_t context=0,renderer=0,binding=0,part=0,mesh=0,owner=0;
     uintptr_t current=0,source=0;

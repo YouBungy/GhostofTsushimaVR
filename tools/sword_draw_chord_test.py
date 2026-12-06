@@ -29,7 +29,7 @@ external_start = v.index('    { const u64 sq = extReqSeq.load();')
 turn_start = v.index('    // ---- turning:', external_start)
 camera_start = v.index('    const bool gameCam =', turn_start)
 kick_start = v.index('    bool kicking = false;', camera_start)
-block_end = v.index('    if (bowOn) {', kick_start)
+block_end = v.index('    bow::In bi{};', kick_start)
 finish = v.index('    finishActionStick(g,now);', block_end)
 assert external_start < turn_start < camera_start < kick_start < block_end < finish
 external = v[external_start:turn_start]
@@ -63,10 +63,12 @@ static u64 clockNow=1000;static u64 GetTickCount64(){return clockNow;}
 static bool activity=false,ladder=false,cinematic=false,focused=true;
 static bool activityBody(){return activity;}static bool ladderBody(){return ladder;}
 static std::atomic<int>g_activityMode{0},g_flatRender{0},g_gameCamView{0},g_mythStandoff{0};
-namespace ui{static int fpBlockReason(){return 0;}}
-namespace cbt{namespace trainingNative{static u32 filterTap(u32 f,u64){return f;}}}
+namespace ui{static std::atomic<int> downTp{0},hwTp{0};static int fpBlockReason(){return 0;}}
+static std::atomic<u64>nForced{0};namespace fp{static std::atomic<int>rigKind{655};}
+namespace cbt{namespace trainingNative{static std::atomic<u64>trainingPadSerial{0};static u32 filterTap(u32 f,u64){return f;}}}
 static void logf(const char*,...){}
 namespace vrin{
+static void promptPhysicalPad(const XINPUT_GAMEPAD&){}
 @CONSTANTS@
 @WHEEL@
 static Wheel wheel;
@@ -76,17 +78,21 @@ static u64 wheelPressedAt=0;
 static std::atomic<u32>extReqMask{0};static std::atomic<u64>extReqSeq{0},nExt{0};
 static u64 extSeen=0,extStart=0,extUntil=0;static u32 extMask=0;
 static std::atomic<u64>bleedUntil{0},turnSeq{0},nKicks{0},nGameCamPolls{0},nBowSteer{0},nBlocked{0};
-static std::atomic<u64>forceUntil{0},forceFrom{0};static std::atomic<u32>forceMask{0},blockMask{0};
+static std::atomic<u64>forceUntil{0},forceFrom{0},lookTgtAt{0};static std::atomic<u32>forceMask{0},blockMask{0};
 static std::atomic<int>gameYawOk{1},bowHeld{0},bowWOk{0};
-static std::atomic<float>gameYaw{0},bowYawW{0},bowPitchW{0},gamePitch{0};
+static std::atomic<float>gameYaw{0},bowYawW{0},bowPitchW{0},gamePitch{0},lookTgtYawW{0},lookTgtPitchW{0};
 static float bowPitchSign=1;static bool catching=false,turnArmed=false;
+static const bool lookAtNow=false;static std::atomic<int>headYawOk{0};static std::atomic<float>headYawNow{0},headPitchNow{0};static std::atomic<u64>nLookSteer{0};   // 27 Nov: the look-at mode's camera steering (not up in this check: the draw chord's stick ownership is what it holds)
 static struct{bool on=false;}snap;static view_turn::State viewTurn;
 static u32 packet=1;static XINPUT_GAMEPAD last{},physical{},late{};
 static bool lateEnabled=false;
 static bool trainingCinematic(){return cinematic;}
+static bool manualThird(){return false;}
 static bool cinematicInput(){return cinematic;}
 static void moveCapture(int){}
 static float wrap180(float x){while(x>180)x-=360;while(x< -180)x+=360;return x;}
+static std::atomic<u64>guardButtonUntil{0},guardButtonReadUntil{0};
+@FORCED@
 @REQUEST@
 @AXIS@
 static void apply(u32,XINPUT_GAMEPAD&,float);
@@ -95,6 +101,15 @@ static void apply(u32,XINPUT_GAMEPAD&,float);
 @BUSY@
 @CANCEL@
 @FINISH@
+static bool forcedStop=false,viewFresh=true;
+static bool kunaiClockStopped(){return forcedStop;}
+static bool frozenKunaiScene(){return viewFresh;}
+static constexpr int THR_KUNAI_AMMO=18;
+static int thrSelected(){return THR_KUNAI_AMMO;}
+static std::atomic<int>thrAllowed{1};
+static u64 lessonKunaiUntil=0;
+static float lessonKunaiX=.6f,lessonKunaiY=.8f;
+@LESSON_PRESS@
 static bool build(XINPUT_GAMEPAD&g,bool ctxFlat){
  g=physical;const u64 now=clockNow;
  // Context cancellation uses the actual helper. Native ownership and menu
@@ -106,10 +121,13 @@ static bool build(XINPUT_GAMEPAD&g,bool ctxFlat){
 @CAMERA@
 @ARBITRATION@
  if(lateEnabled){g.sThumbRX=late.sThumbRX;g.sThumbRY=late.sThumbRY;g.wButtons|=late.wButtons;}
+ const bool thrOn=true,pouchDuel=false,hv=true,stTutR2=forcedStop;
+ @LESSON_OUTPUT@
  finishActionStick(g,now);
  return true;
 }
 struct XS{DWORD packet;XINPUT_GAMEPAD g;};
+static std::atomic<unsigned> deliveredInput{0};
 @FLAT@
 @MERGE@
 }
@@ -117,6 +135,7 @@ using FG=u64(*)(u64,u64,u64,u64);using FARPROC=FG;
 static bool realConnected=false;static vrin::XS realState{};
 static u64 realGet(u64,u64 p,u64,u64){if(!realConnected)return 1167;memcpy((void*)p,&realState,sizeof realState);return 0;}
 static FARPROC xreal(const char*){return realGet;}
+static thread_local uint32_t g_vrPadReads=0;
 static bool(*g_padHook)(DWORD,u8*,bool)=vrin::padImpl;
 static bool(*g_padScript)(u8*)=nullptr;
 static std::atomic<bool>g_freezeNow{false};static bool g_padHave[2][4]{};
@@ -161,11 +180,27 @@ int main(){
  reset();requestChord(XB_RIGHT|OX_RSR);poll(7000);check(poll(7130).g.sThumbRX==32767,"initial swipe");
  requestChord(XB_RIGHT|OX_RSR);check(poll(7140).g.sThumbRX==0,"new request restarts with neutral lead");
  check(poll(7260).g.sThumbRX==32767,"new request supplies full fresh swipe");
+ // Verify the final game-visible controller, including combat masks,
+ // last action arbitration, physical pad merge and duplicated stereo read.
+ reset();forcedStop=true;lessonKunaiUntil=8120;blockMask=XB_RB|OX_RT;
+ physical.bRightTrigger=255;
+ const auto nativeLesson=poll(8000,true,{});
+ check(nativeLesson.g.wButtons==XB_RB&&!nativeLesson.g.bRightTrigger&&
+   nativeLesson.g.sThumbLX>19000&&nativeLesson.g.sThumbLY>26000,"lesson L + RB reaches game without stance wheel");
+ g_freezeNow=true;auto duplicate=poll(8001,true,{});g_freezeNow=false;
+ check(!memcmp(&nativeLesson.g,&duplicate.g,sizeof nativeLesson.g),"same input on duplicate stereo read");
+ physical.sThumbLX=-18000;physical.sThumbLY=-7000;
+ const auto user=poll(8020);
+ check(user.g.wButtons==XB_RB&&user.g.sThumbLX==-18000&&user.g.sThumbLY==-7000,"VR stick takes priority over release direction");
+ physical={};forcedStop=false;const auto resumed=poll(8040);
+ check(!resumed.g.wButtons&&!resumed.g.sThumbLX&&!resumed.g.sThumbLY,"no aim or RB on first thawed sample");
+ forcedStop=true;check(!poll(8050).g.wButtons,"no repeated throw on renewed freeze");
  puts("PASS actual draw request/staging/camera arbitration/blockmask/final pad merge/XInput export: mutable locomotion, lead/flick/tail, late writes, native neutral merge, cancellation and repeat requests");
 }
 '''
 parts = {'CONSTANTS':v[v.index('enum : u32 {'):v.index('struct Out {')],
          'WHEEL':function(v,'struct Wheel ')+ ';',
+         'FORCED':function(v,'static u32 forcedButtons(u64 now,u64 guardEnd)'),
          'REQUEST':function(v,'static void requestChord('),
          'AXIS':function(v,'static SHORT axis('),
          'STAGED':function(v,'static void applyStaged(u32 m, u64 start, u64 until, u64 now, XINPUT_GAMEPAD &g) {'),
@@ -173,6 +208,8 @@ parts = {'CONSTANTS':v[v.index('enum : u32 {'):v.index('struct Out {')],
          'BUSY':function(v,'static bool actionStickBusy('),
          'CANCEL':function(v,'static void cancelContextActions('),
          'FINISH':function(v,'static void finishActionStick('),
+         'LESSON_PRESS':function(v,'static bool lessonKunaiPress('),
+         'LESSON_OUTPUT':v[v.index('    if (lessonKunaiPress(now,'):v.index('    if (challengePulse &&',v.index('    if (lessonKunaiPress(now,'))],
          'EXTERNAL':external,'CAMERA':camera,'ARBITRATION':arbitration,
          'FLAT':function(s,'static bool padFlatCtx('),'MERGE':function(s,'static bool padImpl('),
          'PROXY':'\n'.join(function(s,n) for n in ['static u64 padGet(', 'extern "C" u64 WINAPI XInputGetState(', 'extern "C" u64 WINAPI Ord100('])}

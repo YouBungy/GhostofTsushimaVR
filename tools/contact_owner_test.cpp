@@ -25,7 +25,30 @@ struct Memory {
     }
     Source source(){return {read,this,image,0x10000,player};}
 };
+static void checkCarriedGadgetOwnership(){
+    Memory m;auto src=m.source();constexpr uintptr_t gadget=Memory::image+0x100+24*0x40;
+    src.carriedGadgetVtable=gadget;
+    m.entity(Memory::enemy,14);m.entity(Memory::player,15);m.entity(Memory::root,11);
+    unsigned filtered=0,ordinary=0,otherVtable=0;
+    Kind kind;
+    for(uintptr_t parent:{uintptr_t(0),Memory::root,Memory::enemy,Memory::player}){
+        m.entity(Memory::item,24,parent);
+        filtered+=classify(&src,Memory::item,kind)&&kind==Kind::ActorAttachment;
+        m.entity(Memory::item,22,parent);
+        ordinary+=classify(&src,Memory::item,kind)&&kind==(parent==Memory::player||parent==Memory::enemy?Kind::ActorAttachment:Kind::World);
+    }
+    m.entity(Memory::item,24);
+    // Separate native vtables can share a numeric class; the added gate
+    // recognizes only the carried-gadget table from the fingerprinted binary.
+    constexpr uintptr_t second=gadget+0x2800;
+    m.put(second+0x20,Memory::image+0x3000+24*8);m.put(Memory::item,second);
+    otherVtable=classify(&src,Memory::item,kind)&&kind==Kind::World;
+    std::printf("carried gear excluded %u/4; ordinary owners preserved %u/4; different vtable sharing class 24 preserved %u/1\n",filtered,ordinary,otherVtable);
+    assert(filtered==4 && ordinary==4 && otherVtable);
+}
+
 int main(){
+    checkCarriedGadgetOwnership();
     Memory m;Result r;auto s=m.source();
     m.entity(Memory::root,27);m.entity(Memory::player,15,Memory::root);
     m.entity(Memory::enemy,14);m.entity(Memory::item,22,Memory::enemy);

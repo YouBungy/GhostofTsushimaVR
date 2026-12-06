@@ -1,9 +1,9 @@
 # Releases and updates
 
-Players download one file, `GoTVRLauncher.exe`, from the repository's Releases page. It
+The recommended download is `GoTVRLauncher.exe`, from the repository's Releases page. It
 carries the launcher UI, the mod (`xinput1_4.dll`, `GoTVRHost.exe`, the OpenXR loader),
 the Cheeky patch and the licences, and unpacks them on first start. Nothing else has to
-be downloaded to install GoTVR.
+be downloaded to install GoTVR. The manual ZIP is an alternative for players who prefer to extract the loose files themselves.
 
 ## How a release is made
 
@@ -12,16 +12,16 @@ launcher or the build (pushes that only change `docs/`, Markdown files, `ui-kit/
 `re/` do not publish). It runs `tools/ci_release.sh`, which
 
 1. downloads the pinned llvm-mingw toolchain and checks its SHA-256,
-2. builds the mod and its host (`tools/build.py`) with Ubuntu's MinGW-w64 GCC, the
-   compiler the played builds are made with (needs `g++-mingw-w64-x86-64-win32`, and
-   `ninja-build` for step 4),
+2. builds the mod and its host (`tools/build.py`) and early loader with the pinned llvm-mingw toolchain,
 3. takes `openxr_loader.dll` from the pinned Khronos OpenXR-SDK release (checked),
 4. builds the Cheeky patch from the pinned upstream commit plus
    `mod/src/third_party/cheeky-afw/` and requires the known SHA-256 bit for bit,
 5. builds the single-file launcher with all of that inside,
 6. writes `latest.json` (tag, commit, size and SHA-256 of the exe),
 
-and publishes both files as release `build-<run number>`, marked as the latest release.
+7. packages `GoTVR-Manual.zip` with the same launcher, mod, defaults and notices.
+
+The workflow publishes all three files as release `build-<run number>`, marked as the latest release.
 The toolchain, the loader and the Cheeky patch are cached between runs.
 
 Run it by hand from the Actions tab ("Run workflow") to publish without a new commit.

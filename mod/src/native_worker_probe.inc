@@ -36,15 +36,15 @@ using Post=void (*)(void*);
 static Marker originalMarker=nullptr;static Post originalPost=nullptr;
 static void marker(void *self,unsigned kind,unsigned frame){
     const uintptr_t caller=(uintptr_t)__builtin_return_address(0)-(uintptr_t)g_base;
-    const bool begin=kind==2&&caller==0x50a02d;
-    const bool end=kind==3&&caller==0x50a101;
+    const bool begin=kind==2&&caller==GV_RVA(0x50a02d);
+    const bool end=kind==3&&caller==GV_RVA(0x50a101);
     if(begin){current={};current.start=afwt::us();current.ms=GetTickCount64();current.frame=frame;current.tid=GetCurrentThreadId();active=true;}
     const u64 start=(begin||end)?afwt::us():0;
     originalMarker(self,kind,frame);
     if(begin||end)add(begin?BeginMarker:EndMarker,afwt::us()-start);
 }
 static void post(void *self){
-    const bool own=active&&(uintptr_t)__builtin_return_address(0)-(uintptr_t)g_base==0x50a112;
+    const bool own=active&&(uintptr_t)__builtin_return_address(0)-(uintptr_t)g_base==GV_RVA(0x50a112);
     const u64 start=own?afwt::us():0;originalPost(self);
     if(own){const u64 now=afwt::us();add(Ffx,now-start);finish(now);}
 }
@@ -52,15 +52,15 @@ using Submit=void (STDMETHODCALLTYPE*)(ID3D12CommandQueue*,UINT,ID3D12CommandLis
 using Fence=HRESULT (STDMETHODCALLTYPE*)(ID3D12CommandQueue*,ID3D12Fence*,UINT64);
 static Submit originalSubmit=nullptr;static Fence originalSignal=nullptr,originalWait=nullptr;
 static void STDMETHODCALLTYPE submit(ID3D12CommandQueue *q,UINT count,ID3D12CommandList *const*lists){
-    const bool own=active&&(uintptr_t)__builtin_return_address(0)-(uintptr_t)g_base==0x50a06b;
+    const bool own=active&&(uintptr_t)__builtin_return_address(0)-(uintptr_t)g_base==GV_RVA(0x50a06b);
     const u64 start=own?afwt::us():0;originalSubmit(q,count,lists);if(own)add(Execute,afwt::us()-start);
 }
 static HRESULT STDMETHODCALLTYPE signal(ID3D12CommandQueue *q,ID3D12Fence *f,UINT64 value){
-    const bool own=active&&(uintptr_t)__builtin_return_address(0)-(uintptr_t)g_base==0x50a080;
+    const bool own=active&&(uintptr_t)__builtin_return_address(0)-(uintptr_t)g_base==GV_RVA(0x50a080);
     const u64 start=own?afwt::us():0;const HRESULT result=originalSignal(q,f,value);if(own)add(Signal,afwt::us()-start);return result;
 }
 static HRESULT STDMETHODCALLTYPE wait(ID3D12CommandQueue *q,ID3D12Fence *f,UINT64 value){
-    const bool own=active&&(uintptr_t)__builtin_return_address(0)-(uintptr_t)g_base==0x50a095;
+    const bool own=active&&(uintptr_t)__builtin_return_address(0)-(uintptr_t)g_base==GV_RVA(0x50a095);
     const u64 start=own?afwt::us():0;const HRESULT result=originalWait(q,f,value);if(own)add(Wait,afwt::us()-start);return result;
 }
 // Worker record 3 hands an 80-byte frame packet to NxAppImpl::slot78. Its
@@ -70,7 +70,7 @@ static HRESULT STDMETHODCALLTYPE wait(ID3D12CommandQueue *q,ID3D12Fence *f,UINT6
 using Dispatch=bool (*)(void*,const void*);
 static Dispatch originalDispatch=nullptr;
 static bool dispatchAt(uintptr_t caller,void *self,const void *packet){
-    const bool own=active&&caller==0x50a0dd;
+    const bool own=active&&caller==GV_RVA(0x50a0dd);
     const u64 start=own?afwt::us():0;
     const bool result=originalDispatch(self,packet);
     if(own)add(AppDispatch,afwt::us()-start);
@@ -92,16 +92,16 @@ static void queueHooks(void **targets,void **hooks,void ***originals){
 }
 static bool installed=false,queueAttempted=false;
 static void install(){
-    static const Sig a{"worker Reflex markers",0x470080,"40 55 53 56 57 41 56 48 8D 6C 24 C9 48 81 EC 00 01 00 00"};
-    static const Sig b{"worker FFX post-submit",0x478c60,"48 89 4C 24 08 57 48 83 EC 40 48 8B 44 24 50 0F B6 80 70 01 00 00"};
-    static const Sig c{"native worker submit dispatch",0x50a05e,"48 8B 01 4C 8B 43 08 8B 53 10 FF 50 50"};
+    static const Sig a{"worker Reflex markers",GV_RVA(0x470080),"40 55 53 56 57 41 56 48 8D 6C 24 C9 48 81 EC 00 01 00 00"};
+    static const Sig b{"worker FFX post-submit",GV_RVA(0x478c60),"48 89 4C 24 08 57 48 83 EC 40 48 8B 44 24 50 0F B6 80 70 01 00 00"};
+    static const Sig c{"native worker submit dispatch",GV_RVA(0x50a05e),"48 8B 01 4C 8B 43 08 8B 53 10 FF 50 50"};
     if(!checkSig(a)||!checkSig(b)||!checkSig(c)){logf("WORKER PROBE: signatures refused");return;}
     const auto am=MH_CreateHook(g_base+a.rva,(void*)marker,(void**)&originalMarker);
     const auto bm=MH_CreateHook(g_base+b.rva,(void*)post,(void**)&originalPost);
     installed=am==MH_OK&&bm==MH_OK;
     logf("WORKER PROBE: observer timing hooks marker=%s post=%s",MH_StatusToString(am),MH_StatusToString(bm));
-    static const Sig d{"worker application frame dispatch",0x426120,"0F 10 02 0F 10 4A 10 0F 11 81 D8 09 00 00 0F 10 42 20"};
-    static const Sig e{"worker application dispatch caller",0x50a0d4,"0F 29 44 24 60 41 FF 51 78 48 83 EB 80"};
+    static const Sig d{"worker application frame dispatch",GV_RVA(0x426120),"0F 10 02 0F 10 4A 10 0F 11 81 D8 09 00 00 0F 10 42 20"};
+    static const Sig e{"worker application dispatch caller",GV_RVA(0x50a0d4),"0F 29 44 24 60 41 FF 51 78 48 83 EB 80"};
     if(installed&&checkSig(d)&&checkSig(e)){
         const auto dm=MH_CreateHook(g_base+d.rva,(void*)dispatch,(void**)&originalDispatch);
         logf("WORKER PROBE: application dispatch hook %s",MH_StatusToString(dm));
@@ -114,7 +114,7 @@ static void poll(){
     if(!queueAttempted){
         void **v[3]{};bool ready=true;
         for(int i=0;i<3;++i){void *q=nullptr;
-            if(!gv_safe_copy(&q,g_base+0x1ce01f0+i*8,8)||!q||!gv_safe_copy(&v[i],q,8)||!readable(v[i],0x80)){ready=false;break;}}
+            if(!gv_safe_copy(&q,g_base+GV_RVA(0x1ce01f0)+i*8,8)||!q||!gv_safe_copy(&v[i],q,8)||!readable(v[i],0x80)){ready=false;break;}}
         if(ready){queueAttempted=true;
             if(v[0][10]!=v[1][10]||v[0][10]!=v[2][10]||v[0][14]!=v[1][14]||v[0][14]!=v[2][14]||v[0][15]!=v[1][15]||v[0][15]!=v[2][15]){
                 logf("WORKER PROBE: unequal queue methods; queue timing refused");

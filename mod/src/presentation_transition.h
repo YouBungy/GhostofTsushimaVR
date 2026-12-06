@@ -21,8 +21,8 @@ struct Producer {
     Record value{};
     uint32_t serial=0, armedEpoch=0, armedGen=0, armedOrigin=0;
     uintptr_t armedHero=0;
-    bool armed=false;
-    void clear() { value={};armed=false; }
+    bool armed=false, armedCinematic=false;
+    void clear() { value={};armed=false;armedCinematic=false; }
     void observe(bool enabled,int world,bool blocked,bool cinematic,uintptr_t hero,
                  bool nativePacket,uint32_t packetEpoch,uint32_t gen,uint32_t origin,
                  uint32_t currentEpoch,uint32_t milliHz,uint64_t now) {
@@ -31,10 +31,14 @@ struct Producer {
             gen!=value.gen || origin!=value.origin || hero!=armedHero)) clear();
         if(world==2) {
             if(value.phase) {
-                if(!cinematic) clear();
+                // On a camera cut the actor can leave mode 6 one tick before
+                // the new shot is published. Keep the outgoing shot's bounded
+                // display permission. A fresh pair, load or recenter still wins.
+                if(!cinematic && !armedCinematic) clear();
                 else value.phase=nativeReturn;
             }
             if(nativePacket && packetEpoch==currentEpoch && gen) {
+                if(!value.phase)armedCinematic=cinematic;
                 armed=true;armedHero=hero;armedEpoch=packetEpoch;armedGen=gen;armedOrigin=origin;
             }
         } else if(!value.phase && armed) {

@@ -6,41 +6,68 @@
 'use strict';
 
 // ---------------------------------------------------------------- headsets
-// panel: native pixels per eye (manufacturer / spec pages); hz: refresh rates the headset offers; scheme: its controllers.
+// panel: native pixels per eye (manufacturer / spec pages); lens (optional): the per-eye render size that is 1:1 with the panel
+// at the lens centre - the resolution steps are based on it where known; hz: refresh rates the headset offers; scheme: its controllers.
 window.GOTVR_HEADSETS = {
   quest3:  {name: 'Meta Quest 3', panel: [2064, 2208], hz: [72, 80, 90, 120], scheme: 'touch'},
   quest3s: {name: 'Meta Quest 3S', panel: [1832, 1920], hz: [72, 80, 90, 120], scheme: 'touch'},
+  quest2:  {name: 'Meta Quest 2', panel: [1832, 1920], hz: [72, 80, 90, 120], scheme: 'touch2'},   // 25 Nov (owner): Quest 2 as its own headset and controllers
+  beyond2: {name: 'Bigscreen Beyond 2 / 2e', panel: [2560, 2560], hz: [75, 90], scheme: 'steamvr'},
   index:   {name: 'Valve Index', panel: [1440, 1600], hz: [80, 90, 120, 144], scheme: 'index'},
   frame:   {name: 'Steam Frame', panel: [2160, 2160], hz: [72, 80, 90, 120, 144], scheme: 'frame'},
-  psvr2:   {name: 'PlayStation VR2', panel: [2000, 2040], hz: [90, 120], scheme: 'sense'},
+  // lens: the render size per eye that is 1:1 with the panel at the lens centre (the lens's barrel distortion needs more pixels
+  // there than the panel has). PS VR2: 2804 x 2860 = SteamVR's 68 %, the size PS VR2 owners use as native (25 Nov: Liam picked
+  // "100 % · panel" = 2048, about 28 % under it - the blur he reported).
+  psvr2:   {name: 'PlayStation VR2', panel: [2000, 2040], lens: [2804, 2860], hz: [90, 120], scheme: 'sense'},
   crystal: {name: 'Pimax Crystal / Crystal Light', panel: [2880, 2880], hz: [72, 90, 120], scheme: 'pimax'},
   crystalsuper: {name: 'Pimax Crystal Super', panel: [3840, 3840], hz: [72, 90], scheme: 'pimax'},
   dreamair:{name: 'Pimax Dream Air', panel: [3840, 3552], hz: [72, 90], scheme: 'pimax'},
   other:   {name: 'Other OpenXR headset', panel: null, hz: null, scheme: 'touch'},
 };
-// The supported headsets (owner, 16 Nov): Quest 3 / 3S, Valve Index, Steam Frame, PlayStation VR2, the Pimax Crystal and Dream Air series. Anything else is "Other".
-window.GOTVR_HEADSET_ORDER = ['quest3', 'quest3s', 'index', 'frame', 'psvr2', 'crystal', 'crystalsuper', 'dreamair', 'other'];
+// Display order for the headset selector.
+window.GOTVR_HEADSET_ORDER = ['quest3', 'quest3s', 'quest2', 'beyond2', 'index', 'frame', 'psvr2', 'crystal', 'crystalsuper', 'dreamair', 'other'];
 // A name reported by Windows, the runtime or SteamVR -> headset id.
 window.GOTVR_HEADSET_FROM_NAME = name => {
-  const n = String(name || '').toLowerCase();
+  const n = String(name || '').toLowerCase().replace(/[_-]/g,' ');
+  if (/controller|base station|tracking reference/.test(n)) return '';
+  if (/\bbeyond\s*2e?\b/.test(n)) return 'beyond2';
   if (/quest\s*3\s*s/.test(n)) return 'quest3s';
   if (/quest\s*3/.test(n)) return 'quest3';
+  if (/quest\s*2/.test(n)) return 'quest2';
   if (/dream\s*air/.test(n)) return 'dreamair';
   if (/crystal\s*super/.test(n)) return 'crystalsuper';
   if (/pimax.*crystal|crystal\s*light/.test(n)) return 'crystal';
   if (/steam\s*frame/.test(n)) return 'frame';
   if (/(playstation|ps)\s*vr\s*2|psvr\s*2/.test(n)) return 'psvr2';   // a full product name only: a bare "vr2" matched other peripherals (a Quest 3 read as a PS VR2)
   if (/valve\s*index|index\s*hmd/.test(n)) return 'index';
-  if (/quest|oculus|meta/.test(n)) return 'quest3';
   return '';
+};
+
+// SteamVR supplies the paired controllers independently of the Beyond headset.
+window.GOTVR_BEYOND_SCHEME = (choice,last) => {
+  if(choice==='index' || choice==='vive') return choice;
+  if(!last?.found || window.GOTVR_HEADSET_FROM_NAME(last.system)!=='beyond2') return 'steamvr';
+  const ids=[last.leftProfile,last.rightProfile].filter(p=>p && p!=='(none)').map(p=>{
+    if(p==='/interaction_profiles/valve/index_controller')return 'index';
+    if(p==='/interaction_profiles/htc/vive_controller')return 'vive';
+    if(/^\/interaction_profiles\/(oculus|meta|facebook)\/touch/.test(p))return 'touch';
+    return 'steamvr';
+  });
+  return ids.length && ids.every(id=>id===ids[0]) ? ids[0] : 'steamvr';
 };
 
 // ---------------------------------------------------------------- controller layouts
 // Canonical controls (the mod's Quest-style names): LX lower-left, LY upper-left, LM left menu, RA lower-right, RB upper-right,
 // LT/RT triggers, LG/RG grips, LS/RS sticks, LSC/RSC stick clicks. Each layout says which physical control does that job.
 window.GOTVR_SCHEMES = {
-  touch: {name: 'Meta Touch controllers', labels: {LX: 'X', LY: 'Y', LM: 'Menu (≡)', RA: 'A', RB: 'B', LT: 'Left trigger', RT: 'Right trigger', LG: 'Left grip', RG: 'Right grip', LS: 'Left stick', RS: 'Right stick', LSC: 'Left stick click', RSC: 'Right stick click', RECENTER: 'Hold the Meta button'},
-    note: 'The reference layout: the mod is designed on Quest 3 Touch Plus controllers. Quest 2 Touch controllers are the same.'},
+  steamvr: {name: 'SteamVR controllers', labels: {LX:'Left primary', LY:'Left secondary', LM:'Pause', RA:'Right primary', RB:'Right secondary', LT:'Left trigger', RT:'Right trigger', LG:'Left grip', RG:'Right grip', LS:'Left movement axis', RS:'Right turn axis', LSC:'Left stick or pad click', RSC:'Right stick or pad click', RECENTER:'Recenter in SteamVR, or F11'},
+    note: 'Beyond uses separately paired SteamVR controllers. Choose your paired controllers or play once with them connected. SteamVR supplies their position and rotation through the grip pose and their pointing direction through the aim pose.'},
+  vive: {name: 'HTC Vive wands', labels: {LX:'Left pad centre click', LY:'Left upper menu button', LM:'Left grip + left pad click', RA:'Right pad centre click', RB:'Right upper menu button', LT:'Left trigger', RT:'Right trigger', LG:'Left grip', RG:'Right grip', LS:'Left trackpad', RS:'Right trackpad', LSC:'Left outer pad click', RSC:'Right outer pad click', RECENTER:'Recenter in SteamVR, or F11'},
+    note: 'Slide your thumb across the left pad to move and the right pad to turn. Click the centre for the lower face button, or the outside for a stick click. The Steam button opens the SteamVR dashboard.'},
+  touch: {name: 'Meta Touch Plus controllers', labels: {LX: 'X', LY: 'Y', LM: 'Menu (≡)', RA: 'A', RB: 'B', LT: 'Left trigger', RT: 'Right trigger', LG: 'Left grip', RG: 'Right grip', LS: 'Left stick', RS: 'Right stick', LSC: 'Left stick click', RSC: 'Right stick click', RECENTER: 'Hold the Meta button'},
+    note: 'Quest 3 and Quest 3S ship with Touch Plus controllers. X and Y are on the left, A and B on the right.'},
+  touch2: {name: 'Meta Touch controllers (Quest 2)', labels: {LX: 'X', LY: 'Y', LM: 'Menu (≡)', RA: 'A', RB: 'B', LT: 'Left trigger', RT: 'Right trigger', LG: 'Left grip', RG: 'Right grip', LS: 'Left stick', RS: 'Right stick', LSC: 'Left stick click', RSC: 'Right stick click', RECENTER: 'Hold the Meta button'},
+    note: 'Quest 2 uses ringed Touch controllers with X and Y on the left, A and B on the right and Menu on the left. Hand placement has its own saved Quest 2 calibration.'},
   sense: {name: 'PlayStation VR2 Sense controllers', labels: {LX: '□ Square', LY: '△ Triangle', LM: 'Create', RA: '✕ Cross', RB: '○ Circle', LT: 'L2', RT: 'R2', LG: 'L1', RG: 'R1', LS: 'Left stick', RS: 'Right stick', LSC: 'L3 (left stick click)', RSC: 'R3 (right stick click)', RECENTER: 'Recenter in SteamVR, or F11'},
     note: 'Sense controllers have no OpenXR profile of their own: SteamVR presents them to games as Touch controllers, so Square and Triangle work as X and Y, Cross and Circle as A and B. If a button acts differently, change it in SteamVR → Settings → Controllers → Manage controller bindings → Ghost of Tsushima VR.'},
   index: {name: 'Valve Index controllers', labels: {LX: 'Left A (lower)', LY: 'Left B (upper)', LM: 'Left trackpad (press firmly)', RA: 'A (lower)', RB: 'B (upper)', LT: 'Left trigger', RT: 'Right trigger', LG: 'Left grip (squeeze the handle)', RG: 'Right grip (squeeze the handle)', LS: 'Left stick', RS: 'Right stick', LSC: 'Left stick click', RSC: 'Right stick click', RECENTER: 'Recenter in SteamVR, or F11'},
@@ -57,7 +84,7 @@ window.GOTVR_BUTTON_JOBS = {
   LM: 'Pause menu',
   RA: 'Jump',
   RB: 'Dodge · holding a throwable: next item',
-  LT: 'Focus · standoff when offered · with the bow: Concentration',
+  LT: 'Focus · when Standoff appears, tap with an empty left hand · with the bow: Concentration',
   RT: 'Interact / pick up · with the katana: charge a heavy attack',
   LG: 'Grab: bow (left shoulder), sheath, throwables',
   RG: 'Grab: katana hilt, arrows (right shoulder), throwables',
@@ -80,18 +107,54 @@ window.GOTVR_MODES = {
 // file: an id from the launcher's INI list (gotvr, cheeky, ofxr, ofxr-profile, ofxr-host); section; key.
 // type: select | toggle | text | number. pending: saved for a coming mod build (not read yet). locked(state) -> reason or ''.
 const G = (key, o) => Object.assign({file: 'gotvr', section: 'gotvr', key}, o);
+// Custom width x height per eye: the mod uses it only when both are 512 - 8192 and a resolution other than "Use the game's size" is chosen.
+const customSizeOk = v => +v >= 512 && +v <= 8192;
+const customSizeOn = s => customSizeOk(s.render_width) && customSizeOk(s.render_height) && s.render_size !== '0';
+window.GOTVR_CUSTOM_SIZE = {ok: customSizeOk, on: customSizeOn};   // app.js: the Custom entry of Resolution per eye and its box
+const customSizeNote = s => { const w = +s.render_width || 0, h = +s.render_height || 0;
+  if (!w && !h) return '';
+  if (!customSizeOk(w) || !customSizeOk(h)) return 'Your INI holds a custom size the mod does not use (both width and height must be 512 to 8192). Choose Custom to set it, or any listed size to clear it.';
+  if (s.render_size === '0') return 'Your INI holds a custom size, but "Use the game\'s size" is chosen, so it is not used. Choose Custom to use it.';
+  return `Custom size, used from the next launch: ${w} × ${h} per eye.`; };
 window.GOTVR_SETTINGS = [
+  // Audio
+  G('sound_swing_gain', {id: 'sound_swing_gain', label: 'Light sword swing', category: 'Audio', type: 'range',
+    min: 0, max: 3, step: .01, displayDivisor: .01, unit: '%', fallback: '0.60', restart: true, help: 'Volume of the whoosh when you swing the katana.'}),
+  G('sound_swing_heavy_volume', {id: 'sound_swing_heavy_volume', label: 'Heavy sword swing', category: 'Audio', type: 'range',
+    min: 0, max: 2, step: .01, displayDivisor: .01, unit: '%', fallback: '0.75', restart: true, help: 'Volume of a charged katana swing.'}),
+  G('sword_collision_volume_percent', {id: 'sword_collision_volume_percent', label: 'Sword collisions', category: 'Audio', type: 'range',
+    min: 0, max: 100, step: 1, unit: '%', fallback: '100', restart: true, help: 'Volume of katana impacts against the environment when weapon collisions are enabled.'}),
+  G('sword_draw_sheathe_volume_percent', {id: 'sword_draw_sheathe_volume_percent', label: 'Drawing and sheathing', category: 'Audio', type: 'range',
+    min: 0, max: 100, step: 1, unit: '%', fallback: '100', restart: true, help: 'Volume of the katana moving in and out of its sheath.'}),
   // Picture
   G('render_size', {id: 'render_size', label: 'Resolution per eye', category: 'Picture', type: 'select', dynamicOptions: 'resolution',
-    help: 'Steps follow your headset\'s own panel. The mod renders a square image per eye, sized from the panel\'s larger side. Higher is sharper and costs more GPU time. Windowed mode required.'}),
+    help: 'Steps follow your headset\'s own panel. The listed sizes are a square image per eye, sized from the panel\'s larger side; Custom opens a box for any width and height. Higher is sharper and costs more GPU time. The launcher selects Windowed before VR launch so this resolution can apply; desktop size is kept.',
+    warn: s => customSizeNote(s)}),
   G('vr_aa', {id: 'vr_aa', label: 'Anti-aliasing', category: 'Picture', type: 'select', options: [['DLSS', 'NVIDIA DLSS'], ['FSR', 'AMD FSR 3 · any graphics card'], ['TAA', 'TAA · no upscaling']], help: 'DLSS needs an NVIDIA RTX card. FSR is the game\'s own FSR 3.1 upscaler and runs on every card; GoTVR gives each eye its own FSR history, as it does for DLSS. Applies at next launch.'}),
   G('fsr_quality', {id: 'fsr_quality', label: 'FSR quality', category: 'Picture', type: 'select', fallback: 'quality', options: [['quality', 'Quality'], ['balanced', 'Balanced'], ['performance', 'Performance'], ['ultra_performance', 'Ultra performance'], ['native', 'Native · no upscaling, FSR anti-aliasing'], ['game', 'Use game setting']],
     help: 'Quality keeps detail; Performance renders less. Applies at next launch.', locked: s => s.vr_aa !== 'FSR' ? 'Choose AMD FSR 3 first.' : ''}),
   G('fsr_sharpness', {id: 'fsr_sharpness', label: 'FSR sharpening', category: 'Picture', type: 'number', min: -1, max: 1, step: 0.1, fallback: '-1',
     help: '-1 keeps the game\'s own sharpening. 0 turns FSR\'s sharpening off (thin edges can shimmer less in a headset); up to 1 is stronger.', locked: s => s.vr_aa !== 'FSR' ? 'Choose AMD FSR 3 first.' : ''}),
   G('dlss_quality', {id: 'dlss_quality', label: 'DLSS quality', category: 'Picture', type: 'select', options: [['game', 'Use game setting'], ['quality', 'Quality'], ['balanced', 'Balanced'], ['performance', 'Performance'], ['ultra_performance', 'Ultra performance'], ['dlaa', 'DLAA · native resolution']],
-    help: 'Quality keeps detail; Performance renders less. Save prepares the game for your next launch, including launches through Steam.', locked: s => s.vr_aa !== 'DLSS' ? 'Choose NVIDIA DLSS first.' : ''}),
-  G('render_size_dynamic', {id: 'render_size_dynamic', label: 'Adaptive resolution', category: 'Picture', type: 'toggle', help: 'Let the mod lower the render size under sustained load. The selected resolution is its ceiling.'}),
+      help: 'Quality keeps detail; Performance renders less. Use game setting keeps the saved quality while enabling DLSS. Save prepares your next launch, including launches through Steam.', locked: s => s.vr_aa !== 'DLSS' ? 'Choose NVIDIA DLSS first.' : ''}),
+  {id: 'dlss_sharpness', file: 'game', section: 'Graphics', key: 'UpscaleSharpness', label: 'DLSS sharpness', category: 'Picture',
+    type: 'range', unit: '%', displayDivisor: 10, min: 0, max: 1000, step: 1, restart: true,
+    help: '50% keeps the original DLSS image. Raise it to sharpen edges or lower it for a softer image. Uses the game’s Upscale Sharpness setting.',
+    locked: s => s.vr_aa !== 'DLSS' ? 'Choose NVIDIA DLSS first.' : s.dlss_sharpness === '' ? 'The game has not saved its Upscale Sharpness setting yet.' : ''},
+  // The custom width x height per eye: chosen as "Custom" in Resolution per eye, which opens a box for both (app.js customSizeBox); no rows of their own.
+  G('render_width', {id: 'render_width', hidden: true, label: 'Custom width per eye', category: 'Hidden', type: 'number', min: 0, max: 8192, fallback: '0', help: ''}),
+  G('render_height', {id: 'render_height', hidden: true, label: 'Custom height per eye', category: 'Hidden', type: 'number', min: 0, max: 8192, fallback: '0', help: ''}),
+  G('render_size_dynamic', {id: 'render_size_dynamic', label: 'Adaptive resolution', category: 'Picture', type: 'toggle', help: 'Let the mod lower the render size under sustained load. The selected resolution is its ceiling.',
+    locked: s => customSizeOn(s) ? 'Not used with a custom resolution.' : ''}),
+  G('xr_turbo', {id: 'xr_turbo', group: 'Frame pacing', label: 'Turbo frame pacing', category: 'Picture', type: 'toggle', fallback: '0', restart: true,
+    warn: s => s.xr_even_pacing === '1' ? 'Turbo pauses while Even pacing is on.' : +s.vr_frame_generation > 0 ? 'Turbo pauses while OFXR frame generation is selected.' : '',
+    help: 'Start the next game frame while the headset finishes the previous one. Gains depend on the runtime. For use with frame generation and Even pacing off. Disable the VectorXR or OpenXR Toolkit layer for GoTVRHost to try this option. Applies at next launch.'}),
+  G('xr_even_pacing', {id: 'xr_even_pacing', group: 'Frame pacing', label: 'Even pacing', category: 'Picture', type: 'toggle', fallback: '0',
+    help: 'Off by default. Use it if frames feel uneven. On: the game runs at your headset\'s rate while it can keep up, and at exactly half that rate while it cannot, instead of an uneven rate in between. Turn on your headset\'s motion smoothing with it. Not used with frame generation. Applies at next launch.'}),
+  G('pair_late_warp', {id: 'pair_late_warp', group: 'Frame pacing', label: 'Late warp', category: 'Picture', type: 'toggle', fallback: '0', restart: true,
+    source: 'mod/src/host.cpp / pair_late_warp',
+    help: 'Updates both eyes for your latest head position. On in new profiles. If movement stutters, turn this off and restart the game.',
+    warn: s => s.mode === 'afw' || (s.mode === 'custom' && s.vr_afw === '1') ? 'AFW uses its own reprojection.' : sameFrame(s) && +s.vr_frame_generation > 0 ? 'Inactive while OFXR generates frames.' : ''}),
   G('cutscene_bars_scale', {id: 'cutscene_bars_scale', label: 'Letterbox bar multiplier', category: 'Picture', type: 'number', unit: '×', min: 1, max: 4, step: 0.1, fallback: '1.5', source: 'mod/src/gotvr.cpp / camlb', restart: true,
     help: 'Size of the game’s cutscene bars. 1× is the original size; 1.5× is the default. Applies at next launch.'}),
   G('foveated_rendering', {id: 'foveated_rendering', label: 'Fixed foveated shading', category: 'Picture', type: 'select', options: [['0', 'Off'], ['1', 'Light'], ['2', 'Medium'], ['3', 'Strong']], help: 'Shades less near the edges of each eye. Separate from Cheeky foveated DLSS.'}),
@@ -108,6 +171,14 @@ window.GOTVR_SETTINGS = [
     locked: s => !s.$ofxr ? 'OFXR is not installed (Updates page).' : !sameFrame(s) ? SAME_FRAME_ONLY : s.vr_frame_generation === '3' ? 'FidelityFX interpolation uses 2×.' : ''},
   G('foveated_dlss', {id: 'foveated_dlss', group: 'Foveated DLSS (Cheeky)', label: 'Cheeky foveated DLSS', category: 'Picture', type: 'toggle', help: 'Full DLSS where you look, lighter processing at the edges.',
     locked: s => !s.$cheeky ? 'Cheeky is not installed (Updates page).' : s.vr_aa !== 'DLSS' ? 'Needs NVIDIA DLSS.' : ''}),
+  G('foveated_dlss_auto_motion', {id: 'foveated_dlss_auto_motion', group: 'Foveated DLSS (Cheeky)', label: 'Automatic center motion correction', category: 'Picture', type: 'toggle', fallback: '1', restart: true,
+    help: 'Corrects motion in the sharp center for compatible DLSS preset K views with the updated GoTVR Cheeky patch. Turn this and the manual override off to use the original behavior.',
+    locked: s => !s.$cheeky ? 'Cheeky is not installed.' : '',
+    warn: s => s.foveated_dlss !== '1' || s.vr_aa !== 'DLSS' ? 'Applies when Cheeky foveated DLSS is active.' : ''}),
+  {id: 'cheeky_center_motion', group: 'Foveated DLSS (Cheeky)', file: 'cheeky', section: 'CheekyFoveatedDLSS', key: 'FixMotionBlur', label: 'Always request center correction', category: 'Picture', type: 'toggle', fallback: '0', restart: true,
+    help: 'Turn on if the center of the view bends or smears when you move. Uses a separate motion image for the center. Costs a little GPU time and works without neural rendering.',
+    locked: s => !s.$cheeky ? 'Cheeky is not installed.' : '',
+    warn: s => s.foveated_dlss !== '1' || s.vr_aa !== 'DLSS' ? 'Applies when Cheeky foveated DLSS is active.' : ''},
   {id: 'cheeky_width', group: 'Foveated DLSS (Cheeky)', file: 'cheeky', section: 'CheekyFoveatedDLSS', key: 'Width', label: 'Fovea width', category: 'Picture', type: 'select', options: [['0.35', '35%'], ['0.45', '45%'], ['0.55', '55% · Cheeky default'], ['0.65', '65%'], ['0.75', '75%']],
     help: 'Share of the image width at full DLSS. Smaller is faster; the edge is easier to notice.', locked: s => !s.$cheeky ? 'Cheeky is not installed.' : ''},
   {id: 'cheeky_height', group: 'Foveated DLSS (Cheeky)', file: 'cheeky', section: 'CheekyFoveatedDLSS', key: 'Height', label: 'Fovea height', category: 'Picture', type: 'select', options: [['0.35', '35%'], ['0.45', '45% · Cheeky default'], ['0.55', '55%'], ['0.65', '65%'], ['0.75', '75%']],
@@ -117,11 +188,14 @@ window.GOTVR_SETTINGS = [
   // Comfort
   G('fx_vignette', {id: 'fx_vignette', label: 'Combat vignette', category: 'Comfort', type: 'toggle', help: 'The mod\'s combat edge effects (damage, block and parry flashes).'}),
   G('fx_low_health', {id: 'fx_low_health', label: 'Low-health warning', category: 'Comfort', type: 'toggle', help: 'The heartbeat vignette at low health.'}),
+  // Combat
+  G('vr_combat_difficulty', {id: 'vr_combat_difficulty', label: 'VR combat difficulty (timing only)', category: 'Combat', type: 'select', fallback: 'default', restart: true,
+    options: [['default', 'Default'], ['easy', 'Easy'], ['hard', 'Hard']],
+    help: 'Default uses your current combat timings. Easy extends block and parry windows by 25% and requires 5 degrees less blade crossing. Hard shortens the windows by 20% and requires 5 degrees more. Applies at next launch.'}),
   // VRIK / World
   G('fp_hat_visible', {id: 'fp_hat_visible', group: 'Body', label: 'Show equipped hat', category: 'VRIK / World', type: 'toggle', fallback: '0', help: 'Show your equipped hat in first person while keeping Jin’s face hidden. Restart the game after changing this setting.'}),
   G('fp_hat_offset_y_cm', {id: 'fp_hat_offset_y_cm', group: 'Body', label: 'Hat height adjustment', category: 'VRIK / World', type: 'number', min: -50, max: 50, step: 0.5, unit: 'cm', fallback: '0', help: 'Raise or lower the visible hat. Positive values raise it. Requires Show equipped hat; restart after changing this setting.'}),
-  G('hand_collisions', {id: 'hand_collisions', group: 'Body', label: 'Hand collisions', category: 'VRIK / World', type: 'toggle', fallback: '0', help: 'Stop empty hands or sword-holding hands at solid surfaces, with vibration based on impact strength. Inactive while holding a bow or throwable. Enemy weapons remain unaffected. Restart required.'}),
-  G('weapon_collisions', {id: 'weapon_collisions', group: 'Body', label: 'Sword collisions', category: 'VRIK / World', type: 'toggle', fallback: '0', help: 'Stop the katana or training sword against the world and Jin’s body, with impact vibration. Swords still pass through living targets and enemy weapons. Restart required.'}),
+  G('environment_collisions', {id: 'environment_collisions', group: 'Body', label: 'Hand and sword collisions', category: 'VRIK / World', type: 'toggle', fallback: '1', help: 'Stop your hands and sword at solid surfaces and Jin’s body. Contact produces vibration and sound. Restart the game after changing this setting.'}),
   G('fp_hand_side_cm', {id: 'fp_hand_side_cm', group: 'Hands (unarmed)', label: 'Hand position · side', unit: 'cm', category: 'VRIK / World', type: 'number', min: -15, max: 15, step: 0.5, calibration: true, help: 'Where Jin\'s hand sits on your controller, left / right.'}),
   G('fp_hand_up_cm', {id: 'fp_hand_up_cm', group: 'Hands (unarmed)', label: 'Hand position · up', unit: 'cm', category: 'VRIK / World', type: 'number', min: -15, max: 15, step: 0.5, calibration: true, help: 'Up / down.'}),
   G('fp_hand_back_cm', {id: 'fp_hand_back_cm', group: 'Hands (unarmed)', label: 'Hand position · back', unit: 'cm', category: 'VRIK / World', type: 'number', min: -15, max: 15, step: 0.5, calibration: true, help: 'Back toward your wrist / forward.'}),
@@ -137,7 +211,7 @@ window.GOTVR_SETTINGS = [
   G('fp_roll_drop_scale', {id: 'fp_roll_drop_scale', group: 'Camera comfort', label: 'Roll camera drop', category: 'VRIK / World', type: 'number', min: 0, max: 1, step: 0.01, fallback: '0.33333333', help: 'Fraction of the native roll height drop.'}),
   G('fp_roll_body', {id: 'fp_roll_body', group: 'Camera comfort', label: 'Keep normal body during rolls', category: 'VRIK / World', type: 'toggle', fallback: '1', help: 'Keep the normal drawn body pose during confirmed rolls and recovery.'}),
   G('fp_roll_body_camera_follow', {id: 'fp_roll_body_camera_follow', group: 'Camera comfort', label: 'Align roll body with camera', category: 'VRIK / World', type: 'toggle', fallback: '1', help: 'Keep shoulders aligned with the reduced camera drop while retaining planted feet.'}),
-  G('horse_view_follow', {id: 'horse_view_follow', group: 'Horse', label: 'Turn the view with the horse', category: 'VRIK / World', type: 'toggle', fallback: '1', help: 'On: while you ride unarmed, your view turns to follow the horse once it faces far enough away from where you look. Off: the view never turns by itself on a horse; turn with the stick or your body.'}),
+  G('horse_view_follow', {id: 'horse_view_follow', group: 'Horse', label: 'Turn the view with the horse', category: 'VRIK / World', type: 'toggle', fallback: '0', help: 'On: while you ride unarmed, your view turns to follow the horse once it faces far enough away from where you look. Off: the view never turns by itself on a horse; turn with the stick or your body.'}),
   G('horse_view_follow_keep_look', {id: 'horse_view_follow_keep_look', group: 'Horse', label: 'Keep my look while the horse turns', category: 'VRIK / World', type: 'toggle', fallback: '1', help: 'On: when the view follows the horse it turns by exactly what the horse turned, so your look keeps its angle to the horse and looking around never turns the view. Off: the view never turns your head past the horse\'s forward, and what is left is turned when you look back.', locked: s => s.horse_view_follow === '0' ? 'Turn on "Turn the view with the horse" first.' : ''}),
   G('horse_view_follow_deg', {id: 'horse_view_follow_deg', group: 'Horse', label: 'Horse turn angle', unit: '°', category: 'VRIK / World', type: 'number', min: 5, max: 170, step: 5, fallback: '40', help: 'How far the horse must face away from your view before the view starts to follow it. 40 is the default; a larger angle lets you look around more before the view turns.', locked: s => s.horse_view_follow === '0' ? 'Turn on "Turn the view with the horse" first.' : ''}),
   // Preserve existing profiles without offering the legacy stance switch in the launcher.
@@ -145,6 +219,7 @@ window.GOTVR_SETTINGS = [
   // Hand placement per headset (kept by the launcher; never shown as rows): which headset the live fp_hand_* values belong to, and each headset's own six
   // values "pitch yaw roll back up side". See syncHandSet in app.js.
   G('fp_hand_headset', {id: 'fp_hand_headset', hidden: true, label: 'Hand values belong to', category: 'Hidden', type: 'text', fallback: '', help: ''}),
+  ...['index','vive','touch'].map(c => G('fp_hand_set_beyond2_'+c, {id:'fp_hand_set_beyond2_'+c, hidden:true, label:'Beyond hand placement ('+c+')', category:'Hidden', type:'text', fallback:'', help:''})),
   ...Object.keys(window.GOTVR_HEADSETS).map(h => G('fp_hand_set_' + h, {id: 'fp_hand_set_' + h, hidden: true, label: 'Hand values · ' + window.GOTVR_HEADSETS[h].name, category: 'Hidden', type: 'text', fallback: '', help: ''})),
   // Controls · turning, moving and the sticks ([controls] in gotvr.ini)
   G('turn', {id: 'turn', section: 'controls', group: 'Turning and moving', label: 'Turning', category: 'Controls', type: 'select', options: [['snap', 'Snap turn'], ['smooth', 'Smooth turn']], fallback: 'snap',
@@ -163,6 +238,11 @@ window.GOTVR_SETTINGS = [
     help: 'How far a stick must move before it counts. Raise it if Jin walks or turns by himself (a drifting stick).'}),
   G('rumble_strength', {id: 'rumble_strength', section: 'controls', group: 'Turning and moving', label: 'Vibration strength', category: 'Controls', type: 'number', min: 0, max: 1, step: 0.1, fallback: '1',
     help: 'The controllers\' vibration. 0 = off.'}),
+  G('rumble_multiplier', {id: 'rumble_multiplier', section: 'controls', group: 'Turning and moving', label: 'Vibration multiplier', category: 'Controls', type: 'number', unit: '%', min: 0, max: 300, step: 10, fallback: '100',
+    help: '100 % by default: every vibration as it is now. 200 % doubles each one, 50 % halves it, 0 turns them off. A controller\'s full strength stays the limit. Applies at next launch.'}),
+  G('ride_direction', {id: 'ride_direction', section: 'controls', group: 'Turning and moving', label: 'Riding direction', category: 'Controls', type: 'select', fallback: 'controller',
+    options: [['walk', 'Same as walking'], ['head', 'Head · forward is where you look'], ['controller', 'Controller · forward is where the left controller points']],
+    help: 'Which way pushing the left stick forward steers the horse. Same as walking: the Walking direction above. Controller: where your left controller points, so you can look around while riding straight on.'}),
   // Controls
   G('menu_gesture', {id: 'menu_gesture', section: 'controls', group: 'Pause menu', label: 'Pause menu by button hold', category: 'Controls', type: 'toggle', fallback: '0',
     help: 'Off by default. On: with nothing in your hands, hold the left trigger and the left upper button (Quest Y; Index left B; Steam Frame D-pad up; Pimax Y) together for two seconds to open the pause menu. The menu button keeps working either way.'}),
@@ -176,16 +256,15 @@ window.GOTVR_SETTINGS = [
   G('xr_display_hz', {id: 'xr_display_hz', label: 'Headset refresh rate', category: 'System', type: 'select', dynamicOptions: 'refresh', help: 'The rates your headset offers. The runtime confirms it at start.'}),
   // Graphics · the game's own graphics settings (its registry values under HKCU\...\Ghost of Tsushima DIRECTOR'S CUT\Graphics).
   // Names, values and option lists are the game's own (v1053.9 exe: settings table, menu option lists, presets). The launcher shows
-  // your current values and writes only what you change; the locked ones are shown and never written.
+  // current values and explicit edits; mandatory compatibility values are prepared at VR launch.
   ...(() => {
     const L = (...n) => n.map((l, i) => [String(i), l]);
     const q4 = L('Low', 'Medium', 'High', 'Very High'), q5u = L('Low', 'Medium', 'High', 'Very High', 'Ultra');
     const onoff = [['0', 'Off'], ['1', 'On']];
     const g = (key, label, group, options, help, extra = {}) => ({id: 'g_' + key, file: 'game', section: 'Graphics', key, label, category: 'Graphics', group, type: 'select', options, help, ...extra});
     const t = (key, label, group, help, extra = {}) => g(key, label, group, onoff, help, {type: 'toggle', ...extra});
-    // needs Off for VR: shown with your value, never written; turn it off in the game's own menu if it is on
-    const off = what => s => s['g_' + what] === undefined || s['g_' + what] === '' ? 'Not in your game settings yet. VR needs it Off. Locked.' : (+s['g_' + what] === 0 ? 'Off, as VR needs. Locked.' : 'On in your game settings. VR needs it Off: turn it off in the game\'s Graphics menu. The launcher does not change it.');
-    const byGotvr = 'Set by GoTVR in VR from Anti-aliasing and DLSS quality (Picture tab). Your own choice here stays saved for flat play. Locked.';
+    const launchOff = what => s => s['g_' + what] === undefined || s['g_' + what] === '' ? 'Not in your saved game settings yet. Kept off when applying VR graphics.' : 'Current saved value shown. Turned off before VR launch with a backup, and kept off when applying in-game graphics changes. Not enforced in Flat play.';
+    const byGotvr = 'Current saved game value. Change Anti-aliasing and quality on the Picture tab; Save updates the game and VR settings together.';
     return [
       g('TextureQuality', 'Texture quality', 'Detail', q4, 'Texture resolution. Very High needs the most video memory.'),
       g('TextureFiltering', 'Texture filtering', 'Detail', L('Trilinear', '2× anisotropic', '4× anisotropic', '8× anisotropic', '16× anisotropic'), 'Sharpness of textures at an angle. Cheap and worth keeping high in VR.'),
@@ -195,25 +274,26 @@ window.GOTVR_SETTINGS = [
       g('ShadowQuality', 'Shadow quality', 'Lighting', q5u, 'Shadow resolution and distance.'),
       // Off is not offered: with screen-space shadows off, Jin's arms show through in first person (BUG-80; the clean state is AO off + SSS on)
       g('ScreenSpaceShadows', 'Screen-space shadows', 'Lighting', [['1', 'Low'], ['2', 'High'], ['3', 'Very High']], 'Small contact shadows. Keep them on in VR: with them off, Jin\'s arms show through in first person.',
-        {warn: s => s.g_ScreenSpaceShadows === '0' ? 'Off in your game settings. VR needs it on: with it off, Jin\'s arms show through in first person. Pick Low, High or Very High.' : ''}),
+        {warn: s => s.g_ScreenSpaceShadows === '0' ? 'Off in your game settings. VR needs it on: the launcher will select Low before VR launch. You can choose High or Very High here.' : ''}),
       g('VolumetricFogQuality', 'Volumetric fog', 'Lighting', q5u, 'Fog and light shafts.'),
       g('ParticleLighting', 'Particle lighting', 'Lighting', q4, 'Lighting on smoke, embers and leaves.'),
       t('WaterCaustics', 'Water caustics', 'Effects', 'Light patterns under water.'),
       t('Bloom', 'Bloom', 'Effects', 'Glow around bright light.'),
-      g('VSync', 'VSync', 'Performance', L('Off', 'On', 'Half refresh rate', 'One-third refresh rate', 'Quarter refresh rate'), 'The game\'s monitor sync.'),
+      g('VSync', 'VSync', 'Performance', L('Off', 'On', 'Half refresh rate', 'One-third refresh rate', 'Quarter refresh rate'), 'Monitor sync. Forced off during VR so the desktop cannot limit the headset. Adjustable in Flat play.',
+        {locked: s => s.play_mode === 'flat' ? '' : 'Current saved value shown. Turned off before VR launch and when applying VR graphics. Headset timing stays active.'}),
       g('ReflexMode', 'NVIDIA Reflex', 'Performance', L('Off', 'Off with latency markers', 'On', 'On + Boost'), 'Lower input latency on NVIDIA GPUs.'),
       t('AsyncCompute', 'Async compute', 'Performance', 'Runs some GPU work in parallel.'),
       // locked: needs Off for VR, or set by GoTVR
-      g('AmbientOcclusionQuality', 'Ambient occlusion', 'Off for VR · locked', L('Off', 'SSAO Performance', 'SSAO Quality', 'HBAO+', 'XeGTAO'), 'Soft shadowing in corners and creases. In first person it makes Jin\'s arms see-through.', {locked: off('AmbientOcclusionQuality')}),
-      g('ScreenSpaceReflections', 'Screen-space reflections', 'Off for VR · locked', L('Off', 'Low', 'High', 'Very High'), 'Reflections on water and wet surfaces. They trace the screen image, so in first person your hands get reflected and trail over glossy surfaces.', {locked: off('ScreenSpaceReflections')}),
-      g('DOFQuality', 'Depth of field', 'Off for VR · locked', L('Off', 'Very Low', 'Low', 'Medium', 'High', 'Very High'), 'Blurs what the camera is not focused on. In a headset your eyes do the focusing.', {locked: off('DOFQuality')}),
+      g('AmbientOcclusionQuality', 'Ambient occlusion', 'Off for VR · locked', L('Off', 'SSAO Performance', 'SSAO Quality', 'HBAO+', 'XeGTAO'), 'Soft shadowing in corners and creases. In first person it makes Jin\'s arms see-through.', {locked: launchOff('AmbientOcclusionQuality')}),
+      g('ScreenSpaceReflections', 'Screen-space reflections', 'Off for VR · locked', L('Off', 'Low', 'High', 'Very High'), 'Reflections on water and wet surfaces. They trace the screen image, so in first person your hands get reflected and trail over glossy surfaces.', {locked: launchOff('ScreenSpaceReflections')}),
+      g('DOFQuality', 'Depth of field', 'Effects', L('Off', 'Very Low', 'Low', 'Medium', 'High', 'Very High'), 'Blurs what the game camera is not focused on. Choose the quality you prefer; GoTVR keeps your choice.'),
       g('MotionBlurScale', 'Motion blur', 'Off for VR · locked', [], 'Smears the image when the camera moves.', {type: 'display', display: 'percent',
-        locked: () => 'GoTVR holds motion blur at 0 while in VR (motion_blur_off) and puts your value back when the game closes. Locked.'}),
-      g('FilmGrainStrength', 'Film grain', 'Off for VR · locked', [], 'A noise overlay on the image.', {type: 'display', display: 'percent', locked: off('FilmGrainStrength')}),
-      t('Vignette', 'Vignette', 'Off for VR · locked', 'Darkens the edges of the image.', {locked: off('Vignette')}),
-      t('LensFlares', 'Lens flares', 'Off for VR · locked', 'Camera-lens flares from bright lights.', {locked: off('LensFlares')}),
-      t('ScreenEffects', 'Screen effects', 'Off for VR · locked', 'Full-screen effects drawn over the image.', {locked: off('ScreenEffects')}),
-      g('FrameGen', 'Frame generation (game)', 'Off for VR · locked', L('Off', 'FSR frame generation', 'DLSS frame generation'), 'The game\'s own frame generation. In VR use OFXR (Picture tab) instead.', {locked: off('FrameGen')}),
+        locked: launchOff('MotionBlurScale')}),
+      g('FilmGrainStrength', 'Film grain', 'Off for VR · locked', [], 'A noise overlay on the image.', {type: 'display', display: 'percent', locked: launchOff('FilmGrainStrength')}),
+      t('Vignette', 'Vignette', 'Off for VR · locked', 'Darkens the edges of the image.', {locked: launchOff('Vignette')}),
+      t('LensFlares', 'Lens flares', 'Off for VR · locked', 'Camera-lens flares from bright lights.', {locked: launchOff('LensFlares')}),
+      t('ScreenEffects', 'Screen effects', 'Off for VR · locked', 'Full-screen effects drawn over the image.', {locked: launchOff('ScreenEffects')}),
+      g('FrameGen', 'Frame generation (game)', 'Off for VR · locked', L('Off', 'FSR frame generation', 'DLSS frame generation'), 'The game\'s own frame generation. In VR use OFXR (Picture tab) instead.', {locked: launchOff('FrameGen')}),
       g('AA', 'Anti-aliasing (game)', 'Set by GoTVR · locked', L('Off', 'SMAA', 'SMAA T2x', 'TAA', 'DLAA', 'FSR', 'XeAA'), 'The game\'s anti-aliasing choice.', {locked: () => byGotvr}),
       g('UpscaleMethod', 'Upscaling (game)', 'Set by GoTVR · locked', L('Off', 'DLSS', 'FSR', 'XeSS'), 'The game\'s upscaler choice.', {locked: () => byGotvr}),
       g('UpscaleQuality', 'Upscaling quality (game)', 'Set by GoTVR · locked', L('Ultra Performance', 'Performance', 'Balanced', 'Quality', 'Ultra Quality', 'Ultra Quality Plus'), 'The game\'s upscaler quality.', {locked: () => byGotvr}),
@@ -233,13 +313,17 @@ window.GOTVR_SETTINGS = [
 // 28 degrees above the Quest value. These are STARTING values for a headset that has none of its own yet - not verified on the hardware; each headset's
 // values are then kept separately (changed only by you: F1-F3 position / F4-F6 rotation, or these rows).
 window.GOTVR_HAND_KEYS = ['fp_hand_pitch_deg', 'fp_hand_yaw_deg', 'fp_hand_roll_deg', 'fp_hand_back_cm', 'fp_hand_up_cm', 'fp_hand_side_cm'];
-window.GOTVR_HAND_DELTA = {touch: [0, 0, 0, 0, 0, 0], sense: [0, 0, 0, 0, 0, 0], frame: [0, 0, 0, 0, 0, 0], index: [28, 0, 0, 0, 0, 0], pimax: [28, 0, 0, 0, 0, 0]};
-window.GOTVR_CATEGORIES = ['Picture', 'Graphics', 'Comfort', 'VRIK / World', 'Controls', 'System', 'Recordings'];
+// touch2 (Quest 2 / 3S Touch): Quest 3 Touch Plus's grip axis points about 10 - 15 degrees outward from the hand where the older Touch points along it
+// (Meta community reports: "around 10 degrees right on the right controller, left on the left"; a -15 degree correction made Quest 3 feel like Quest 2).
+// The owner's Quest 3 calibration holds fp_hand_yaw_deg 10 for exactly that (mirrored per hand, grip_relative.h), so Touch starts with yaw 10 lower.
+window.GOTVR_HAND_DELTA = {touch: [0, 0, 0, 0, 0, 0], touch2: [0, -10, 0, 0, 0, 0], sense: [0, 0, 0, 0, 0, 0], frame: [0, 0, 0, 0, 0, 0], index: [28, 0, 0, 0, 0, 0], pimax: [28, 0, 0, 0, 0, 0]};
+window.GOTVR_CATEGORIES = ['Picture', 'Graphics', 'Comfort', 'Combat', 'VRIK / World', 'Audio', 'Controls', 'System', 'Recordings'];
 
 // ---------------------------------------------------------------- the controls guide
 // {X} placeholders are canonical controls, shown with the selected headset's own button names.
 window.GOTVR_CONTROLS = [
   {id: 'basics', title: 'Getting started', intro: 'Movement follows where your headset looks. The face buttons keep the game\'s own jobs.', items: [
+    ['VR tutorial', 'At the main menu, hold the button shown in your headset for one second (Y on Quest) to enter the practice room.'],
     ['Move', 'Push {LS}. Movement goes where you look.'],
     ['Sprint', 'Click {LSC} while moving.'],
     ['Turn', 'Flick {RS} left or right to snap turn.'],
@@ -252,6 +336,12 @@ window.GOTVR_CONTROLS = [
     ['Pause menu by button hold', 'With nothing in your hands, hold {LT} and {LY} together for two seconds. Turn it on under Settings › Controls.'],
     ['Recenter your view', '{RECENTER}. F11 on the keyboard also works.'],
   ]},
+  {id: 'third-person', title: 'Third-person gamepad controls', items: [
+    ['Switch camera', 'In gameplay, hold both controllers beside your headset and squeeze both triggers for three seconds. Both hands pulse each second. Release both triggers before using the same gesture to return.'],
+    ['Move and orbit', 'Move with {LS}. Push {RS} left or right to orbit Jin. Look around by turning your head. A connected gamepad works with the same camera.'],
+    ['Gamepad buttons', 'Use the four face buttons for X, Y, A and B. The grips act as LB and RB. The triggers and stick clicks keep their gamepad functions. Steam Frame also uses its physical D-pad, face buttons, View and Menu.'],
+    ['D-pad and menus', 'On Touch-style controllers, tap {LM} for Start. Hold it and tilt {LS} for the D-pad, or hold it and press {LX} for View. On Vive wands and Windows Mixed Reality, use left grip plus left stick or pad click for the menu modifier. On Vive, click the center of a pad for X or A.'],
+  ]},
   {id: 'items', title: 'Healing, items and gestures', items: [
     ['Heal', 'Tap {LX}.'],
     ['Item wheel', 'Hold {LX}, choose with {RS}, let go to confirm: Photo mode, Call horse, Play flute.'],
@@ -261,15 +351,17 @@ window.GOTVR_CONTROLS = [
   ]},
   {id: 'katana', title: 'Katana and defense', intro: 'The katana rides in its sheath on your left hip. The blade only cuts when you really swing it.', items: [
     ['Draw', 'Reach across to the hilt at your left hip with your right hand, hold {RG} and pull. A light rumble while it slides out. Your left hand can steady the sheath with {LG}.'],
+    ['Carry the sheath', 'As adult Jin, hold {LG} on the sheath at your left hip and double-tap {LT}. Keep {LG} held to carry it. Take the hilt with {RG} and draw from its new position. The same trigger combinations still activate unlocked mythical moves. Let go of {LG} to return the sheath to your belt.'],
+    ['Shake the sword loose', 'With the sword seated and your right hand free, tip the sheath opening downward and give it a quick up-and-down bump. Squeeze {RG} around the loose hilt to catch it.'],
     ['Attack', 'Swing. Speed and follow-through count; the first centimetres above the guard do not cut.'],
     ['Heavy attack', 'With the katana out, hold {RT} and keep your hands still a moment to charge, then swing.'],
     ['Lunge', 'Swing at an enemy a few metres away and Jin steps in to meet them.'],
     ['Block', 'Hold the blade across the path of the enemy\'s strike.'],
-    ['Parry · perfect parry', 'Meet the strike with your blade as it begins. Timed with the enemy\'s attack flash it becomes a perfect parry.'],
+    ['Parry · perfect parry', 'Move your sword across the incoming blade at an angle. Meet it just before impact to parry, or at the last instant for a perfect parry. Parallel blades slide past.'],
     ['Sheathe', 'Bring the tip to the sheath mouth at your left hip, line it up and push it home. A light buzz while it slides, a heavier one when it seats. Let go part-way and it slides home.'],
   ]},
   {id: 'mythic', title: 'Mythic moves, standoffs and stances', intro: 'Each move appears only once you have unlocked it in the game.', items: [
-    ['Standoff', 'When the game offers a standoff, pull {LT}. Jin sheathes; rest your right hand on the hilt holding {RG} and draw the instant the enemy attacks.'],
+    ['Standoff', 'When the Standoff prompt appears, tap {LT} with your empty left hand. Hold the hilt at your left hip with {RG} and draw as the enemy attacks.'],
     ['Heavenly Strike', 'Once unlocked: with the katana sheathed, hold {RT} as you draw. Jin dashes to the enemy you face with an unblockable strike. Costs 1 resolve.'],
     ['Dance of Wrath', 'Once unlocked: with the katana sheathed, hold {LT} and {RT} together as you draw. Jin strikes the first enemy; each new swing dashes to the next, up to three. Costs 3 resolve.'],
     ['Ghost Stance', 'When the game\'s meter is full: click {LSC} and {RSC} together. Every katana blow kills, and the katana stays in your hand until it ends.'],

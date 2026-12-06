@@ -22,6 +22,7 @@ const fixtures = {
   const b = await chromium.launch();
   const pg = await b.newPage({viewport: {width: 1366, height: 900}});
   const errors = []; pg.on('pageerror', e => errors.push(e.message));
+  await pg.addInitScript(()=>{addEventListener('DOMContentLoaded',()=>{const g=document.getElementById('guide');if(g)g.showModal=()=>{};});});   // the first-start walkthrough has its own test (guide_walkthrough.cjs); here it must not cover the page
   await pg.addInitScript(([fx, gotvr, cheeky]) => {
     const L = []; window.__calls = [];
     const send = d => setTimeout(() => L.forEach(fn => fn({data: d})), 20);

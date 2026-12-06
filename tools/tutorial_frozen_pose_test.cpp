@@ -7,6 +7,7 @@
 #include "tutorial_frozen_pose.h"
 #include "prologue_target_blade.h"
 #include "katana_gadget.h"
+#include "fingers.h"
 namespace sword{enum State{S_SHEATHED,S_DRAWING,S_DRAWN,S_SHEATHING};}
 using u8=uint8_t;using u32=uint32_t;using u64=uint64_t;
 struct SRWLOCK{bool held=false;};
@@ -19,9 +20,12 @@ static unsigned thread=1;
 static unsigned GetCurrentThreadId(){return thread;}
 static bool readable(const void *p,size_t){return p!=nullptr;}
 static bool copyFault=false;static int gv_safe_copy(void*d,const void*s,size_t n){if(copyFault||!d||!s)return 0;std::memcpy(d,s,n);return 1;}
+namespace vrin { static bool manual=false; static bool manualThird(){return manual;} }
+namespace swd {static void drainCosmeticBladeGesture(){}}
 static bool g_playFlat=false;
-static struct{int xr=4;}g_cfg;
+static struct{int xr=4;float unitsPerM=100.f;}g_cfg;
 static std::atomic<bool>g_flatRender{false};
+static std::atomic<bool>g_cineCur{},g_gameCamView{},g_mythStandoff{};
 static std::atomic<int>g_freezeNow{0},g_zPhase{0};
 static std::atomic<unsigned>t_tick{1},g_renderEpoch{10};
 static std::atomic<u64>g_simTicks{1};
@@ -38,6 +42,18 @@ static const char*MH_StatusToString(int){return "ok";}
 namespace prologue_targeting_game{static u64 active=1;static u64 generation(){return active;}}
 namespace headwear{static unsigned posts=0;static void after(uintptr_t,const float*,u64,u32){++posts;}}
 namespace fp {
+static std::atomic<u64>maskUntil{};
+// This fixture supplies a single slot-7 blade. No slot-41 cosmetic transform
+// exists in this rig; leave that optional native dependency unavailable.
+namespace hlock{
+static bool finite(const fing::Aff &a){
+    for(float v:a.R)if(!std::isfinite(v))return false;
+    for(float v:a.t)if(!std::isfinite(v))return false;
+    return true;
+}
+static bool parentOf(const u8*,fing::Aff&){return false;}
+static bool localFits(const fing::Aff&,const float*,const float*,const float*,int,float){return false;}
+}
 static constexpr unsigned JOINT_CAP=700;
 alignas(16) static u8 actor[0x600]{},binding[0x80]{};
 alignas(16) static float poses[2][655*16]{},worlds[656*16]{};
@@ -59,7 +75,7 @@ static bool hideValid=true;
 static bool hideSnapshot(HidePub&o){o={actor,0,1};return hideValid;}
 struct ArmPub{struct{int ok=1;}ref;int64_t sourceTime=100;unsigned sourceGripMask=3;int ok[2]{1,1};};
 static ArmPub apub[2];static SRWLOCK apubLock;static std::atomic<int>apubIdx{0};
-struct SwordPub{avatar_rig::Owner owner;int state=sword::S_DRAWN;int gameBlade=637;};
+struct SwordPub{avatar_rig::Owner owner;int state=sword::S_DRAWN;int gameBlade=637;bool carrySheath=false,onHilt=false,looseBlade=false;u64 floorReturn=0;};
 static std::atomic<int>homeOk{1},parState{1},hideGameBlade{0},gameDrawn{0};
 static katana_gadget::Shared katanaShared;
 static int swordState=sword::S_DRAWN;
@@ -86,6 +102,7 @@ static void plain(float*p,float x){
     p[16+12]=x;
 }
 static void reset(){
+    vrin::manual=false;
     using namespace frozen_render_pose;
     cache.reset();lock.held=false;entering=false;original=native;loggedGeneration=0;logs=0;
     trackingProducer=0;trackingEpoch=0;trackingTime=0;
@@ -113,6 +130,8 @@ static void call(){frozen_render_pose::registered((u8*)0x100,binding,(u8*)0x200,
     assert(g_animPose==nullptr&&g_animCnt==0);}
 }
 int main(){using namespace fp;using namespace fp::frozen_render_pose;
+    reset();captureBoth();trackingPublished(10,100);next();vrin::manual=true;
+    tickStart();call();assert(solves==0 && calls==1);
     reset();captureBoth();trackingPublished(10,100);call();assert(solves==0&&calls==1); // native producer wins
     next();call();assert(solves==1&&poses[0][28]==14&&poses[1][28]==20&&headwear::posts==1&&logs==1);
     controller=30;call();assert(solves==1&&poses[0][28]==14); // same logical producer
@@ -182,7 +201,7 @@ int main(){using namespace fp;using namespace fp::frozen_render_pose;
         *(u8**)(actor+0x2c8)=gadget;*(u8**)gadget=g_base+katana_gadget::gadgetVtableRva;
         *(u8**)(gadget+0x28)=definition;*(int*)(definition+0x330)=7;
         *(u8**)(gadget+0x38)=actor;*(int*)(gadget+0xf0)=637;gadget[0xf4]=1;gadget[0xe2]=4;
-        *(uintptr_t*)(g_base+katana_gadget::gadgetVtableRva+0x160)=(uintptr_t)g_base+0x592f50;
+        *(uintptr_t*)(g_base+katana_gadget::gadgetVtableRva+0x160)=(uintptr_t)g_base+GV_RVA(0x592f50);
         float *local=(float*)(gadget+0x110);local[3]=1;local[4]=2;local[5]=3;local[6]=4;
         bladeSetLocal=[](u8*entity,const float*position,const float*quaternion){
             assert(!lock.held&&entity==gadget);
@@ -192,6 +211,7 @@ int main(){using namespace fp;using namespace fp::frozen_render_pose;
     };
     auto tick=[](){next();hideFrame=currentFrame+1;tickStart();};
     reset();attach();captureBoth();next();call();assert(attachmentCalls==0);   // the palette path never touches the gadget
+    vrin::manual=true;tickStart();assert(attachmentCalls==0);vrin::manual=false;
     tick();assert(attachmentCalls==1&&bladeLogs>=1);                            // the tick start does, and says so once
     {const unsigned told=bladeLogs;tickStart();assert(attachmentCalls==1);     // once per producer tick
      tick();assert(attachmentCalls==2&&bladeLogs==told);}                       // every tick of the lesson, one line

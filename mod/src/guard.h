@@ -15,10 +15,30 @@
 // guard is up, else a hit. Anything else (no telegraph, stale, another enemy, no plan) = today's behaviour.
 #pragma once
 #include <cstdint>
+#include <cmath>
 #include <initializer_list>
 
 namespace gdg {
 typedef unsigned long long u64;
+// The guard animation can remain active at zero posture. Trust a native
+// guarded strike on this actor and generation, within the existing opening.
+struct GuardMeterHit {
+    const void *enemy=nullptr;
+    uint32_t generation=0;
+    u64 at=0;
+    float maximum=0;
+    bool broken=false;
+
+    static bool validBefore(float maximum,float value) {
+        return std::isfinite(maximum) && std::isfinite(value) && maximum>1.f && value>0.f && value<=maximum;
+    }
+    bool current(const void *who,uint32_t gen,u64 now,int openMs) const {
+        return enemy && enemy==who && gen==generation && now>=at && openMs>0 && now-at<(u64)openMs;
+    }
+    bool depleted(float sameMax,float currentValue) const {
+        return maximum>1.f && sameMax==maximum && currentValue==0.f;
+    }
+};
 enum Mode { M_OFF = 0, M_GAME = 1 };
 enum Verdict { V_TODAY = 0, V_HOLD, V_BLOCK, V_MISS, V_HIT };
 struct Cfg { int mode = M_OFF; float rangeCm = 350.0f, deg = 60.0f, noTelHp = 160.0f; int windowMs = 900, waitMs = 0, pressMs = 60, cooldownMs = 450, postDefMs = 4000, defBusyMs = 800, launchGraceMs = 250; };

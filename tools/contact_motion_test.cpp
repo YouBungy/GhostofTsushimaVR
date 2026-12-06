@@ -26,6 +26,12 @@ int main(){
     assert(capsulePoint({0,0,0},{0,0,1},{1,0,0},{2,0,0},{.2f,0,.5f},transported));
     assert(near(transported,{1.5f,0,-.2f}));
     assert(!capsulePoint({0,0,0},{0,0,1},{0,0,0},{0,0,2},{.2f,0,.5f},transported));
+    // Animated joints change their separation. A point on the forearm follows
+    // the same fraction along it, and one beyond the wrist follows the cap.
+    assert(capsulePoint({0,0,0},{0,0,1},{0,0,0},{0,0,1.1f},{.2f,0,.25f},transported,true));
+    assert(near(transported,{.2f,0,.275f}));
+    assert(capsulePoint({0,0,0},{0,0,1},{0,0,0},{0,0,1.1f},{.2f,0,1.15f},transported,true));
+    assert(near(transported,{.2f,0,1.25f}));
 
     contact_feedback::BatchGate gate;
     contact_feedback::Contact hit{12,{-3,0,0},{-3,0,0},{1,0,0}};
@@ -38,6 +44,6 @@ int main(){
     hit.motionKnown=true;
     assert(!gate.step(1040,1,true,true,&hit,1).milliseconds); // becoming known is not a second collision
     gate.step(1060,1,true,true,nullptr,0);gate.step(1100,1,true,true,nullptr,0);
-    assert(gate.step(1120,1,true,true,&hit,1).milliseconds); // genuinely new contact can rumble
+    assert(gate.step(1150,1,true,true,&hit,1).milliseconds); // genuinely new contact can rumble
     puts("Contact motion: translated and rotating material points, unknown/reset refusal, relative-speed haptics PASS");
 }

@@ -1,4 +1,4 @@
-Cheeky GoTVR companion extension "afw2": AFW and native stereo (not an official upstream release)
+Cheeky GoTVR companion extension "afw3": AFW and native stereo (not an official upstream release)
 
 Base: https://github.com/ClarkCheekyKent/CheekyFoveatedDLSS
 Tag v0.6.3, commit 39bfc96214498e5e21cf861f0eb21f875697b428.
@@ -21,6 +21,15 @@ and failed to load in the game (Windows error126). Do not distribute another
 build until its imports and isolated loader/startup check pass. Set
 CMAKE_SHARED_LINKER_FLAGS=-static as well only for other SHARED targets.
 The existing standalone adapter DLL need not be rebuilt or replaced.
+
+afw3 retains the existing patch filename and ABI V1. Native stereo callers
+may request CHEEKY_HOST_AFW_PACK_CENTER_MOTION (2) together with the native
+bit (1). Bit 2 alone and unknown bits are rejected. Only the matching
+cropped SR evaluation with low-resolution vectors, a nonzero crop origin,
+and center K or an inherited preset without a conflicting game hint uses
+the upstream FixMotionBlur copy automatically. User settings are unchanged.
+host_afw_auto_motion_requests counts policy matches, not GPU completions.
+Use tools/cheeky_motion_scope_test.cpp to check the per-evaluation policy.
 
 afw2 (15 Nov 2026) on top of afw1: CheekyHostAfwV1.reserved is now "flags".
 CHEEKY_HOST_AFW_NATIVE_STEREO (1) marks an evaluation of a host that renders
@@ -88,7 +97,9 @@ Pinned standalone archive SHA-256:
   ac8b031f101e3f4043cf1b8a1a4d2dffb88d9c4ac04f096964343477d69d5752
 Extracted stock runtime SHA-256:
   7333ca613afda6770c0433dbaf54de2c324016714ed585555548536ea762509d
-Timestamp-free static afw2 runtime SHA-256 (the one the launcher installs):
+Timestamp-free static afw3 runtime SHA-256:
+  2a6a84ba82054d49d172b496f81fc47d39e079768ca225d8f1b8b477fe196c22
+Previous timestamp-free static afw2 runtime SHA-256:
   29e3a9e733cde730290d3056bc05fd6fe21e53965cd75e81476ec2c9dcc9d39c
 Earlier afw1 runtime (AFW only, and never foveating - see the NGX note; two clean Release builds, Windows and Linux hosts):
   be8b15fa21f6473b1180adce3ecd7507ff6cf18243a3f5ff24e3465c588f6a60

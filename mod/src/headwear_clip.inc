@@ -10,14 +10,14 @@ static thread_local KeyScope *top=nullptr;
 static std::atomic<u64> applied{0};
 template<class T>static T field(const void *p,size_t off){T v;memcpy(&v,(const u8*)p+off,sizeof v);return v;}
 static bool sceneDepth(const u8 *ctx){
-    if(!ctx||!readable(ctx+0x2a60,8)||field<const u8*>(ctx,0x2a60)!=g_base+0x1edc030||
-       !readable(ctx+0x308,8)||!readable(g_base+0x33761e0,8))return false;
+    if(!ctx||!readable(ctx+0x2a60,8)||field<const u8*>(ctx,0x2a60)!=g_base+GV_RVA(0x1edc030)||
+       !readable(ctx+0x308,8)||!readable(g_base+GV_RVA(0x33761e0),8))return false;
     const auto att=field<const u8*>(ctx,0x308);
     if(!att||!readable(att,0x20))return false;
     const auto rec=field<const u8*>(att,0x18);
     // AA_Velocity 61475E..47B4 reads this exact scene-depth SRV. A viewport
     // size/pass number cannot distinguish a shadow map from the scene depth.
-    const auto frame=field<const u8*>(g_base,0x33761e0);
+    const auto frame=field<const u8*>(g_base,GV_RVA(0x33761e0));
     if(!frame||!readable(frame+0x18,8))return false;
     const auto target=field<const u8*>(frame,0x18);
     if(!target||!readable(target+0x620,4))return false;
@@ -30,6 +30,20 @@ static bool sceneDepth(const u8 *ctx){
     const auto scene=field<const u8*>(handle,0x10);
     return rec&&rec==scene;
 }
+static bool shadowDepth(const u8 *ctx){
+    // The native RenderView starts with its camera pointer. Kind 1 is the
+    // orthographic shadow camera (main perspective is kind 2). Require a
+    // different view AND a depth-only draw; neither a square viewport nor
+    // "not scene depth" alone establishes a shadow pass.
+    if(!ctx||!readable(ctx,0x2a68))return false;
+    const auto view=field<const u8*>(ctx,0x2a60);
+    if(!view||view==g_base+GV_RVA(0x1edc030)||!readable(view,8))return false;
+    const auto camera=field<const u8*>(view,0);
+    if(!camera||!readable(camera+0x660,4)||field<int>(camera,0x660)!=1)return false;
+    for(unsigned i=0;i<8;++i)if(field<uintptr_t>(ctx,0x2c8+i*8))return false;
+    const auto depth=field<const u8*>(ctx,0x308);
+    return depth&&readable(depth,0x20)&&field<uintptr_t>(depth,0x18)!=0;
+}
 static bool owns(void *renderer,void *ctx,void *record){
     // Almost every draw is not our last privately bound hat. Refuse those
     // using the thread-local identity before any memory-protection queries.
@@ -39,7 +53,7 @@ static bool owns(void *renderer,void *ctx,void *record){
     if(!record||!readable(record,0x20)||!ctx||!readable(ctx,0x172))return false;
     const auto hero=fp::heroPtr();fp::HidePub hidden{};
     if(!hero||bound.owner!=(uintptr_t)hero||!fp::hideSnapshot(hidden)||hidden.node!=hero||
-       uint32_t(frameCtr()-fp::hideFrame.load())>2)return false;
+       !hasFirstPersonSample(frameCtr(),g_zPhase.load(),fp::hideFrame.load()))return false;
     const auto binding=field<const u8*>(record,0x10),part=field<const u8*>(record,0x18);
     if((uintptr_t)binding!=bound.binding||(uintptr_t)part!=bound.part||!binding||!part||
        !readable(binding,0x70)||!readable(part,8))return false;
@@ -61,8 +75,8 @@ static void draw(void *renderer,void *ctx,void *record){
 }
 static void install(){
     const u8 signature[]={0x48,0x89,0x5c,0x24,0x20,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57};
-    if(memcmp(g_base+0xaadbd0,signature,sizeof signature)){logf("HATS: owned draw signature mismatch; near clipping remains native");return;}
-    const auto status=MH_CreateHook(g_base+0xaadbd0,(void*)draw,(void**)&originalDraw);
+    if(memcmp(g_base+GV_RVA(0xaadbd0),signature,sizeof signature)){logf("HATS: owned draw signature mismatch; near clipping remains native");return;}
+    const auto status=MH_CreateHook(g_base+GV_RVA(0xaadbd0),(void*)draw,(void**)&originalDraw);
     installed=status==MH_OK;
     logf("HATS: owned scene-depth near-clip scope %s; shadow and instanced draws remain native",MH_StatusToString(status));
 }

@@ -19,6 +19,9 @@ match=re.search(r'(?:    static scripted_fade_target::State scriptedFadeTarget;\
 if not match:
     raise SystemExit('Production scripted fade target/call not found')
 production=match.group()
+publications=re.findall(r'publications\.observe\((?:transition\.request|mountReq|crawlReq),\w+,!manualPadView\);',activity)
+if len(publications)!=3:
+    raise SystemExit('Game-side fade publications missing')
 join=re.search(r'if\((cut==[^\n]+)\)InterlockedExchange\(&S->sceneFadeApplied',activity)
 if not join:
     raise SystemExit('Production shared fade application join not found')
@@ -55,7 +58,10 @@ struct Pipeline {
  scripted_activity::Observation o;
  scene_transition::Game transition;
  scene_transition::Host host;
- u32 pubReq=0,cutSeen=0,hostBlack=0;
+ scene_transition::Requests publications;
+ const u32& pubReq=publications.active;
+ u32 cutSeen=0,mountSeen=0,crawlSeen=0,hostBlack=0;
+ bool manualPadView=false;
  u32 mountReq=0,crawlReq=0,appliedReq=0;
  bool cineCur=false,cineT=false;
  bool current=false;scripted_activity::Kind kind=scripted_activity::None;
@@ -68,7 +74,7 @@ tick=r'''
 '''
 post=r'''
   current=cut;
-  if(transition.request!=cutSeen){cutSeen=transition.request;if(++pubReq==0)++pubReq;}
+  PRODUCTION_PUBLICATIONS
   appliedReq=PRODUCTION_JOIN?pubReq:0;
   host.step(pubReq,appliedReq,now);
  }
@@ -112,15 +118,26 @@ int main(){
  paused.o.valid=false;paused.tick(1020);
  check(paused.current&&paused.pubReq==0,"same live scene retains bounded membership grace during pause");
  context();Pipeline joined;joined.tick(1000);
- joined.mountReq=1;g_mountReleased=1;joined.pubReq=1;
+ joined.mountReq=1;g_mountReleased=1;
  joined.o.valid=false;joined.tick(1010);
  check(joined.transition.request==0&&joined.appliedReq==1,"torn classification cannot retain a released mount fade");
- joined.crawlReq=1;g_crawlReleased=1;joined.pubReq=2;joined.tick(1020);
+ joined.crawlReq=1;g_crawlReleased=1;joined.tick(1020);
  check(joined.appliedReq==2,"torn classification cannot retain a released crawl fade");
  joined.cineT=true;joined.tick(1030);
  check(joined.appliedReq==0,"pending native cinematic ownership still blocks shared application");
  joined.cineCur=true;joined.tick(1040);
  check(joined.appliedReq==2,"native cinematic completion releases the shared request");
+
+ context();Pipeline orbit;orbit.tick(1000);orbit.o.scene=0;orbit.tick(1010);
+ const u32 obsolete=orbit.pubReq;check(obsolete!=0,"first-person fade started");
+ orbit.manualPadView=true;orbit.tick(1020);check(!orbit.current&&!orbit.pubReq&&!orbit.host.alpha,"manual camera releases active fade");
+ orbit.o.scene=0x2930;orbit.mountReq++;orbit.crawlReq++;orbit.tick(1040);
+ check(orbit.current&&!orbit.pubReq,"native cut and both traversal events stay visible");
+ orbit.o.scene=0;orbit.tick(1060);orbit.manualPadView=false;orbit.tick(1080);
+ check(!orbit.current&&!orbit.pubReq,"return to first person keeps old requests retired");
+ orbit.o.scene=0x2930;orbit.hostBlack=obsolete;orbit.tick(1100);
+ check(!orbit.current&&orbit.pubReq!=obsolete&&orbit.pubReq,"next first-person cut starts a fresh fade");
+ orbit.hostBlack=orbit.pubReq;orbit.tick(1120);check(orbit.current,"new first-person receipt accepted");
 
  context();Pipeline rollback;rollback.tick(1000);rollback.o.valid=false;rollback.tick(999);
  check(!rollback.transition.wanted&&rollback.pubReq==1,"clock rollback invalidates retained cinematic target");
@@ -137,7 +154,7 @@ int main(){
 out=root/'build/scripted-fade-target-check'
 out.mkdir(parents=True,exist_ok=True)
 cpp=out/'scripted_fade_target.cpp'
-cpp.write_text(prelude+member+tick+production+post.replace('PRODUCTION_JOIN',join.group(1)))
+cpp.write_text(prelude+member+tick+production+post.replace('PRODUCTION_JOIN',join.group(1)).replace('PRODUCTION_PUBLICATIONS','\n'.join(publications)))
 exe=out/'scripted_fade_target_test.exe'
 compiler=args.compiler/'clang++.exe' if args.compiler.is_dir() else args.compiler
 subprocess.run([str(compiler),'-std=c++17','-O2','-static','-I',str(root/'mod/src'),str(cpp),'-o',str(exe)],check=True)

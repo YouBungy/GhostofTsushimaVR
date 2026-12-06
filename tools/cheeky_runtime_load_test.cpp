@@ -6,8 +6,10 @@
 #include <cstring>
 #include <fstream>
 #include "runtime_host_api.hpp"
-#include "host_afw_api.hpp"
+#include "../mod/src/cheeky_afw_api.h"
 #include "mock_ngx_parameters.hpp"
+#include "../mod/src/cheeky_runtime_adapter.h"
+static_assert(sizeof(CheekyRuntimeStart)==sizeof(cheeky_runtime::Start),"Upstream ABI agreement");
 using namespace cheeky::foveated_dlss;
 int wmain(int argc,wchar_t**argv){
  if(argc<2)return 2;
@@ -19,17 +21,23 @@ int wmain(int argc,wchar_t**argv){
  for(auto name:names)if(!GetProcAddress(dll,name)){printf("Missing export %s\n",name);return 4;}
  puts("Runtime loader and all 7 required exports PASS");
  if(argc<3)return 0;
+ cheeky_runtime::Adapter adapter;
+ if(!adapter.start(dll,argv[2])){puts("Runtime startup FAIL");return 6;}
+ char snapshot[32768]{};
+ if(!adapter.state(snapshot,sizeof snapshot) || !strstr(snapshot,"\"ready\":false")){printf("Runtime should wait for actual graphics: %.480s\n",snapshot);return 21;}
+ adapter.frame(nullptr,nullptr);
  ID3D12Device*dev=nullptr;ID3D12CommandQueue*queue=nullptr;
  if(FAILED(D3D12CreateDevice(nullptr,D3D_FEATURE_LEVEL_11_0,IID_PPV_ARGS(&dev))))return 5;
  D3D12_COMMAND_QUEUE_DESC desc{};desc.Type=D3D12_COMMAND_LIST_TYPE_DIRECT;
  if(FAILED(dev->CreateCommandQueue(&desc,IID_PPV_ARGS(&queue))))return 5;
- auto start=(CheekyRuntimeStartFn)(void*)GetProcAddress(dll,names[0]);auto get=(CheekyRuntimeSnapshotFn)(void*)GetProcAddress(dll,names[3]);auto detach=(CheekyRuntimeDetachFn)(void*)GetProcAddress(dll,names[4]);
- uint64_t attachment=0;CheekyRuntimeStart input;input.config_directory=argv[2];input.renderer=1;input.device=dev;input.queue=queue;input.attachment=&attachment;
- if(!start(&input)||!attachment){puts("Runtime startup FAIL");return 6;}
- char snapshot[32768];if(!get(snapshot,sizeof snapshot))return 7;
+ auto get=(CheekyRuntimeSnapshotFn)(void*)GetProcAddress(dll,names[3]);
+ adapter.frame(dev,queue);
+ if(!get(snapshot,sizeof snapshot) || !strstr(snapshot,"\"ready\":true"))return 7;
+ adapter.frame(nullptr,nullptr);if(!get(snapshot,sizeof snapshot) || !strstr(snapshot,"\"ready\":false"))return 22;
+ adapter.frame(dev,queue);if(!get(snapshot,sizeof snapshot) || !strstr(snapshot,"\"ready\":true"))return 23;
  if(FILE*f=_wfopen((std::wstring(argv[2])+L"/snapshot.json").c_str(),L"wb")){fwrite(snapshot,1,strlen(snapshot),f);fclose(f);}else return 8;
  auto begin=(CheekyBeginHostAfwV1)(void*)GetProcAddress(dll,names[5]);auto end=(CheekyEndHostAfwV1)(void*)GetProcAddress(dll,names[6]);
- CheekyHostAfwV1 scope;scope.eye=0;scope.width=scope.height=2816;scope.frame=17;scope.epoch=1;scope.command=&scope;scope.handle=&input;scope.parameters=snapshot;
+ CheekyHostAfwV1 scope;scope.eye=0;scope.width=scope.height=2816;scope.frame=17;scope.epoch=1;scope.command=&scope;scope.handle=&adapter;scope.parameters=snapshot;
  for(auto&p:scope.projection){p[0]=p[5]=1;p[10]=-1;p[11]=-1;p[14]=-.05f;}
  auto token=begin(&scope);if(!token){puts("Live runtime AFW begin FAIL");return 9;}end(token);
  if(fake){
@@ -63,7 +71,7 @@ int wmain(int argc,wchar_t**argv){
   puts("Mismatched intercepted NGX parameters rejected by AFW context PASS");
   release(handle);cmd->Close();cmd->Release();allocator->Release();
  }
- detach(attachment);if(begin(&scope)){puts("Detached context incorrectly accepted");return 10;}
- puts("D3D12 runtime startup, settings snapshot, AFW begin/end and detach rejection PASS");
+ adapter.stop();if(begin(&scope)){puts("Detached context incorrectly accepted");return 10;}
+ puts("D3D12 runtime deferred startup, real device/queue, pause/resume, settings snapshot, AFW begin/end and detach rejection PASS");
  return 0;
 }

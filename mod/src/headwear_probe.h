@@ -1,4 +1,5 @@
 #pragma once
+#include "game_layout.h"
 // Diagnostic profiles only. One bounded, read-only snapshot of owned Jin draw
 // records; no head visibility, palette, rendering or gameplay changes.
 namespace headwear_probe {
@@ -70,11 +71,11 @@ static uintptr_t upload(const void *src,unsigned bytes,void *dest,unsigned flags
             const auto instance=*(const u8*const*)(hero+0x2f8);
             const auto templ=instance&&readable(instance+0x660,8)?*(const u8*const*)(instance+0x660):nullptr;
             const auto inv=templ&&readable(templ+0xa8,8)?*(const float*const*)(templ+0xa8):nullptr;
-            const auto cam=*(const u8*const*)(g_base+0x1edbcc0);
+            const auto cam=*(const u8*const*)(g_base+GV_RVA(0x1edbcc0));
             if(!p||!inv||!cam||!readable(p,joints*64)||!readable(inv,bytes)||!readable(src,bytes)||!readable(cam+0x550,16))break;
             palette={};palette.joints=joints;palette.frame=frameCtr();palette.node=(u64)hero;palette.source=(u64)src;
             palette.pad=(u32)((u8*)__builtin_return_address(0)-g_base);
-            if(palette.pad==0x59f20f) {
+            if(palette.pad==GV_RVA(0x59f20f)) {
                 // Active serial job: translation is node+540 + node+560 minus
                 // camera origin, not necessarily node+180 while moving. The job
                 // publishes the EXACT matrix it used in paletteStruct+10..40.
@@ -91,8 +92,8 @@ static uintptr_t upload(const void *src,unsigned bytes,void *dest,unsigned flags
 }
 static void install() {
     static const u8 sig[]={0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10,0x48,0x89,0x74,0x24,0x18};
-    if(memcmp(g_base+0x5065c0,sig,sizeof sig))return;
-    const auto status=MH_CreateHook(g_base+0x5065c0,(void*)upload,(void**)&originalUpload);
+    if(memcmp(g_base+GV_RVA(0x5065c0),sig,sizeof sig))return;
+    const auto status=MH_CreateHook(g_base+GV_RVA(0x5065c0),(void*)upload,(void**)&originalUpload);
     logf("HEADWEAR PROBE: passive palette-upload hook %s; inactive until requested",MH_StatusToString(status));
     if(headwear::originalDescriptor){
         originalDescriptor=headwear::originalDescriptor;

@@ -300,6 +300,7 @@ static void pairWarp(const float *kk, const Src &A, Out &o) {
             else if (behind) { uv = at(fbF); const f2 ub = at(fbB); const float ex = uv.x - ub.x, ey = uv.y - ub.y, el = sqrtf(ex * ex * A.c.w * A.c.w + ey * ey * A.c.h * A.c.h); if (el > 1e-6f) { uv.x += ex / el; uv.y += ey / el; } }   // nothing behind it in A: the background beside the near thing, one colour texel off its edge (the full warp's stretch)
             else uv = conv ? uf : inf; } }
             }
+        if (!(wa.z < -1e-6f && uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1)) continue;
         const f3 c = A.c.sample(uv); float *p = &o.c[3 * ((size_t)y * o.w + x)]; p[0] = c.x; p[1] = c.y; p[2] = c.z; } }
 // ---- 0.18.36 research (Schollmeyer et al. 2017 / FSR 3 inpainting / GFFE background collection): the pixels still stretched (src 2) or B unwarped
 // (src 3) after the warp and the temporal source take a background-only pyramid instead: each level averages only the trusted texels (src 0 / 1 / 5)

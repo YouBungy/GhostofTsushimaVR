@@ -11,11 +11,19 @@ struct Choice {
 
 // vr_aa -> the upscaler asked for: 0 none (the game's TAA), 1 DLSS, 2 FSR
 enum { kNone = 0, kDlss = 1, kFsr = 2 };
+// The renderer can change upscalers in its own graphics menu. Its actual choice
+// controls whether stereo histories are needed; dlss_per_eye still controls how.
+constexpr int stereoModeFor(int method,int aa,int preference) {
+    const bool supported=method==1||method==2||(method==0&&(aa==4||aa==5));
+    // The renderer's 3 means one shared upscaler history; 0 means no upscaler
+    // routing at all. Preserve the existing dlss_per_eye=0 interpretation.
+    return supported?(preference==0?3:preference==2?2:1):0;
+}
 inline int upscalerOf(const wchar_t *aa) { return aa && !_wcsicmp(aa, L"dlss") ? kDlss : aa && !_wcsicmp(aa, L"fsr") ? kFsr : kNone; }
 // the INI key that holds the upscaler's quality
 inline const wchar_t *qualityKey(int upscaler) { return upscaler == kFsr ? L"fsr_quality" : L"dlss_quality"; }
-// ... and its value when the key is not there: DLSS leaves the choice to the game's menu (as it always did), FSR starts at Quality - vr_aa = fsr
-// alone must switch FSR on
+// ... and its value when the key is not there: DLSS keeps the game's quality,
+// FSR starts at Quality. Selecting an upscaler must actually enable it.
 inline const wchar_t *qualityDefault(int upscaler) { return upscaler == kFsr ? L"quality" : L"game"; }
 
 // The game's settings (its settings table, read by 0x4695F0): UpscaleMethod None 0 / DLSS 1 / FSR 2 / XeSS 3; UpscaleQuality Ultra Performance 0 /
@@ -23,6 +31,8 @@ inline const wchar_t *qualityDefault(int upscaler) { return upscaler == kFsr ? L
 // only while the method is None.
 inline Choice chooseFor(int upscaler, const wchar_t *quality) {
     if (upscaler == kNone) return {-1, 0, -1, "taa (no upscaler)"};
+    if(quality&&!_wcsicmp(quality,L"game"))
+        return {-1,upscaler,-1,upscaler==kFsr?"fsr (game quality)":"dlss (game quality)"};
     if (upscaler == kFsr) {
         const struct { const wchar_t *setting; Choice choice; } fsr[] = {
             {L"ultra_performance", {-1, 2, 0, "fsr ultra_performance"}},
@@ -76,5 +86,17 @@ inline LSTATUS openProfile(std::wstring &path, REGSAM access, HKEY &key) {
         status = RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, access, &key);
     }
     return status;
+}
+
+// GoT encodes 0..1 in integer thousandths and maps 0.5 to signed zero for DLSS.
+// Read the same native key as the launcher, including the legacy profile location.
+inline bool nativeDlssSharpening(std::wstring path = kGraphicsKey) {
+    HKEY key = nullptr;
+    if (openProfile(path, KEY_QUERY_VALUE, key) != ERROR_SUCCESS) return false;
+    DWORD value = 0, bytes = sizeof value;
+    const LSTATUS read = RegGetValueW(key, nullptr, L"UpscaleSharpness", RRF_RT_REG_DWORD,
+                                      nullptr, &value, &bytes);
+    RegCloseKey(key);
+    return read == ERROR_SUCCESS && bytes == sizeof value && value <= 1000 && value != 500;
 }
 }

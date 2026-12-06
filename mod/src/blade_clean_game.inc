@@ -1,0 +1,303 @@
+// Recognition may run before the current game tick's equipment lookup.
+static blade_blood::Intent pendingBladeClean;
+static std::atomic<bool> pendingBladeCleanReady{false};
+static SRWLOCK pendingBladeCleanLock=SRWLOCK_INIT;
+static void drainCosmeticBladeGesture(){
+    if(GetCurrentThreadId()!=t_tick.load())return;
+    // The second-eye tick has no new authoritative equipment lookup.
+    if(g_freezeNow.load() || g_zPhase.load()>0)return;
+    if(!pendingBladeCleanReady.load(std::memory_order_acquire))return;
+    AcquireSRWLockExclusive(&pendingBladeCleanLock);
+    auto request=pendingBladeClean;
+    pendingBladeClean={};pendingBladeCleanReady.store(false,std::memory_order_release);
+    ReleaseSRWLockExclusive(&pendingBladeCleanLock);
+    auto retry=[&](){
+        const auto now=GetTickCount64();
+        if(now<request.at || now-request.at>=85)return false;
+        AcquireSRWLockExclusive(&pendingBladeCleanLock);
+        if(!pendingBladeCleanReady.load(std::memory_order_relaxed)){
+            pendingBladeClean=request;pendingBladeCleanReady.store(true,std::memory_order_release);
+        }
+        ReleaseSRWLockExclusive(&pendingBladeCleanLock);
+        return true;
+    };
+    namespace model=fp::frozen_render_pose;
+    const auto hero=fp::heroPtr();
+    const char* gesture=request.elbow?"forearm wipe":"wrist flick";
+    auto declined=[&](const char* why){
+        logf("BLADE: sample=%llu %s declined: %s", (unsigned long long)request.sample,gesture,why);
+    };
+    if(!game_layout::updated || g_playFlat || g_cfg.xr!=4 || !fp::activeNow || g_flatRender.load() ||
+       vrin::manualThird() || !shade::gameplayNow() || activityBody() || fp::ridingNow.load()){
+        declined("first-person gameplay ended");return;
+    }
+    if(fp::rigKind.load()!=655 || !hero || hero!=fp::node || hero!=model::katanaHero ||
+       model::katanaEpoch!=fp::rigEpoch.load()){declined("equipped character changed");return;}
+    if(request.drawStart!=g_drawnAt.load()){declined("katana released and drawn again");return;}
+    if(model::katanaSeenTick!=g_simTicks.load() && retry())return;
+    if(model::katanaSeenTick!=g_simTicks.load() || !model::katanaSeen.ok()){
+        declined("no equipped katana observed this simulation tick");return;
+    }
+    const uintptr_t blade=model::katanaSeen.entity;
+    if(!request.current((uintptr_t)hero,blade,model::katanaEpoch,g_renderEpoch.load(),GetTickCount64())){
+        declined(request.blade!=blade?"equipped katana changed":
+                 request.scene!=g_renderEpoch.load()?"scene changed":"gesture expired or changed owner");return;
+    }
+    fp::SwordPub publication{};
+    if(fp::swordSnapshot(publication)<0 || !publication.owner.matches(fp::rigOwner(hero,655))){
+        declined("no matching held-sword snapshot");return;
+    }
+    if(publication.state!=sword::S_DRAWN || !publication.onHilt || publication.looseBlade || publication.twoHand){
+        declined("katana released, sheathed or held with two hands");return;
+    }
+    GvHand right{};u32 focused=0;int64_t inputTime=0;
+    if(!S || !gvRead(&S->inSeq,[&]{right=S->hand[1];focused=S->inActive;inputTime=S->inTime;}) || !focused){
+        declined("controller input unavailable or unfocused");return;
+    }
+    if(S->theaterRecenter!=request.trackingOrigin){declined("tracking origin changed");return;}
+    if(inputTime<=0 || uint64_t(inputTime)<request.sample || uint64_t(inputTime)-request.sample>100000000u){
+        declined("controller sample expired or went backwards");return;
+    }
+    if((right.poseValid&21u)!=21u || !std::isfinite(right.squeeze) || (cfg.releaseHome && right.squeeze<cfg.gripOff)){
+        declined("sword hand released or lost tracking");return;
+    }
+    uintptr_t definition=0;
+    int slot=-1;
+    if(!model::katanaStill(blade,hero,katana_gadget::handJoint)){
+        declined("katana no longer attached to the sword hand");return;
+    }
+    if(!model::katanaRead(blade+0x28,&definition,sizeof definition) || !definition || (definition&7) ||
+       !model::katanaRead(definition+0x330,&slot,sizeof slot) || slot!=katana_gadget::katanaSlot){
+        declined("equipped item has no valid katana slot");return;
+    }
+    // A duplicate delivery of this physical sample cannot clear a later hit.
+    static blade_blood::Intent lastCompleted;
+    if(lastCompleted.sample==request.sample && lastCompleted.blade==request.blade &&
+       lastCompleted.actor==request.actor && lastCompleted.generation==request.generation &&
+       lastCompleted.scene==request.scene && lastCompleted.drawStart==request.drawStart &&
+       lastCompleted.trackingOrigin==request.trackingOrigin)return;
+    const auto result=native_wipe::apply(blade,native_wipe::spawn);
+    using R=native_wipe::Result;
+    if(result.result==R::Unavailable && retry())return;
+    lastCompleted=request;
+    if(result.result==R::Unavailable){declined("native appearance group unavailable");return;}
+    if(result.result==R::Unconfirmed){declined("native appearance removal not confirmed");return;}
+    const bool changed=result.result==R::Changed;
+    if(changed && result.enabled && !result.spray)emitWipeSpray(request.actor,blade,request.elbow);
+    vrin::pulseHeld(1,changed?.40f:.22f,changed?70:45);
+    logf("BLADE: sample=%llu %s native wipe group=%s visibleBefore=%d dirtyBefore=%d flagReset=%d bloodEnabled=%d attachedSpray=%d",
+         (unsigned long long)request.sample,gesture,changed?"removed":"already hidden",int(result.wasVisible),
+         result.flagKnown?int(result.wasDirty):-1,int(result.flagCleared),changed?int(result.enabled):-1,int(result.spray));
+}
+
+// One rollup per eight seconds of drawn-sword time, plus the final partial window.
+// A missing left-arm sample is useful evidence and never vetoes the right wrist.
+struct BladeGestureTrace {
+    enum Gate { Ready, OtherMode, OtherItem, NoTracking, NoKatana, Defense, Trigger, UnavailableBlade,
+                LeftTracking, ArmPose, NoArm, Disabled, Attack, Generation, GuardInput, CommittedImpact, Count };
+    static const char* name(Gate gate){
+        static constexpr const char* names[]={"ready","mode","other-item","right-tracking","katana","action","trigger",
+            "blade-geometry","left-tracking","arm-pose","arm-sample","disabled","blade-contact","owner/origin/time","guard-input","confirmed-impact"};
+        static_assert(sizeof(names)/sizeof(*names)==Count);
+        return names[gate];
+    }
+    // Keep the newest decisions, including the gesture interrupted on release.
+    // Emit this bounded history only at the existing rollup; no per-tick I/O.
+    struct Decision { u64 at;const char *reason;Gate gate;float angle,travel; };
+    Decision recent[8]{};
+    unsigned decisions=0;
+    void finish(u64 at,const char* reason,Gate gate,const clean_flick::State& flick){
+        if(!since)since=at;
+        recent[decisions++ % 8]={at,reason,gate,flick.peakAngle*57.29578f,flick.travelCm};
+        peakDeg=fmaxf(peakDeg,flick.peakAngle*57.29578f);
+        wristWhy=reason;
+    }
+    unsigned wrist[Count]{}, elbow[Count]{}, samples=0, wc=0,wr=0,ec=0,er=0;
+    const char* wristWhy="no candidate"; const char* elbowWhy="no candidate";
+    float peakDeg=0, maxRub=0;
+    float closestRub=1.e6f,rawNear=1.e6f,shownNear=1.e6f;
+    const char *rawWhy="unavailable",*shownWhy="unavailable";
+    unsigned rawCandidates=0,rawRejected=0,repeatArms=0;
+    unsigned heldBoth=0,heldSteel=0,heldOther=0;
+    u64 since=0;
+    void write(){
+        if(!samples && !decisions)return;
+        auto top=[&](const unsigned* counts){
+            int k=0;for(int i=1;i<Count;++i)if(counts[i] && (!k || counts[i]>counts[k]))k=i;
+            return k?name(Gate(k)):"none";
+        };
+        logf("BLADE: observations=%u wrist ready=%u candidates=%u rejected=%u peak=%.0fdeg last=%s blocked_by=%s; elbow ready=%u candidates=%u rejected=%u travel=%.1fcm last=%s blocked_by=%s",
+             samples,wrist[Ready],wc,wr,peakDeg,wristWhy,top(wrist),
+             elbow[Ready],ec,er,maxRub,elbowWhy,top(elbow));
+        if(heldBoth || heldSteel || heldOther || closestRub<1.e6f)
+            logf("BLADE: forearm nearest eligible axis=%.1fcm (-1 unavailable), both grips=%u steel grip=%u other held=%u",
+                 closestRub<1.e6f?closestRub:-1.f,heldBoth,heldSteel,heldOther);
+        if(rawNear<1.e6f || shownNear<1.e6f || repeatArms)
+            logf("BLADE: elbow before filters pre=%.1fcm drawn=%.1fcm preStarts=%u preRejected=%u repeated=%u closestPre=%s closestDrawn=%s",
+                 rawNear<1.e6f?rawNear:-1.f,shownNear<1.e6f?shownNear:-1.f,rawCandidates,rawRejected,repeatArms,
+                 rawWhy,shownWhy);
+        if(decisions){
+            char line[1152]{};size_t used=0;
+            const unsigned first=decisions>8 ? decisions-8 : 0;
+            for(unsigned i=first;i<decisions;++i){
+                const auto& event=recent[i%8];
+                int n=snprintf(line+used,sizeof(line)-used,"%s+%llums %s/%s %.0fdeg %.1fcm",
+                    used?" | ":"",static_cast<unsigned long long>(event.at-since),
+                    event.reason,name(event.gate),event.angle,event.travel);
+                if(n<0 || size_t(n)>=sizeof(line)-used)break;
+                used+=size_t(n);
+            }
+            logf("BLADE: wrist decisions %u/%u since %llu: %s",decisions-first,decisions,
+                 static_cast<unsigned long long>(since),line);
+        }
+        *this={};
+    }
+};
+
+static void cosmeticBladeGesture(const fp::ArmPub& pose,float unitsPerCm,const float guard[3],const float tip[3],
+                                 bool bladeGeometry,bool holdingBlade){
+    static clean_flick::State flick;
+    // The second eye can call the controller producer again with the same
+    // physical sample. It must not clear a partial gesture or queue a second one.
+    if(g_freezeNow.load() || g_zPhase.load()>0)return;
+    static wipe::Sys elbow;
+    static wipe::Rub rub,approach;
+    static u64 lastArm=0;
+    static BladeGestureTrace trace;
+    using Gate=BladeGestureTrace;
+    static u64 epoch=0,scene=0,last=0,lastSample=0;
+    static LONG origin=0;
+    static uintptr_t previousBlade=0;
+    const u64 now=GetTickCount64(),rig=fp::rigEpoch.load();
+    const uintptr_t blade=fp::katanaShared.onHand(g_simTicks.load())?fp::katanaShared.entity.load():0;
+    const bool drawn=sys.state==sword::S_DRAWN;
+    Gate::Gate common=Gate::Ready;
+    if(!drawn || fp::rigKind.load()!=655 || g_playFlat || g_cfg.xr!=4 || !shade::gameplayNow() ||
+       vrin::manualThird() || activityBody() || fp::ridingNow.load())common=Gate::OtherMode;
+    else if(carry::slide.loose || twoHand || holdingBlade || vrin::bowHeld.load() ||
+            vrin::thrHeld[0].load() || vrin::thrHeld[1].load())common=Gate::OtherItem;
+    else if(!gripOk[1] || !intentValid || pose.sourceTime<=0 || !(pose.sourceGripMask&2))common=Gate::NoTracking;
+    else if(!blade)common=Gate::NoKatana;
+    else if(now<g_stnBusyUntil.load() || now<g_mythAnimUntil.load())common=Gate::Defense;
+    const bool inputFocused=S && S->inActive;
+    if(!inputFocused && common==Gate::Ready)common=Gate::NoTracking;
+    const bool reset=rig!=epoch || scene!=sceneSerial || previousBlade!=blade ||
+                     origin!=pose.sourceRecenter || now-last>100;
+    if(common!=Gate::Ready || reset){
+        if(flick.phase){
+            ++trace.wr;
+            trace.finish(now,"interrupted",common==Gate::Ready?Gate::Generation:common,flick);
+        }
+        flick.trackingLost();elbow={};rub={};approach={};lastArm=0;lastSample=0;
+    }
+    epoch=rig;scene=sceneSerial;origin=pose.sourceRecenter;last=now;previousBlade=blade;
+    fp::wipeArmThrough.store(common==Gate::Ready && (wipeOn || vrin::cleanFlickCfg.load())?now+100:0,std::memory_order_relaxed);
+    if(!drawn){trace.write();return;}
+    if(!trace.since){
+        trace.since=now;
+        static bool announced=false;
+        if(!announced){logf("BLADE: monitoring drawn sword; right wrist and left elbow decisions use tracked input");announced=true;}
+    }
+    if(common!=Gate::Ready){
+        if(common==Gate::OtherItem){
+            if(twoHand)++trace.heldBoth;
+            else if(holdingBlade)++trace.heldSteel;
+            else ++trace.heldOther;
+        }
+        ++trace.samples;++trace.wrist[common];++trace.elbow[common];
+        if(now-trace.since>=8000)trace.write();
+        return;
+    }
+    if(u64(pose.sourceTime)<=lastSample)return;
+    // Rendering can tick normally while the host repeats the last pose.
+    // A rail engaged before that tracking gap cannot finish on one new pose.
+    if(lastSample && u64(pose.sourceTime)-lastSample>100000000u){elbow={};rub={};approach={};lastArm=0;}
+    lastSample=u64(pose.sourceTime);
+    ++trace.samples;
+    const float wristMetres[3]={intentHands[1].x*.01f,intentHands[1].y*.01f,intentHands[1].z*.01f};
+    auto wristGate=Gate::Ready;
+    if(!vrin::cleanFlickCfg.load())wristGate=Gate::Disabled;
+    else if((trigger[0]>=.25f && !sys.onSheath) || trigger[1]>=.25f)wristGate=Gate::Trigger;
+    // A stick override (wind, objectives, or a synthetic gamepad action)
+    // does not own the physical wrist. Actual defense and blade contact do.
+    else if(now<vrin::guardButtonUntil.load())wristGate=Gate::GuardInput;
+    else if(g_defenseConfirmations.recentImpact(rig,now,500))wristGate=Gate::CommittedImpact;
+    else if(cbt::g_touchHandAt.load() && now-cbt::g_touchHandAt.load()<=360)wristGate=Gate::Attack;
+    ++trace.wrist[wristGate];
+    const unsigned wc=flick.candidates,wr=flick.rejects;
+    const bool wristDone=flick.step(lastSample,lastSample/1000000u,intentGripRotation,wristMetres,wristGate==Gate::Ready);
+    trace.wc+=flick.candidates-wc;trace.wr+=flick.rejects-wr;
+    if(wristDone || wr!=flick.rejects)trace.finish(now,flick.reason,wristGate,flick);
+    else if(flick.phase)trace.peakDeg=fmaxf(trace.peakDeg,flick.peakAngle*57.29578f);
+    bool elbowDone=false;
+    auto elbowGate=Gate::Ready;
+    if(!wipeOn)elbowGate=Gate::Disabled;
+    else if(!(unitsPerCm>0))elbowGate=Gate::UnavailableBlade;
+    else if(!gripOk[0])elbowGate=Gate::LeftTracking;
+    if(elbowGate==Gate::Ready){
+        fp::WipeArmSample arm;
+        AcquireSRWLockShared(&fp::wipeArmLock);arm=fp::wipeArm;ReleaseSRWLockShared(&fp::wipeArmLock);
+        if(arm.node==fp::node && arm.rig==rig && arm.sourceRecenter==pose.sourceRecenter && arm.time && now>=arm.time && now-arm.time<=100 &&
+           arm.epoch==g_renderEpoch.load() && wipe::currentArm(arm.simulation,g_simTicks.load(),arm.handTime,lastSample) &&
+           (arm.steelValid || bladeGeometry)){
+            const u64 armSample=arm.handTime>0 ? u64(arm.handTime) : lastSample;
+            if(armSample<=lastArm){++trace.repeatArms;}
+            else {
+            lastArm=armSample;
+            float upper[3],fore[3];
+            for(int k=0;k<3;++k){upper[k]=arm.elbow[k]-arm.shoulder[k];fore[k]=arm.wrist[k]-arm.elbow[k];}
+            const float u=fbik::len3f(upper),f=fbik::len3f(fore);
+            wipe::In in{};in.t=armSample/1000000u;in.rightGrip=true;
+            if(f>1e-3f && u>1e-3f){
+                for(int k=0;k<3;++k){
+                    in.foreDir[k]=fore[k]/f;in.crook[k]=arm.elbow[k]/unitsPerCm;
+                    in.guard[k]=arm.steelValid?arm.steelGuard[k]/unitsPerCm:guard[k];
+                    in.tip[k]=arm.steelValid?arm.steelTip[k]/unitsPerCm:tip[k];
+                }
+                // The bent forearm can slope down by 45 degrees while the
+                // wrist remains raised. Do not require a horizontal arm.
+                in.armPose=in.foreDir[2]>-.707107f && fbik::dot3(fore,upper)/(f*u)<.906308f &&
+                    (arm.wrist[2]-arm.shoulder[2])/unitsPerCm>-55.f;
+            }
+            if(!in.armPose)elbowGate=Gate::ArmPose;
+            wipe::Cfg config;config.enterCm=g_wipeEnterCm;config.leaveCm=g_wipeLeaveCm;config.crossDeg=g_wipeCrossDeg;
+            wipe::Out out;elbow.step(in,config,out);
+            const unsigned ec=rub.candidates,er=rub.rejects;
+            const bool rubbed=rub.step(in,config,f/unitsPerCm);
+            trace.ec+=rub.candidates-ec;trace.er+=rub.rejects-er;
+            if(rub.contact || er!=rub.rejects)trace.maxRub=fmaxf(trace.maxRub,rub.travelCm);
+            if(in.armPose && rub.gapCm>=0)trace.closestRub=fminf(trace.closestRub,rub.gapCm);
+            if(ec!=rub.candidates || er!=rub.rejects || rubbed || !trace.ec)trace.elbowWhy=rub.reason;
+            const float shown=wipe::segmentGap(in,f/unitsPerCm);
+            // The last verdict can be seconds after the closest approach.
+            // Keep the verdict that actually belonged to each measured gap.
+            if(shown>=0 && shown<trace.shownNear){trace.shownNear=shown;trace.shownWhy=rub.reason;}
+            // Independent histories. A contact-constrained pose must never
+            // supply the first half of an unconstrained pull, or vice versa.
+            bool pulled=false;
+            if(arm.approach.foreCm>0){
+                auto raw=arm.approach.pose;raw.t=in.t;
+                const float gap=wipe::segmentGap(raw,arm.approach.foreCm);
+                const unsigned starts=approach.candidates,rejected=approach.rejects;
+                if(shown>=0 && shown<=config.leaveCm)
+                    pulled=approach.step(raw,config,arm.approach.foreCm);
+                else approach.leave("separated in view");
+                if(gap>=0 && gap<trace.rawNear){trace.rawNear=gap;trace.rawWhy=approach.reason;}
+                trace.rawCandidates+=approach.candidates-starts;trace.rawRejected+=approach.rejects-rejected;
+            }else approach={};
+            elbowDone=out.done || rubbed || pulled;
+            if(elbowDone){rub.used=approach.used=true;elbow.st=2;}
+            }
+        }else elbowGate=(!arm.steelValid && !bladeGeometry)?Gate::UnavailableBlade:Gate::NoArm;
+    }
+    if(elbowGate!=Gate::Ready && elbowGate!=Gate::ArmPose){elbow={};rub={};approach={};lastArm=0;}
+    ++trace.elbow[elbowGate];
+    if(wristDone||elbowDone){
+        blade_blood::Intent request{(uintptr_t)fp::heroPtr(),blade,rig,lastSample,now,g_renderEpoch.load(),pose.sourceRecenter,elbowDone,g_drawnAt.load()};
+        logf("BLADE: sample=%llu recognized %s; queued for equipped katana",(unsigned long long)lastSample,elbowDone?"forearm wipe":"wrist flick");
+        AcquireSRWLockExclusive(&pendingBladeCleanLock);
+        pendingBladeClean=request;pendingBladeCleanReady.store(true,std::memory_order_release);
+        ReleaseSRWLockExclusive(&pendingBladeCleanLock);
+    }
+    if(now-trace.since>=8000)trace.write();
+}

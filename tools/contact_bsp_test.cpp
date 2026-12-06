@@ -23,6 +23,46 @@ int main(int argc,char **argv){
     check(candidate(read,&box,0,{0,0,0},{0,0,0},.1f,r)==ResultCode::Ok&&r.startsInside,"overlap explicitly distinguished from impact");
     Scene split{{{0,-1,1},{1,-1,-1}},{{{1,0,0},-1},{{-1,0,0},-1}}};
     check(candidate(read,&split,0,{0,0,0},{3,0,0},.1f,r)==ResultCode::Ok&&r.touching&&near(r.touch.fraction,.3f),"positive subtree may contain solid");
+    // The first expanded box overlaps the ray, but its true corner is clear.
+    // The second box has a real contact. Refinement must continue into that
+    // sibling and return its vertex and time even though the centre misses both.
+    Scene pair=box;
+    for(unsigned i=0;i<6;++i){
+        pair.nodes[i].positive=6;
+        auto plane=box.planes[i];plane.distance+=dot(plane.normal,{3,.025f,.025f});
+        pair.planes.push_back(plane);
+        pair.nodes.push_back({uint16_t(i+6),int16_t(i==5?-1:int(i+7)),-1});
+    }
+    Touch corner{};
+    const auto result=surfaceSweep(read,&pair,0,{-2,1.075f,1.075f},{6,1.075f,1.075f},.1f,corner);
+    check(result==Status::Hit&&near(corner.fraction,(4-std::sqrt(.005f))/8)&&
+          length(sub(corner.point,{2,1.025f,1.025f}))<.0001f,
+          "an earlier false broad-phase cell cannot hide a later real corner");
+    // Two walls form a 0.2 mm step. A short ray normal to the lower wall can
+    // hit its neighbour; at a glancing angle that is a visibly different time.
+    Scene ledge{{{0,1,2},{1,-1,-1},{2,-1,-1}},
+                {{{0,1,0},0},{{-1,0,0},0},{{-1,0,0},-.0002f}}};
+    const V grazingStart{-.0105f,.005f,-.2f};
+    check(surfaceSweep(read,&ledge,0,grazingStart,{-.0095f,.005f,.2f},.01f,corner)==Status::Hit&&
+          near(corner.fraction,.7f)&&corner.sourcePlane==2&&near(corner.point.x,.0002f),
+          "the plane that really supports the blade owns its first contact");
+    check(surfaceSweep(read,&ledge,0,grazingStart,{-.0099f,.005f,.2f},.01f,corner)==Status::Miss,
+          "reaching only the extension of its neighbour stays silent");
+    Scene distant{{{0,-1,-1}},{{{0,1,0},100}}};
+    const V begin{0,100.004f,0},end{1,100.0032f,0};
+    constexpr float skin=.0035755024f;
+    const double time=(double(begin.y)-100.-skin)/(double(begin.y)-end.y);
+    check(surfaceSweep(read,&distant,0,begin,end,skin,corner)==Status::Hit&&
+          std::fabs(corner.fraction-time)<.000001,"glancing contact preserves the skin radius at a distant world position");
+    Scene cone;
+    for(int i=0;i<96;++i){
+        const double angle=2*3.141592653589793*i/96;
+        const float side=std::sqrt(1-.33f*.33f);
+        cone.planes.push_back({{float(side*std::cos(angle)),float(side*std::sin(angle)),.33f},0});
+        cone.nodes.push_back({uint16_t(i),int16_t(i==95?-1:i+1),-1});
+    }
+    check(surfaceSweep(read,&cone,0,{0,0,.022f},{.001f,0,.022f},.018f,corner)==Status::Miss,
+          "a sphere clear above a many-sided tip stays clear within the query budget");
     box.nodes[3].negative=0;
     check(candidate(read,&box,0,{-2,0,0},{2,0,0},.1f,r)==ResultCode::Limit,"cycle has bounded traversal");
     box.nodes[3].negative=3;

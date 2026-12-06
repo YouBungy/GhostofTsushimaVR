@@ -6,6 +6,8 @@
 #include <cstring>
 #include <cstdio>
 #include <cassert>
+#include "../mod/src/game_layout.h"
+#include "../mod/src/game_layout.h"
 #include "../deps/minhook/include/MinHook.h"
 using u8=uint8_t;using u32=uint32_t;using u64=uint64_t;
 static u8 *g_base=nullptr;
@@ -48,12 +50,12 @@ int main(){
  assert(p::wait(queue,fence,0x123456789abcdefULL)==E_FAIL);p::marker(queue,2,11);p::post(queue);
  assert(forwarded==5&&!p::active&&p::head==0); // unrelated callers never acquire a worker frame
  p::originalDispatch=originalDispatch;
- assert(!p::dispatchAt(0x50a0dd,queue,packet)&&!p::active); // exact caller outside a worker frame is ignored
+ assert(!p::dispatchAt(GV_RVA(0x50a0dd),queue,packet)&&!p::active); // exact caller outside a worker frame is ignored
  p::current={};p::active=true;dispatchResult=true;
- assert(p::dispatchAt(0x50a0de,queue,packet)&&p::current.calls[p::AppDispatch]==0);
- assert(p::dispatchAt(0x50a0dd,queue,packet)&&p::current.calls[p::AppDispatch]==1&&p::current.time[p::AppDispatch]==6000);
+ assert(p::dispatchAt(GV_RVA(0x50a0dd)+1,queue,packet)&&p::current.calls[p::AppDispatch]==0);
+ assert(p::dispatchAt(GV_RVA(0x50a0dd),queue,packet)&&p::current.calls[p::AppDispatch]==1&&p::current.time[p::AppDispatch]==6000);
  dispatchResult=false;
- assert(!p::dispatchAt(0x50a0dd,queue,packet)&&p::current.calls[p::AppDispatch]==2&&p::current.time[p::AppDispatch]==12000);
+ assert(!p::dispatchAt(GV_RVA(0x50a0dd),queue,packet)&&p::current.calls[p::AppDispatch]==2&&p::current.time[p::AppDispatch]==12000);
  assert(forwarded==9);p::active=false;
  p::current={};p::current.start=1000;p::active=true;p::add(p::Execute,12000);p::finish(20000);
  assert(p::head==0&&!p::active&&p::frames==1); // ordinary frames never log

@@ -19,9 +19,14 @@ struct HeldServiceLock {
 static std::vector<float> raw;
 static float corrected=0;
 static void restoreRaw(){memcpy(fp::pose,raw.data(),raw.size()*sizeof(float));++clockMs;}
-static void unchanged(){
+static void unchanged(bool requireReset=false){
     assert(!memcmp(fp::pose,raw.data(),raw.size()*sizeof(float)));
-    assert(!vrin::feedback[0].valid&&!vrin::feedback[1].valid);
+    for(unsigned h=0;h<2;++h){
+        // A fresh player-only rig may arm the next physical impact with an
+        // empty sample. An unavailable world can never produce a wall pulse.
+        assert(vrin::feedback[h].count==0&&vrin::lastImpact[h].amplitude==0);
+        if(requireReset)assert(!vrin::feedback[h].valid);
+    }
 }
 static void prime(){
     fp::initialize();raw.assign(fp::pose,fp::pose+fp::count*16);
@@ -74,7 +79,7 @@ int main(int argc,char **argv){
             if(mode=="disabled")contact_control::enabled=false;
             if(mode=="bow")vrin::bowHeld=1;
             if(mode=="throwable")vrin::thrHeld[0]=1;
-            assert(!fp::applyContact(fp::node,fp::pose,fp::count,1,mode=="cut"));unchanged();
+            assert(!fp::applyContact(fp::node,fp::pose,fp::count,1,mode=="cut"));unchanged(true);
             assert(!fp::contacts::captured.scene&&!service.valid(prior,prior.request));
         }
         assert(!service.read(prior.request.epoch,sampleNs()));
@@ -118,12 +123,35 @@ int main(int argc,char **argv){
     }else if(mode=="rollback"){
         clockMs=999;HeldServiceLock locked;
         assert(!fp::applyContact(fp::node,fp::pose,fp::count,1,false));unchanged();
+    }else if(mode=="same_busy"){
+        provideWorld();restoreRaw();
+        assert(fp::applyContact(fp::node,fp::pose,fp::count,1,false));restoreRaw();
+        provideWorld();restoreRaw();
+        HeldServiceLock locked;
+        assert(fp::applyContact(fp::node,fp::pose,fp::count,1,false));
+        assert(fp::pose[8*16+12]<raw[8*16+12]-.1f&&vrin::feedback[1].valid);
+    }else if(mode=="same_during_solve"||mode=="removed_during_solve"){
+        // Prime a second observation so both snapshots see the same stationary
+        // wall and known impact speed. Publish the third during the arm solve.
+        provideWorld();restoreRaw();
+        assert(fp::applyContact(fp::node,fp::pose,fp::count,1,false));restoreRaw();
+        if(mode=="same_during_solve")fp::contactTestPublishBeforeCommit=+[](){provideWorld();};
+        else fp::contactTestPublishBeforeCommit=+[](){
+            auto &s=contact_control::service;contact_service::Request req;
+            assert(s.begin(sampleNs(),req)&&s.finish(req,sampleNs(),batch(req))&&s.prepare());
+        };
+        const bool moved=fp::applyContact(fp::node,fp::pose,fp::count,1,false);
+        fp::contactTestPublishBeforeCommit=nullptr;
+        if(mode=="same_during_solve"){
+            assert(moved&&fp::pose[8*16+12]<raw[8*16+12]-.1f);
+            assert(vrin::feedback[1].valid&&vrin::feedback[1].count);
+        }else {assert(!moved);unchanged(true);}
     }else if(mode=="revoked_solve"||mode=="revoked_clear"){
         // Revoke after the actual adapter solver, immediately before its actual
         // workspace transaction. Both moved and clear hand-only paths reject.
         if(mode=="revoked_clear")((float*)(fp::node+0x150))[12]=0;
         fp::contactTestRevokeBeforeCommit=true;
-        assert(!fp::applyContact(fp::node,fp::pose,fp::count,1,false));unchanged();
+        assert(!fp::applyContact(fp::node,fp::pose,fp::count,1,false));unchanged(true);
         assert(contact_control::stage==11);
     }else if(mode=="replacement"||mode=="moved_replacement"){
         const auto prior=fp::contacts::captured;contact_service::Request request;

@@ -8,6 +8,9 @@
 //   projection are used to place the fovea on that eye's forward axis; AFW coverage stays off.
 // An afw1 runtime rejects a non-zero value (Begin returns 0): the evaluation runs as before.
 constexpr uint32_t CHEEKY_HOST_AFW_NATIVE_STEREO=1u;
+// Extension 3 permits a session-local motion copy only for a bracketed native
+// view. This does not change the exported ABI or the user's saved settings.
+constexpr uint32_t CHEEKY_HOST_AFW_PACK_CENTER_MOTION=2u;
 struct CheekyHostAfwV1 {
     uint32_t size=sizeof(CheekyHostAfwV1), version=1;
     uint32_t eye=~0u, width=0, height=0, flags=0;

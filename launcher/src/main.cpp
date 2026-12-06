@@ -1,4 +1,4 @@
-// GoTVR Launcher - native Win32 shell hosting the Winds of Tsushima UI in WebView2.
+// GoTVR Launcher - native Win32 shell hosting the launcher UI in WebView2.
 //
 // The UI (ui\launcher\index.html) is served from the launcher folder through a virtual host (https://gotvr.local/),
 // and talks to this process only through window.chrome.webview.postMessage({id, action, args}).
@@ -13,7 +13,9 @@
 #include "bundle.h"
 #include "update.h"
 #include "report.h"
+#include "startup_trace.h"
 #include "webview_setup.h"
+#include "uninstall.h"
 #include <thread>
 #include <atomic>
 #include <objbase.h>
@@ -42,7 +44,7 @@ static const wchar_t *kHost = L"gotvr.local";
 static const wchar_t *kStartUrl = L"https://gotvr.local/launcher/index.html";
 static const wchar_t *kOrigin = L"https://gotvr.local/";
 static const wchar_t *kClass = L"GoTVRLauncherWindow";
-static const wchar_t *kTitle = L"GoTVR - Winds of Tsushima";
+static const wchar_t *kTitle = L"GoTVR Launcher";
 
 static HWND g_hwnd = nullptr;
 static ICoreWebView2Controller *g_controller = nullptr;
@@ -106,14 +108,26 @@ static std::atomic<bool> g_launchBusy{false};   // SteamVR is being started for 
 static std::string launchGame(svc::Error &err);
 static std::atomic<bool> g_updateBusy{false};
 static HANDLE g_single = nullptr;   // the single-instance lock
+static uninstall::Plan g_uninstallPlan;
 
 // Long actions run on a worker thread and answer later; the UI keeps working meanwhile.
 static std::string launchGame(svc::Error &err) {
     if (!svc::modInstalled(g_gameDir) || svc::gameRunning()) return svc::launch(g_gameDir, err);
+    // Update only our known prior companion. A failed optional upgrade
+    // leaves normal launch and the projection-only compatibility path intact.
+    std::string companionError;
+    comp::updateCenterMotion(g_gameDir,svc::iniPath(g_gameDir),comp::cheekyPatchPayload(),companionError);
+    if (!companionError.empty()) OutputDebugStringA(("GoTVR Cheeky update: "+companionError+"\n").c_str());
     gamegfx::LaunchGraphics graphics;
     std::string error;
     if (!graphics.prepare(svc::iniPath(g_gameDir), win::join(svc::stateDir(), L"backups"), error)) {
         err = {"graphics", error}; return "";
+    }
+    auto nativeLog=win::join(report::nativeGameLogDir(),L"Ghost of Tsushima DIRECTOR'S CUT.log");
+    if(startup_trace::previousLoss(nativeLog)){
+        wchar_t mode[16]{};
+        GetPrivateProfileStringW(L"gotvr",L"play_mode",L"vr",mode,_countof(mode),svc::iniPath(g_gameDir).c_str());
+        startup_trace::launchWatcher(g_gameDir,svc::modDir(g_gameDir),!_wcsicmp(mode,L"flat"));
     }
     auto result = svc::launch(g_gameDir, err);
     if (!result.empty()) graphics.commit();
@@ -127,11 +141,15 @@ static bool dispatchAsync(double id, const std::string &action, const json::Valu
         if (choice.empty()) choice = "auto";
         if (choice != "auto" && choice != "steamvr" && choice != "virtualdesktop" && choice != "oculus" && choice != "custom") choice = "auto";
         std::wstring manifest = rt::hostManifest(choice, svc::modDir(game), win::wide(liveIni(game, "xr_runtime_json")));
-        std::thread([id, game, choice, manifest]() {
+        const bool wireless = args.boolean("wireless");
+        if (wireless && choice == "auto") manifest = rt::activeRuntime();
+        std::thread([id, game, choice, manifest, wireless]() {
             svc::Error err;
             if (svc::gameRunning()) { reply(id, false, "", {"running", "The game is running; its headset session is already open. Check after closing it."}); return; }
             if (choice != "auto" && (manifest.empty() || !win::isFile(manifest))) { reply(id, false, "", {"noruntime", "The runtime selected for GoTVR (" + choice + ") is not installed at " + win::utf8(manifest) + "."}); return; }
-            std::string e; std::string r = probe::run(svc::modDir(game), manifest, e);
+            if (wireless && rt::steamvrRunning()) { reply(id, false, "", {"runtime", "SteamVR is already running."}); return; }
+            if (wireless && !rt::isVdxrManifest(manifest)) { reply(id, false, "", {"runtime", "The selected runtime is no longer Virtual Desktop."}); return; }
+            std::string e; std::string r = probe::run(svc::modDir(game), manifest, e, wireless ? 6500 : 45000);
             if (!e.empty()) reply(id, false, "", {"probe", e}); else reply(id, true, r, err);
         }).detach();
         return true;
@@ -140,7 +158,7 @@ static bool dispatchAsync(double id, const std::string &action, const json::Valu
         if (g_launchBusy.exchange(true)) { reply(id, false, "", {"busy", "SteamVR is starting; the game follows it."}); return true; }
         std::thread([id]() {
             const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-            const std::string sv = rt::startSteamVR(45000);
+            const std::string sv = rt::startSteamVR();
             svc::Error err; std::string r = launchGame(err);
             if (err.code.empty() && !r.empty() && r.back() == '}') r = r.substr(0, r.size() - 1) + ",\"steamvr\":\"" + sv + "\"}";
             reply(id, err.code.empty(), r, err);
@@ -149,9 +167,29 @@ static bool dispatchAsync(double id, const std::string &action, const json::Valu
         }).detach();
         return true;
     }
+    if (action == "runCheekySetup") {
+        if (g_companionBusy.exchange(true)) { reply(id,false,"",{"busy","Another add-on setup is running."}); return true; }
+        std::thread([id]() {
+            std::string error;
+            auto result = comp::runCheekySetup(error);
+            g_companionBusy = false;
+            reply(id,error.empty(),result,{"setup",error});
+        }).detach();
+        return true;
+    }
     if (action == "companionReleases") {
         std::string pkg = args.str("id");
         std::thread([id, pkg]() { std::string e; std::string r = comp::releases(pkg, e); reply(id, e.empty(), r, {"network", e}); }).detach();
+        return true;
+    }
+    if (action == "useManualOfxr") {
+        if (g_companionBusy.exchange(true)) { reply(id,false,"",{"busy","Another companion install is running."}); return true; }
+        std::thread([id,game]() {
+            std::string e;
+            const auto result=comp::useManualOfxr(game,ofxr_manual::discover(game),e);
+            g_companionBusy=false;
+            reply(id,e.empty(),result,{"install",e});
+        }).detach();
         return true;
     }
     if (action == "installCompanion") {
@@ -221,6 +259,23 @@ static std::string dispatch(const std::string &action, const json::Value &args, 
         return svc::install(g_gameDir, err);
     }
     if (g_gameDir.empty() || !svc::isGameDir(g_gameDir)) { err = {"nogame", "No Ghost of Tsushima folder is selected."}; return ""; }
+    if(action=="previewUninstall"||action=="uninstall"){
+        if(g_companionBusy.load()||g_launchBusy.load()||g_updateBusy.load()){
+            err={"busy","Wait for the current install, update or launch to finish."};return "";
+        }
+        if(action=="previewUninstall"){
+            if(!uninstall::prepare(g_gameDir,update::exePath(),svc::stateDir(),
+                win::join(win::knownFolder(FOLDERID_LocalAppData),L"GoTVR Uninstall Backups"),g_uninstallPlan,err))return "";
+            return uninstall::preview(g_uninstallPlan);
+        }
+        if(g_uninstallPlan.revision.empty()||args.str("revision")!=g_uninstallPlan.revision||
+           g_uninstallPlan.game!=win::fullPath(g_gameDir)){
+            err={"changed","Review the uninstall list before confirming."};return "";
+        }
+        if(!uninstall::start(g_uninstallPlan,err))return "";
+        PostMessageW(g_hwnd,WM_CLOSE,0,0);
+        return "{\"started\":true}";
+    }
     if (action == "readConfig") return svc::configJson(g_gameDir);
     if (action == "settingsSnapshot") {
         json::Writer w;w.beginObject().kv("gameRunning",svc::gameRunning()).kv("profile",win::utf8(prof::name(g_gameDir))).key("files").beginObject();
@@ -260,7 +315,6 @@ static std::string dispatch(const std::string &action, const json::Value &args, 
     }
     if (action == "restoreCompanion") { std::string e; std::string r = comp::restore(args.str("id"), g_gameDir, e); if (!e.empty()) err = {"restore", e}; return r; }
     if (action == "patchCheeky") { std::string e, code; std::string r = comp::patchCheeky(g_gameDir, e, code); if (!e.empty()) err = {code.empty() ? "patch" : code, e}; return r; }
-    if (action == "runCheekySetup") { std::string e; std::string r = comp::runCheekySetup(e); if (!e.empty()) err = {"setup", e}; return r; }
     if (action == "listIni") return inifiles::list(g_gameDir);
     if (action == "readIni" && args.str("id") == "game") return gamegfx::read();   // the game's own graphics settings (registry)
     if (action == "readIni") { std::string e; std::string r = inifiles::read(g_gameDir, args.str("id"), e); if (!e.empty()) err = {"invalid", e}; return r; }
@@ -279,6 +333,14 @@ static std::string dispatch(const std::string &action, const json::Value &args, 
         }
         inifiles::BeforeCommit prepare;
         if(syncGraphics)prepare=[&](const std::string& proposed,std::string& error,std::string& errorCode){
+            const auto expected=args.str("graphicsRevision");
+            if(!expected.empty()) {
+                std::map<std::string,DWORD> current;std::wstring path;
+                if(!gamegfx::readAll(current,&path)||gamegfx::revisionOf(current,path)!=expected) {
+                    error="The game's graphics settings changed before saving. Reload the current choices.";
+                    errorCode="changed";return false;
+                }
+            }
             if(graphics.prepareText(proposed,win::join(svc::stateDir(),L"backups"),error))return true;
             errorCode="graphics";return false;
         };
@@ -302,12 +364,13 @@ static void onMessage(const std::wstring &text) {
     const json::Value &a = args && args->type == json::Value::Object ? *args : empty;
     std::string action = msg.str("action");
     if (action == "checkUpdate" || action == "applyUpdate") { dispatchAsync(id->n, action, a); return; }   // need no game folder
-    if (action == "probeHeadset" || action == "companionReleases" || action == "installCompanion") {
+    if (action == "probeHeadset" || action == "companionReleases" || action == "installCompanion" || action == "useManualOfxr" || action == "runCheekySetup") {
         if (g_gameDir.empty() || !svc::isGameDir(g_gameDir)) { reply(id->n, false, "", {"nogame", "No Ghost of Tsushima folder is selected."}); return; }
         dispatchAsync(id->n, action, a);
         return;
     }
     if (action == "launch" && !g_gameDir.empty() && svc::modInstalled(g_gameDir) && !svc::gameRunning() && !g_launchBusy.load()
+        && liveIni(g_gameDir, "play_mode") != "flat"
         && rt::steamvrNeeded(liveIni(g_gameDir, "vr_runtime"), rt::steamvrRunning())) { dispatchAsync(id->n, action, a); return; }
     std::string r = dispatch(action, a, err);
     reply(id->n, err.code.empty(), r, err);
@@ -525,6 +588,12 @@ typedef HRESULT(WINAPI *SetAppIdFn)(PCWSTR);
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     bool updated = false;
     { int argc = 0; LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+      if(argv && argc==6 && !wcscmp(argv[1],L"--gpu-startup-trace")){
+          std::wstring game=argv[2],profile=argv[3],ready=argv[4];const bool flat=!wcscmp(argv[5],L"flat");LocalFree(argv);
+          if(!svc::isGameDir(game)||_wcsicmp(win::fullPath(profile).c_str(),win::fullPath(svc::modDir(game)).c_str())||
+             ready.rfind(L"Local\\GoTVR.TraceReady.",0)!=0)return 2;
+          return startup_trace::watch(game,profile,ready.c_str(),flat?"flat":"vr");
+      }
       if (argv && argc >= 4 && !wcscmp(argv[1], L"--probe-xr")) return probe::child(argv[2], argv[3]); // headset check child process
       // The single-file launcher: its embedded package is unpacked before anything reads the UI, the loader or the payload (bundle.h).
       // "--unpack-check" does only that and reports through the exit code (0 ready, 3 failed; 4 = nothing embedded) and unpack-check.txt.

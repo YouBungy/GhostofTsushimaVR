@@ -64,6 +64,67 @@ struct State {
         float ang = 0.0f; if (!between(n, ref, w, maxDeg, R, &ang)) { lastDeg = ang <= maxDeg ? 0.0f : ang; return false; }
         lastDeg = ang; float o[3]; mul(R, d, o); for (int k = 0; k < 3; k++) fix[k] = o[k] - d[k]; applied++; return true; }
 };
+// 29 Nov night (owner: "WHEN RIDING THE HORSE AND I TURN ALL THE WAY AROUND I CAN SEE JIN'S BODY - WE NEED TO PROPERLY PLACE THE HEADSET OVER THE TORSO AND
+// ROTATE THE TORSO TO MATCH THE HEADSET DIRECTION ON HORSEBACK"). In the saddle the drawn body kept the horse's direction whatever the head did, so looking
+// round put the view over a shoulder, then over the back.
+// Everything above the pelvis is now turned to the headset's direction about the upright line through the NECK (so the neck stays where it is - under the
+// headset, whose own turn about the player's neck is real - and nothing in the view moves), each spine joint taking a growing share so the waist is not
+// wrung at one joint; the pelvis and legs stay on the horse. The turn stops at maxRad either side of the horse's direction and, past it, stays on the side
+// it is on (looking right round does not throw the chest through the back to the other side).
+// 29 Nov, 22:18 (owner: "Make it so the body always rotates on horse, even beyond the 120 degree threshold"): with maxRad at half a turn or more there is
+// no limit - the torso follows the headset all the way round. The turn is then kept CONTINUOUS through the back (cur runs past 180 deg: looking over the
+// left shoulder and on round to 200 deg is 200, not -160), so the waist is never thrown from one side's twist to the other's while the chest faces
+// backward. Only past three quarters of a turn one way (270 deg) is it taken as the same direction the short way round. A limit under 180 deg is the
+// rule as it was.
+struct Twist { float cur = 0.0f;
+    // headRel: the headset's yaw from the horse's (rad, left positive). Returns the torso's wanted yaw from the horse's.
+    float step(float headRel, float dt, float maxRad, float tau = 0.15f) {
+        if (!std::isfinite(headRel)) return cur; while (headRel > 3.14159265f) headRel -= 6.2831853f; while (headRel < -3.14159265f) headRel += 6.2831853f;
+        if (!(dt > 0.0f) || !std::isfinite(dt)) dt = 0.0f; if (dt > 0.1f) dt = 0.1f;
+        if (maxRad >= 3.1415f) { float d = headRel - cur; while (d > 3.14159265f) d -= 6.2831853f; while (d < -3.14159265f) d += 6.2831853f;   // the short way from where the torso is now
+            cur += d * (tau > 1e-3f ? 1.0f - std::exp(-dt / tau) : 1.0f); if (!std::isfinite(cur)) cur = 0.0f;
+            if (cur > 4.71238898f) cur -= 6.2831853f; else if (cur < -4.71238898f) cur += 6.2831853f; return cur; }
+        float t = headRel; if (std::fabs(t) > maxRad) t = ((std::fabs(cur) > 0.35f ? cur : t) >= 0.0f) ? maxRad : -maxRad;
+        cur += (t - cur) * (tau > 1e-3f ? 1.0f - std::exp(-dt / tau) : 1.0f); if (!std::isfinite(cur)) cur = 0.0f; return cur; } };
+// How far the pose is to be turned to reach `want` (rad, may be past half a turn) when its shoulders face yawNow (-pi..pi, measured in the pose).
+// A fresh pose from the game faces about 0, so the turn is about `want` itself - through the back when want is past 180 deg. A pose that already carries
+// the turn (copied from the last job) faces `want` the short way round: the difference is small, and it is NOT turned a whole turn again.
+inline float twistDelta(float want, float yawNow) {
+    if (!std::isfinite(want) || !std::isfinite(yawNow)) return 0.0f;
+    float e = want - yawNow; while (e > 3.14159265f) e -= 6.2831853f; while (e < -3.14159265f) e += 6.2831853f;   // the short way
+    if (std::fabs(e) < 0.5f) return e;                                           // already there, or nearly: a pose that carries the turn
+    float best = e; for (int k = -1; k <= 1; k += 2) { const float c = e + 6.2831853f * (float)k; if (std::fabs(c - want) < std::fabs(best - want)) best = c; }
+    return best; }                                                               // the way round that `want` itself goes
+// the share of the whole turn spine joint k of n takes itself (lowest first): 1 : 2 : ... : n
+// 30 Nov 13:00 (owner: "I LIKED THE ROTATE AROUND HEAD ON HORSE CHANGE, WHY DID YOU GET RID OF IT ... WHEN I GALLOP, THE HEADSET SORT OF JARRINGLY MOVES
+// RATHER THAN JUST STAYING LOCKED ON TOP OF THE BODY - FIX IT"). His 12:52 ride (55 s): four times the view was 44 - 74 cm forward of Jin's root while the
+// upright neck was 24 - 33 - one step, then a glide back over a second. The view's place sideways / forward was a SUM of three things each smoothed
+// over 1 s on its own: the game's leaning head joint (12 - 68 cm forward in a gallop), the upright fix (0 to -59) and the 10:45 move onto the neck
+// (-4 to -19). The first of them is taken at once when it jumps 50 cm (a rule for scene changes) - in a gallop it does - and the other two then took
+// a second to follow. And whatever the horse did under him (a bank in a turn, a rise) reached the view a second late, so the body slid out from
+// under it and back.
+// The view is now placed from ONE thing: the upright neck as this job leaves it (after the upright turn, the seat move and the torso's turn - a pose
+// copied from the last job carries all three already). It follows it within tau (0.10 s) - locked on the body. The torso turns about that same line,
+// so the body turns about the head, and stays centred under it at every heading (his 10:13 order).
+struct ViewLock { float p[2] = {0.0f, 0.0f}; bool ok = false; uint64_t at = 0;
+    void step(const float *neck, float dt, uint64_t now, float tau) {
+        if (!neck || !std::isfinite(neck[0] + neck[1])) return;
+        const float k = (!ok || now < at || now - at > 300 || !(dt > 0.0f) || !std::isfinite(dt) || !(tau > 1e-3f)) ? 1.0f : 1.0f - std::exp(-(dt > 0.1f ? 0.1f : dt) / tau);
+        p[0] += (neck[0] - p[0]) * k; p[1] += (neck[1] - p[1]) * k; if (!std::isfinite(p[0] + p[1])) { p[0] = neck[0]; p[1] = neck[1]; } ok = true; at = now; } };
+// the view's place along one axis: the old one (the game's head, smoothed, + the fix) below, the locked one at w = 1 (w: the upright turn's fade-in,
+// so the mount is as it was)
+inline float viewMix(float old, float locked, float w) { if (!std::isfinite(locked) || !(w > 0.0f)) return old; if (w > 1.0f) w = 1.0f; return old + (locked - old) * w; }
+inline float twistShare(int k, int n) { return (n > 0 && k >= 0 && k < n) ? (float)(k + 1) * 2.0f / (float)(n * (n + 1)) : 0.0f; }
+// R: the turn by ang (rad, right-handed) about the unit axis ax
+inline void aboutAxis(const float *ax, float ang, float R[9]) { const float c = std::cos(ang), s = std::sin(ang), t = 1.0f - c, x = ax[0], y = ax[1], z = ax[2];
+    R[0] = t * x * x + c; R[1] = t * x * y - s * z; R[2] = t * x * z + s * y; R[3] = t * x * y + s * z; R[4] = t * y * y + c; R[5] = t * y * z - s * x; R[6] = t * x * z - s * y; R[7] = t * y * z + s * x; R[8] = t * z * z + c; }
+// the yaw (rad, left positive, 0 = the model's forward +x) the line of the two shoulders faces, about the unit axis up. L / R: the left / right shoulder's place.
+inline bool shoulderYaw(const float *L, const float *R, const float *up, float *yaw) {
+    const float sd[3] = {L[0] - R[0], L[1] - R[1], L[2] - R[2]};   // points left
+    float f[3] = {sd[1] * up[2] - sd[2] * up[1], sd[2] * up[0] - sd[0] * up[2], sd[0] * up[1] - sd[1] * up[0]};   // left x up = forward
+    float e1[3] = {1.0f - up[0] * up[0], -up[0] * up[1], -up[0] * up[2]}; if (!norm(e1) || !norm(f)) return false;   // the model's forward, levelled
+    const float e2[3] = {up[1] * e1[2] - up[2] * e1[1], up[2] * e1[0] - up[0] * e1[2], up[0] * e1[1] - up[1] * e1[0]};   // up x forward = left
+    *yaw = std::atan2(f[0] * e2[0] + f[1] * e2[1] + f[2] * e2[2], f[0] * e1[0] + f[1] * e1[1] + f[2] * e1[2]); return std::isfinite(*yaw); }
 inline bool selfTest() {
     bool ok = true; const float D = 57.2957795f;
     {   // the turn between two directions; scaled; nothing for the same direction or a turn no lean can be

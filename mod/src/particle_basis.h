@@ -1,6 +1,7 @@
 #pragma once
 #include <cmath>
 #include <cstring>
+#include <cstdint>
 
 // The particle system's camera space, without the head's roll.
 //
@@ -60,6 +61,132 @@ inline bool axial(const float *in, float *out, Heading &heading) {
     out[8] = out[9] = 0; out[10] = ul;
     return true;
 }
+// The shared weather emitter frame is built once for both eyes. The engine
+// deliberately gathers scene geometry relative to the first eye, so the draw
+// origin/VP and depth inputs must still use that eye's original coordinates.
+// The engine advances two render IDs per simulated tick in both paired modes.
+inline int pairedPhase(int xr,bool flat,bool afw,int nativePhase,int alternatePhase){
+    if(xr!=4||flat||afw)return -1;
+    const int phase=nativePhase>=0?nativePhase:alternatePhase;
+    return phase==0||phase==1?phase:-1;
+}
+// Positive ownership of the first render's simulation. Deferred preparation
+// is consumed once. A load, mode change, manager change or missed tick cannot
+// make an unrelated render reuse the previous rain / leaf buffers.
+struct FrozenSimulation {
+    uintptr_t manager=0;
+    unsigned epoch=0;
+    uint64_t tick=0;
+    bool deferred=false;
+    void record(uintptr_t owner,unsigned scene,uint64_t t){manager=owner;epoch=scene;tick=t;deferred=false;}
+    bool matches(uintptr_t owner,unsigned scene,uint64_t t)const{
+        return owner&&manager==owner&&epoch==scene&&tick==t;
+    }
+    bool defer(uintptr_t owner,unsigned scene,uint64_t t){
+        if(!matches(owner,scene,t)||deferred)return false;
+        deferred=true;return true;
+    }
+    bool take(uintptr_t owner,unsigned scene,uint64_t t){
+        const bool use=deferred&&matches(owner,scene,t);
+        *this={};return use;
+    }
+};
+struct StereoEmitter {
+    uintptr_t camera=0;unsigned epoch=0,frame=0;
+    uint64_t simulationTick=0;
+    float observed[3]{},opposite[3]{},center[3]{};
+    void record(uintptr_t id,unsigned generation,unsigned number,const float *first,
+                const float *other,float units,uint64_t tick=0){
+        camera=0;simulationTick=tick;
+        if(!id||!first||!other||!std::isfinite(units)||units<=0)return;
+        float distance2=0;
+        for(unsigned k=0;k<3;++k){
+            const float delta=other[k]-first[k];distance2+=delta*delta;
+            observed[k]=first[k];opposite[k]=other[k];center[k]=float((double(first[k])+other[k])*.5);
+        }
+        const float ipd2=distance2/(units*units);
+        if(!std::isfinite(ipd2)||ipd2<.01f*.01f||ipd2>.14f*.14f)return;
+        camera=id;epoch=generation;frame=number;
+    }
+    bool centerSimulationObserver(uintptr_t id,unsigned generation,unsigned number,float *observer) const {
+        if(!id||camera!=id||epoch!=generation||number-frame>1u||!observer)return false;
+        if(std::memcmp(observer,observed,12) && std::memcmp(observer,opposite,12))return false;
+        std::memcpy(observer,center,12); // cb8.xyz only; w is the authored particle FOV
+        return true;
+    }
+    bool apply(uintptr_t id,unsigned generation,unsigned number,float *world,float *inverse,float *remembered)const{
+        if(!id||camera!=id||epoch!=generation||number-frame>1u||!world||!inverse||!remembered||
+           std::memcmp(world+12,remembered,12) ||
+           (std::memcmp(world+12,observed,12) && std::memcmp(world+12,opposite,12)))return false;
+        float local[3];
+        for(unsigned k=0;k<3;++k){
+            // Native writes the inverse of the full affine frame. Recompute its
+            // translation once at the center to avoid carrying the first eye's roundoff.
+            local[k]=-float(double(center[0])*inverse[k]+double(center[1])*inverse[4+k]+
+                            double(center[2])*inverse[8+k]);
+            if(!std::isfinite(local[k]))return false;
+        }
+        std::memcpy(world+12,center,12);std::memcpy(inverse+12,local,12);
+        std::memcpy(remembered,center,12);return true;
+    }
+};
+// In the native near-rain spawn shaders cb8[53].xy is added to the new drop's
+// world position. Leave native locomotion intact and remove only the measured
+// movement of the rendering eye about the center of a tracked stereo pair.
+struct EmitterMotion {
+    StereoEmitter previous{};
+    void advance(const StereoEmitter &current,const StereoEmitter &next) {
+        if (!current.camera || next.camera!=current.camera || next.epoch!=current.epoch ||
+            next.simulationTick-current.simulationTick>1u) previous={};
+        else if (next.simulationTick!=current.simulationTick) previous=current;
+    }
+    static const float *otherEye(const StereoEmitter &pair,const float *position) {
+        if (!std::memcmp(pair.observed,position,3*sizeof(float))) return pair.opposite;
+        if (!std::memcmp(pair.opposite,position,3*sizeof(float))) return pair.observed;
+        return nullptr;
+    }
+    bool centerVelocity(const StereoEmitter &current,const float *eye,const float *priorEye,
+                        float step,float *velocity) const {
+        if (!current.camera || previous.camera!=current.camera || previous.epoch!=current.epoch ||
+            current.simulationTick-previous.simulationTick!=1u || !std::isfinite(step) || step<=0.f) return false;
+        const float *other=otherEye(current,eye),*priorOther=otherEye(previous,priorEye);
+        if (!other || !priorOther || !std::memcmp(eye,priorEye,3*sizeof(float))) return false;
+        float corrected[2];
+        for (unsigned k=0;k<2;++k) {
+            const double native=(double(eye[k])-priorEye[k])/step;
+            // Cuts, another camera job, or a different clock can own the native value.
+            if (!std::isfinite(velocity[k]) || std::fabs(velocity[k]-native)>0.0005+0.00005*std::fabs(native))
+                return false;
+            const double oldOffset=(double(priorOther[k])-priorEye[k])*0.5;
+            const double newOffset=(double(other[k])-eye[k])*0.5;
+            corrected[k]=float(velocity[k]+(newOffset-oldOffset)/step);
+            if (!std::isfinite(corrected[k])) return false;
+        }
+        if (corrected[0]==velocity[0] && corrected[1]==velocity[1]) return false;
+        std::memcpy(velocity,corrected,sizeof(corrected));
+        return true;
+    }
+};
+// The native call advances manager history. The replayed eye gets the same
+// previous-frame particle transform the first eye saw, even if it runs on another worker.
+struct EmitterHistory {
+    uintptr_t manager=0,camera=0;
+    unsigned epoch=0,frame=0;
+    float matrix[16]{};
+    bool match(uintptr_t owner,const StereoEmitter &pair)const{
+        return owner && manager==owner && camera==pair.camera && epoch==pair.epoch && frame==pair.frame;
+    }
+    void synchronize(bool second,uintptr_t owner,const StereoEmitter &pair,float *previous){
+        if(!owner || !pair.camera || !previous)return;
+        if(second){
+            if(match(owner,pair))std::memcpy(previous,matrix,sizeof(matrix));
+        }else if(!match(owner,pair)){
+            for(int i=0;i<16;++i)if(!std::isfinite(previous[i]))return;
+            manager=owner;camera=pair.camera;epoch=pair.epoch;frame=pair.frame;
+            std::memcpy(matrix,previous,sizeof(matrix));
+        }
+    }
+};
 struct Swap { float saved[12]{}, written[12]{}; bool active = false; };
 inline bool begin(float *rows, Swap &s, float *rollDeg = nullptr, Heading *axialHeading = nullptr) {
     float in[16], out[16]; std::memcpy(in, rows, 64);

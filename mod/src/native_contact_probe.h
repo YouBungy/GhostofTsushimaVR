@@ -1,4 +1,5 @@
 #pragma once
+#include "game_layout.h"
 #include "segment_query.h"
 #include "contact_terrain_snapshot.h"
 #include "contact_shape_snapshot.h"
@@ -55,7 +56,7 @@ static void *terrainHook(u8 *manager,u32 id,float *a,float *b,float *c,u32 flags
     if(slot>=0){
         auto &rec=terrainRecords[slot];rec={};rec.id=id;rec.flags=flags;rec.caller=(u64)__builtin_return_address(0)-(u64)g_base;
         contact_terrain_snapshot::Triangle triangle;
-        const contact_terrain_snapshot::Layout layout{(uintptr_t)g_base+0x339c040,(uintptr_t)g_base+0x339c038,(uintptr_t)g_base+0x112a468};
+        const contact_terrain_snapshot::Layout layout{(uintptr_t)g_base+GV_RVA(0x339c040),(uintptr_t)g_base+GV_RVA(0x339c038),(uintptr_t)g_base+GV_RVA(0x112a468)};
         rec.status=int(contact_terrain_snapshot::load(copyMemory,nullptr,(uintptr_t)manager,layout,id,flags,triangle));
         rec.lod=triangle.lod;rec.tile=triangle.tile;
         if(rec.status==0){const float *native[]={a,b,c};
@@ -82,8 +83,8 @@ static int hook(u8 *manager,unsigned flags,unsigned count,const float *rays,
     const u64 until=deadline.load(std::memory_order_relaxed),now=until?GetTickCount64():0;
     int slot=-1;
     const bool ownedCandidate=mode.load()!=5 ||
-        (contact_native::caller()-(uintptr_t)g_base==0x66b0ae && flags==0 && count==4 && capacity==256 &&
-         filter && readable(filter,16) && *(const uintptr_t*)filter==(uintptr_t)g_base+0x66e430);
+        (contact_native::caller()-(uintptr_t)g_base==GV_RVA(0x66b0ae) && flags==0 && count==4 && capacity==256 &&
+         filter && readable(filter,16) && *(const uintptr_t*)filter==(uintptr_t)g_base+GV_RVA(0x66e430));
     if (until && now<until && count>0 && count<=R && capacity>0 && capacity<=65536 &&
         ownedCandidate && readable(rays,(size_t)count*32) && readable(heads,(size_t)count*8)) {
         AcquireSRWLockExclusive(&reserveLock);
@@ -108,7 +109,7 @@ static int hook(u8 *manager,unsigned flags,unsigned count,const float *rays,
         auto &rec=records[slot];rec.result=result;
         // Only the observed main-thread query and its pure mask filter.
         // Private aligned scratch; no async ownership and no replacement results.
-        if(mode.load()>=2 && rec.caller==0x66b0ae && rec.filter==0x66e430 &&
+        if(mode.load()>=2 && rec.caller==GV_RVA(0x66b0ae) && rec.filter==GV_RVA(0x66e430) &&
            flags==0 && capacity==256 && count==4 && result>=0 && result<=256) {
             alignas(16) static thread_local u8 privateStorage[256*128];
             alignas(16) u8 *privateHeads[R]{};
@@ -156,16 +157,16 @@ static int hook(u8 *manager,unsigned flags,unsigned count,const float *rays,
                     // 339BCC0 is a pointer SLOT (native 6315A0/62B1C4), not the
                     // manager object received by 62ADC0. Validate the slot again
                     // before accepting this callback-owned scene.
-                    uintptr_t terrain=0;copyMemory(nullptr,(uintptr_t)g_base+0x339bcc0,&terrain,sizeof terrain);
+                    uintptr_t terrain=0;copyMemory(nullptr,(uintptr_t)g_base+GV_RVA(0x339bcc0),&terrain,sizeof terrain);
                     batch->source={copyMemory,nullptr,diagnosticKind,nullptr,terrain,
-                        {(uintptr_t)g_base+0x339c040,(uintptr_t)g_base+0x339c038,(uintptr_t)g_base+0x112a468},8};
+                        {(uintptr_t)g_base+GV_RVA(0x339c040),(uintptr_t)g_base+GV_RVA(0x339c038),(uintptr_t)g_base+GV_RVA(0x112a468)},8};
                     batch->units=g_nativeUnitsPerM;
                     batch->minimumNative={minimum[0],minimum[1],minimum[2]};batch->maximumNative={maximum[0],maximum[1],maximum[2]};
                     batch->originNative={rays[0],rays[1],rays[2]};
                     LARGE_INTEGER a,b,f;QueryPerformanceFrequency(&f);QueryPerformanceCounter(&a);
                     batch->acquire((segment_query::Function)original,manager,adapterScratch);
                     uintptr_t terrainAfter=0;
-                    if(!copyMemory(nullptr,(uintptr_t)g_base+0x339bcc0,&terrainAfter,sizeof terrainAfter)||terrainAfter!=terrain){
+                    if(!copyMemory(nullptr,(uintptr_t)g_base+GV_RVA(0x339bcc0),&terrainAfter,sizeof terrainAfter)||terrainAfter!=terrain){
                         batch->status=contact_capture::Status::Changed;batch->complete=false;
                     }
                     QueryPerformanceCounter(&b);copyMicros[slot]=(b.QuadPart-a.QuadPart)*1000000ull/f.QuadPart;
@@ -217,8 +218,8 @@ static void install() {
     original=contact_native::original;contact_native::observer=hook;
     logf("CONTACT PROBE: observing shared native query hook; inactive until requested");
     static const u8 terrainSig[]={0x48,0x8b,0xc4,0x48,0x89,0x58,0x10,0x4c,0x89,0x48,0x20,0x4c,0x89,0x40,0x18};
-    if(!memcmp(g_base+0x62adc0,terrainSig,sizeof terrainSig)){
-        const auto ts=MH_CreateHook(g_base+0x62adc0,(void*)terrainHook,(void**)&terrainOriginal);
+    if(!memcmp(g_base+GV_RVA(0x62adc0),terrainSig,sizeof terrainSig)){
+        const auto ts=MH_CreateHook(g_base+GV_RVA(0x62adc0),(void*)terrainHook,(void**)&terrainOriginal);
         logf("CONTACT PROBE: passive terrain triangle hook %s; mode 4 only",MH_StatusToString(ts));
     }
 }

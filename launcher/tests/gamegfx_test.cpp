@@ -16,7 +16,7 @@ int wmain() {
         printf("Cannot create isolated graphics fixture (Windows error %ld)\n", (long)opened);
         return 1;
     }
-    DWORD tq = 3, mb = 0x3f400000, lf = 1; RegSetValueExA(h, "TextureQuality", 0, REG_DWORD, (BYTE *)&tq, 4);
+    DWORD tq = 3, mb = 750, lf = 1; RegSetValueExA(h, "TextureQuality", 0, REG_DWORD, (BYTE *)&tq, 4);
     RegSetValueExA(h, "MotionBlurScale", 0, REG_DWORD, (BYTE *)&mb, 4); RegSetValueExA(h, "LensFlares", 0, REG_DWORD, (BYTE *)&lf, 4); RegCloseKey(h);
     json::Value r = J(gamegfx::read());
     CHECK(r.boolean("exists")); CHECK(r.get("entries") && r.get("entries")->a.size() == 3);
@@ -31,9 +31,23 @@ int wmain() {
     e.clear(); code.clear(); std::string ok = gamegfx::save(chg("TextureQuality", "1"), rev, e, code);
     CHECK(e.empty() && !ok.empty());
     std::map<std::string, DWORD> m; gamegfx::readAll(m);
-    CHECK(m["TextureQuality"] == 1 && m["MotionBlurScale"] == 0x3f400000 && m["LensFlares"] == 1 && !m.count("ShadowQuality"));
+    CHECK(m["TextureQuality"] == 1 && m["MotionBlurScale"] == 750 && m["LensFlares"] == 1 && !m.count("ShadowQuality"));
     CHECK(gamegfx::find("ParticleLighting")&&gamegfx::find("ParticleLighting")->editable);
     CHECK(gamegfx::find("WaterCaustics")&&gamegfx::find("WaterCaustics")->editable);
+    CHECK(gamegfx::find("DOFQuality")&&gamegfx::find("DOFQuality")->editable);
+    // Exercise the native setting and the actual feature-creation gate in this test's private fixture.
+    CHECK(gamegfx::find("UpscaleSharpness") && !startup_graphics::nativeDlssSharpening(gamegfx::kKey));
+    CHECK(RegOpenKeyExW(HKEY_CURRENT_USER, gamegfx::kKey, 0, KEY_SET_VALUE, &h)==ERROR_SUCCESS);
+    DWORD nativeSharp=500;
+    CHECK(RegSetValueExA(h,"UpscaleSharpness",0,REG_DWORD,(BYTE*)&nativeSharp,4)==ERROR_SUCCESS);
+    RegCloseKey(h);
+    CHECK(!startup_graphics::nativeDlssSharpening(gamegfx::kKey));
+    for (const char* value : {"1000","373","0","500","1001"}) {
+        auto settings=J(gamegfx::read());e.clear();code.clear();
+        auto result=gamegfx::save(chg("UpscaleSharpness",value),settings.str("revision"),e,code);
+        CHECK((std::string(value)=="1001")?code=="invalid":(!result.empty() && e.empty()));
+        CHECK(startup_graphics::nativeDlssSharpening(gamegfx::kKey)==(std::string(value)!="500"&&std::string(value)!="1001"));
+    }
     const auto state = svc::stateDir();
     CHECK(win::makeDirs(state));
     const auto ini = win::join(state, L"startup-fixture.ini");
@@ -74,7 +88,8 @@ int wmain() {
     CHECK(final.at("UpscaleMethod") == 0 && final.at("AA") == 4 && final.at("UpscaleQuality") == 2);
     profile("xr=4\nvr_aa=DLSS\ndlss_quality=game\n");
     { gamegfx::LaunchGraphics launch; CHECK(launch.prepare(ini, backups, e)); launch.commit(); }
-    CHECK(graphics() == final);
+    CHECK(graphics().at("UpscaleMethod")==1&&graphics().at("AA")==3&&graphics().at("UpscaleQuality")==2);
+    final=graphics();
 
     profile("xr=4\nvr_aa=DLSS\ndlss_quality=quality\n");
     {
@@ -183,6 +198,29 @@ int wmain() {
         CHECK(!result.empty()&&e.empty());if(!result.empty())launch.commit();}
     CHECK(graphics().at("AA")==3&&graphics().at("UpscaleMethod")==1&&graphics().at("UpscaleQuality")==3);
     CHECK(win::readFile(file,afterFailure)&&afterFailure.find("unknown_calibration=unchanged")!=std::string::npos);
+    // 29 Nov: the game's saved choice is DLAA while gotvr.ini already says quality (the owner's launcher "kept going back to DLAA"). Saving
+    // Quality changes nothing in the INI and must still set the game's saved choice.
+    {const DWORD dlaa=4,none=0;CHECK(RegSetValueExA(h,"AA",0,REG_DWORD,(const BYTE*)&dlaa,4)==ERROR_SUCCESS);CHECK(RegSetValueExA(h,"UpscaleMethod",0,REG_DWORD,(const BYTE*)&none,4)==ERROR_SUCCESS);
+        std::string same;CHECK(win::readFile(file,same)&&same.find("dlss_quality=quality")!=std::string::npos);
+        gamegfx::LaunchGraphics launch;e.clear();code.clear();
+        auto result=inifiles::save(fixture,"gotvr",change,win::sha256(same),e,code,[&](const std::string& proposed,std::string& error,std::string&){return launch.prepareText(proposed,backups,error);});
+        CHECK(!result.empty()&&e.empty());if(!result.empty())launch.commit();
+        std::string after;CHECK(win::readFile(file,after)&&after==same);}
+    CHECK(graphics().at("AA")==3&&graphics().at("UpscaleMethod")==1&&graphics().at("UpscaleQuality")==3);
+    // VR disables monitor VSync even with game-controlled AA, or missing upscaler
+    // fields. Flat play and failed startup transactions retain the saved value.
+    DWORD sync=4;
+    CHECK(RegSetValueExA(h,"VSync",0,REG_DWORD,(BYTE*)&sync,4)==ERROR_SUCCESS);
+    {gamegfx::LaunchGraphics launch;CHECK(launch.prepareText("[gotvr]\nxr=4\nplay_mode=flat\n",backups,e));launch.commit();}
+    CHECK(graphics().at("VSync")==4);
+    {gamegfx::LaunchGraphics launch;CHECK(launch.prepareText("[gotvr]\nxr=0\n",backups,e));launch.commit();}
+    CHECK(graphics().at("VSync")==4);
+    {gamegfx::LaunchGraphics launch;CHECK(launch.prepareText("[gotvr]\nxr=4\nvr_aa=dlss\ndlss_quality=game\n",backups,e));
+        CHECK(graphics().at("VSync")==0);}
+    CHECK(graphics().at("VSync")==4);
+    CHECK(RegDeleteValueA(h,"UpscaleMethod")==ERROR_SUCCESS);
+    {gamegfx::LaunchGraphics launch;CHECK(launch.prepareText("[gotvr]\nxr=4\nvr_aa=dlss\ndlss_quality=quality\n",backups,e));launch.commit();}
+    CHECK(graphics().at("VSync")==0&&!graphics().count("UpscaleMethod"));
     // A newly created profile must not accept a revision from another path.
     const auto rootSnapshot=graphics();const auto rootRevision=J(gamegfx::read()).str("revision");
     CHECK(RegCreateKeyExW(HKEY_CURRENT_USER,testKey.c_str(),0,nullptr,0,KEY_ALL_ACCESS,nullptr,&modern,nullptr)==ERROR_SUCCESS);
@@ -190,6 +228,95 @@ int wmain() {
     RegCloseKey(modern);e.clear();code.clear();
     CHECK(gamegfx::save(chg("TextureQuality","1"),rootRevision,e,code).empty()&&code=="changed");
     CHECK(RegDeleteKeyW(HKEY_CURRENT_USER,testKey.c_str())==ERROR_SUCCESS);
+    // Reproduce the tester's TAA -> DLSS Performance -> TAA sequence through
+    // actual INI transactions, then launch preparation. Neither path may silently
+    // keep TAA when DLSS was selected; opening/reading must have no side effects.
+    const DWORD taa=3,zero=0,one=1,three=3;
+    CHECK(RegSetValueExA(h,"AA",0,REG_DWORD,(const BYTE*)&taa,4)==ERROR_SUCCESS);
+    CHECK(RegSetValueExA(h,"UpscaleMethod",0,REG_DWORD,(const BYTE*)&zero,4)==ERROR_SUCCESS);
+    CHECK(RegSetValueExA(h,"UpscaleQuality",0,REG_DWORD,(const BYTE*)&three,4)==ERROR_SUCCESS);
+    CHECK(win::writeFileAtomic(file,"[gotvr]\nxr=4\nvr_aa=taa\ndlss_quality=quality\ncalibration=keep\n"));
+    for(bool dlss:{true,false}) {
+        std::string old;CHECK(win::readFile(file,old));
+        auto edits=J(dlss?"[{\"section\":\"gotvr\",\"key\":\"vr_aa\",\"value\":\"DLSS\"},{\"section\":\"gotvr\",\"key\":\"dlss_quality\",\"value\":\"performance\"}]":
+                         "[{\"section\":\"gotvr\",\"key\":\"vr_aa\",\"value\":\"TAA\"}]");
+        gamegfx::LaunchGraphics save;e.clear();code.clear();
+        auto result=inifiles::save(fixture,"gotvr",edits,win::sha256(old),e,code,
+            [&](const std::string& proposed,std::string& error,std::string&){return save.prepareText(proposed,backups,error);});
+        if(result.empty()||!e.empty())printf("AA sequence save failed: %s (%s)\n",e.c_str(),code.c_str());
+        CHECK(!result.empty()&&e.empty());if(!result.empty())save.commit();
+        gamegfx::LaunchGraphics launch;CHECK(launch.prepare(file,backups,e));launch.commit();
+        auto selected=graphics();CHECK(selected.at("AA")==3&&selected.at("UpscaleMethod")==DWORD(dlss?1:0)&&selected.at("UpscaleQuality")==1);
+        std::string saved;CHECK(win::readFile(file,saved)&&saved.find("calibration=keep")!=std::string::npos);
+        auto snapshot=graphics();(void)gamegfx::read();CHECK(graphics()==snapshot);
+    }
+    // In-game Defaults can restore incompatible screen effects and fullscreen.
+    // Fix them at VR launch, preserve quality/desktop dimensions, and roll back a
+    // failed launch. Saving an unrelated AA selection does not apply these changes.
+    for(const char* name:{"Fullscreen","ExclusiveFullscreen","ScreenSpaceReflections","AmbientOcclusionQuality"})
+        CHECK(RegSetValueExA(h,name,0,REG_DWORD,(const BYTE*)&one,4)==ERROR_SUCCESS);
+    // All advertised Off fields really prepare Off, while Medium DOF remains
+    // the player's choice, including on a failed launch and across presets.
+    for(const auto& field:vr_graphics_policy::off) {
+        if(!strcmp(field.name,"VSync"))continue; // tested independently above
+        CHECK(RegSetValueExA(h,field.name,0,REG_DWORD,(const BYTE*)&field.registryMax,4)==ERROR_SUCCESS);
+    }
+    CHECK(RegSetValueExA(h,"DLSSG",0,REG_DWORD,(const BYTE*)&one,4)==ERROR_SUCCESS);
+    CHECK(RegSetValueExA(h,"DOFQuality",0,REG_DWORD,(const BYTE*)&three,4)==ERROR_SUCCESS);
+    CHECK(RegSetValueExA(h,"ScreenSpaceShadows",0,REG_DWORD,(const BYTE*)&zero,4)==ERROR_SUCCESS);
+    DWORD width=1920;
+    CHECK(RegSetValueExA(h,"WindowWidth",0,REG_DWORD,(const BYTE*)&width,4)==ERROR_SUCCESS);
+    const auto incompatible=graphics();
+    profile("xr=4\nvr_aa=taa\nrender_size=4096\n");
+    {gamegfx::LaunchGraphics save;CHECK(save.prepareText("[gotvr]\nxr=4\nvr_aa=taa\nrender_size=4096\n",backups,e));save.commit();}
+    CHECK(graphics()==incompatible);
+    {gamegfx::LaunchGraphics launch;CHECK(launch.prepare(ini,backups,e));auto pending=graphics();
+        CHECK(pending.at("Fullscreen")==0&&pending.at("ExclusiveFullscreen")==0);
+        for(const auto& field:vr_graphics_policy::off)CHECK(pending.at(field.name)==0);
+        CHECK(pending.at("DLSSG")==0&&pending.at("DOFQuality")==3);
+        CHECK(pending.at("AmbientOcclusionQuality")==0&&pending.at("ScreenSpaceReflections")==0&&pending.at("ScreenSpaceShadows")==1);}
+    CHECK(graphics()==incompatible);
+    profile("xr=4\nplay_mode=flat\nvr_aa=taa\nrender_size=4096\n");
+    {gamegfx::LaunchGraphics launch;CHECK(launch.prepare(ini,backups,e));launch.commit();}
+    CHECK(graphics()==incompatible);
+    profile("xr=4\nvr_aa=taa\nrender_size=0\n");
+    {gamegfx::LaunchGraphics launch;CHECK(launch.prepare(ini,backups,e));launch.commit();}
+    CHECK(graphics().at("Fullscreen")==1&&graphics().at("ExclusiveFullscreen")==1);
+    CHECK(RegSetValueExA(h,"ScreenSpaceShadows",0,REG_DWORD,(const BYTE*)&three,4)==ERROR_SUCCESS);
+    profile("xr=4\nvr_aa=taa\nrender_size=4096\n");
+    {gamegfx::LaunchGraphics launch;CHECK(launch.prepare(ini,backups,e));launch.commit();}
+    CHECK(graphics().at("Fullscreen")==0&&graphics().at("ExclusiveFullscreen")==0&&graphics().at("ScreenSpaceShadows")==3);
+    DWORD actualWidth=0,bytes=4;
+    CHECK(RegQueryValueExA(h,"WindowWidth",nullptr,nullptr,(BYTE*)&actualWidth,&bytes)==ERROR_SUCCESS&&actualWidth==width);
+    const auto compatible=graphics();
+    {gamegfx::LaunchGraphics launch;CHECK(launch.prepare(ini,backups,e));launch.commit();}
+    CHECK(graphics()==compatible); // Owner's already-working values are a no-op.
+    // Simulate another run enabling every locked setting, including VSync.
+    // Preparation must do the work again, never treat a prior launch as enough.
+    for(const auto& field:vr_graphics_policy::off)
+        CHECK(RegSetValueExA(h,field.name,0,REG_DWORD,(const BYTE*)&field.registryMax,4)==ERROR_SUCCESS);
+    CHECK(RegSetValueExA(h,"DLSSG",0,REG_DWORD,(const BYTE*)&one,4)==ERROR_SUCCESS);
+    {gamegfx::LaunchGraphics launch;CHECK(launch.prepare(ini,backups,e));launch.commit();}
+    for(const auto& field:vr_graphics_policy::off)CHECK(graphics().at(field.name)==0);
+    CHECK(graphics().at("DLSSG")==0&&graphics().at("DOFQuality")==3);
+    e.clear();code.clear();
+    const auto dofRevision=J(gamegfx::read()).str("revision");
+    CHECK(!gamegfx::save(chg("DOFQuality","4"),dofRevision,e,code).empty()&&e.empty());
+    {gamegfx::LaunchGraphics launch;CHECK(launch.prepare(ini,backups,e));launch.commit();}
+    CHECK(graphics().at("DOFQuality")==4); // Explicit player edit survives a VR launch.
+    // Tester sequence: only shadow quality changed in the mod launcher,
+    // Ultra -> Low -> Ultra. No other native setting or INI value may drift.
+    DWORD ultra=4;CHECK(RegSetValueExA(h,"ShadowQuality",0,REG_DWORD,(const BYTE*)&ultra,4)==ERROR_SUCCESS);
+    std::string originalIni;CHECK(win::readFile(ini,originalIni));
+    for(const char* quality:{"0","4"}) {
+        auto expected=graphics();expected["ShadowQuality"]=DWORD(std::stoi(quality));
+        e.clear();code.clear();const auto revision=J(gamegfx::read()).str("revision");
+        CHECK(!gamegfx::save(chg("ShadowQuality",quality),revision,e,code).empty()&&e.empty());
+        CHECK(graphics()==expected);
+        {gamegfx::LaunchGraphics launch;CHECK(launch.prepare(ini,backups,e));launch.commit();}
+        CHECK(graphics()==expected);
+        std::string after;CHECK(win::readFile(ini,after)&&after==originalIni);
+    }
     RegCloseKey(h);
     printf(fails ? "graphics tests FAILED\n" : "graphics tests passed\n");
     RegDeleteKeyW(HKEY_CURRENT_USER, testRoot.c_str());

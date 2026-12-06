@@ -7,18 +7,26 @@
 // right lt rt rs_up rs_down rs_left rs_right ls_up ...), several joined by '+', or a VR action (wheel, hud, none).
 // Context first: theatre / menus get plain pad semantics; gameplay adds snap turn, the item wheel and head gestures.
 #pragma once
+#include "item_wheel_selection.h"
+#include "game_layout.h"
 
 #include "movement_policy.h"
 #include "input_context.h"
 #include "bow.h"
 #include "throw.h"
+#include "duel_pouch.h"
 #include "menu_gesture.h"
 #include "contact_feedback.h"
 #include "view_turn.h"
+#include "manual_third_person.h"
+#include "vive_wand_input.h"
 namespace vrin {
+static bool manualThird();
+static bool canSwitchCamera();
+static void switchCamera();
 bool trainingCinematic(); // Child native scene owns input, independently of UI presentation.
 bool cinematicInput(); // All native cutscenes use prompt controls and suppress VR item actions.
-static std::atomic<int> cleanFlickCfg{1},cleanFlickAllowed{0};static std::atomic<u64> cleanFlickAllowedAt{0};
+static std::atomic<int> cleanFlickCfg{1};   // Read legacy configuration; VR blade cleaning is disabled.
 #ifdef GOTVR_ISOLATED_VR_TEST
 static std::atomic<int> menuReleaseEnabled{1}; // Match production; session-only A/B may explicitly disable.
 #else
@@ -76,8 +84,8 @@ static std::atomic<int> thrTestStock{-1}; static std::atomic<int> thrInHandBlur{
 static std::atomic<int> thrDirectReady{0}; static std::atomic<u64> thrDSeq{0}, thrDAt{0}, thrRbReq{0}; static std::atomic<int> thrDHand{-1}, thrInHand{1}; static std::atomic<int> thrHeldFlip{0}; static std::atomic<float> thrHeldFwdCm{0.0f}, thrWeight{0.3f}, thrRollDeg{0.0f}; static std::atomic<int> thrKFrame{1}, thrNoStreak{0}; static std::atomic<int> thrInHandDraw{1};   // 0.22.60 the throwing hand; the kunai in the hand (throw_kunai_in_hand, throw_kunai_in_hand_fwd_cm)   // 0.22.59 direct: ready (thrk::directTick, the game thread); a direct release (thrk:: launches it); the game thread asks for the quick-fire instead
 static std::atomic<u64> thrKAt{0}, thrKSeq{0}; static std::atomic<float> thrKDir[3] = {}, thrKFrom[3] = {}; static std::atomic<float> thrKFactor{1.0f}; static std::atomic<int> thrKTarget{-1}; static std::atomic<u32> thrKTargetGen{0};
 static std::atomic<u64> nThrTakes{0}, nThrThrows{0}, nThrAssisted{0}, nThrDrops{0}, nThrSelect{0}, nThrCancel{0};
-struct ThrPress { u64 from, until; u32 m; }; static ThrPress thrPr[8]; static u64 thrRbPendAt = 0, thrRbPendUntil = 0;   // 0.22.80 8 (the ghost weapons' selection + throw)
-static void thrPress(u32 m, u64 from, u32 ms) { int k = 0; for (int i = 1; i < 8; i++) if (thrPr[i].until < thrPr[k].until) k = i; thrPr[k] = {from, from + ms, m}; }
+struct ThrPress { u64 from, until; u32 m; bool kunaiWheel; }; static ThrPress thrPr[8]; static u64 thrRbPendAt = 0, thrRbPendUntil = 0;   // 0.22.80 8 (the ghost weapons' selection + throw)
+static void thrPress(u32 m, u64 from, u32 ms, bool kunaiWheel=false) { int k = 0; for (int i = 1; i < 8; i++) if (thrPr[i].until < thrPr[k].until) k = i; thrPr[k] = {from, from + ms, m, kunaiWheel}; }
 // 0.22.80 GHOST WEAPONS (docs/GHOST_WEAPONS_THROW_BRIEF.md; research docs/research/ghost-weapons-r0-r1.md): the pouch behind your back gives the ghost
 // weapon selected (the five below, unlocked and in stock; X / Y cycle them while one is held). Two classes, as the game has them:
 //  - aimed (wind chime, firecracker, black powder bomb): the bow's slot "THROW" - selected at the take with the game's L2 + D-pad left + the face
@@ -96,6 +104,34 @@ static std::atomic<int> invCap[ammo::N_ITEMS] = {};   // the capacities (Jin+0x4
 static int thrQuickHip = 1, qkSel = 0;   /* 0.22.92 the hip's quick selection (thr::QK_KUNAI or a quick gadget's kind) */
 static int gwOn = 1, gwSel = 0, gwAimHold = 1, gwQuickArc = 0, gwSelPend = 0; static u64 gwSelBusy = 0; static std::atomic<u64> nGwSelDeferred{0}; static float gwSpeed = 20.0f, gwGravity = 12.6f, gwQuickSpeed = 25.0f; static std::atomic<int> gwSmokeSteer{1}; static std::atomic<int> gwHideWindupMs{0}; static inline const char *fmtSpeed(float v) { static thread_local char b[32]; snprintf(b, sizeof b, ": %.1f m/s", v); return b; }   /* 0.22.116 the gadget drop's measured speed */   /* 0.22.107 throw_hide_windup_ms: the aimed class's THROW gadget hidden from your release till its projectile is aimed (0 = off) */   /* 0.22.83 throw_arc_quick / throw_arc_quick_speed_mps / throw_smoke_steer */ static u32 gwR2LeadMs = 200;
 static std::atomic<u64> gwAt{0}, gwSeq{0}; static std::atomic<float> gwLand[3] = {}, gwFrom[3] = {}, gwDir[3] = {}, gwSpeedOut{0.0f}; static std::atomic<int> gwKind{0}, gwTarget{-1}, gwUsedArc{0}, gwThrowHand{-1};   /* 0.22.116 gwThrowHand: the hand of the last ghost weapon throw (GWFLY) */ static std::atomic<u32> gwTargetGen{0};
+// Freeze a release until its matching native animation spawns the object.
+// A second pouch must not replace an earlier animation's hand or landing point.
+struct GwRelease {
+    u64 at, seq;
+    int kind, hand, target;
+    u32 gen;
+    float from[3], dir[3], land[3], speed;
+    bool assisted;
+    bool fresh(u64 now) const { return at && now >= at && now - at < 1500; }
+};
+static SRWLOCK gwReleaseLock = SRWLOCK_INIT;
+static GwRelease gwPending[GW_N]{}; // slot zero is the shared aimed animation
+static void rememberThrow(const GwRelease &v) {
+    AcquireSRWLockExclusive(&gwReleaseLock);
+    gwPending[gwInfo[v.kind].aimed ? 0 : v.kind] = v;
+    ReleaseSRWLockExclusive(&gwReleaseLock);
+}
+static GwRelease pendingThrow(int slot) {
+    AcquireSRWLockShared(&gwReleaseLock);
+    const auto v = gwPending[slot];
+    ReleaseSRWLockShared(&gwReleaseLock);
+    return v;
+}
+static void finishThrow(int slot, u64 seq) {
+    AcquireSRWLockExclusive(&gwReleaseLock);
+    if (gwPending[slot].seq == seq) gwPending[slot] = {};
+    ReleaseSRWLockExclusive(&gwReleaseLock);
+}
 static std::atomic<int> gwTestKind{0}, gwTestStart{0};
 // 0.22.104 (owner: "your aiming GUI never showed - can you just use the game's but only have it appear when my free hand is up and have it land where the
 // pointer shows?"): for the aimed ghost weapons the game's own arc (and its landing point) is the aim line - drawn only while your free hand is raised
@@ -145,8 +181,30 @@ static std::atomic<int> xyGateY{0};   /* 0.22.97 Y held back by the throwables' 
 static std::atomic<float> gwCurl[6][3] = {{-1, -1, -1}, {-1, -1, -1}, {-1, -1, -1}, {-1, -1, -1}, {-1, -1, -1}, {-1, -1, -1}};   /* 0.22.114 throw_gadget_curl_<name>: the fingers' grip / index / thumb curl round each ghost weapon (-1 = a full fist) */
 static std::atomic<int> gwHeldKind{0}; static int gwModelSlot[GW_N] = {-1, -1, -1, 12, 12, 12}; static thr::Grip gwGrip[GW_N]; static const thr::Grip gwGripDef[GW_N] = {{}, {-1.0f, -2.0f, -2.0f, 0.0f, 0.0f, 0.0f}, {3.0f, -3.0f, -1.5f, -20.0f, 65.0f, -10.0f}, {0.0f, 0.0f, -2.5f, 0.0f, 0.0f, 0.0f}, {-2.0f, 1.0f, -2.0f, 100.0f, -35.0f, -15.0f}, {}};   /* 0.22.115 your headset grips (smoke, sticky, powder, chime) */   // 0.22.94 smoke / sticky: the bombs' models (bmod), first simulator values   // 0.22.82 tuned on the simulator (BUGLOG)   // 0.22.82 the held model: Jin's gadget slot per ghost weapon (gotvr.cpp gwr)
 static u32 thrMask(u64 now) { u32 m = 0; for (auto &p : thrPr) if (p.m && now >= p.from && now < p.until) m |= p.m; return m; }
+static void cancelDuelThrows() {
+    // This poll can precede the sword rail update or reuse a pose. Cancel even
+    // then, before the held item consumes X/Y. Keep the grip edge and the
+    // game's existing quick-slot restore, so exiting cannot spend an item.
+    if (gwAt.exchange(0)) {
+        AcquireSRWLockExclusive(&gwReleaseLock);
+        for (auto &v : gwPending) v = {};
+        ReleaseSRWLockExclusive(&gwReleaseLock);
+    }
+    thrKAt = 0;
+    for (auto &p : thrPr) p = {};
+    thrRbPendAt = thrRbPendUntil = gwSelBusy = gwL2Until = 0;
+    gwSelPend = 0; gwThrowSel = false;
+    if (thrSys.h[0].held != thr::NONE || thrSys.h[1].held != thr::NONE) {
+        thrSys.reset();
+        thrHeld[0] = 0; thrHeld[1] = 0; gwHeldKind = 0;
+        gwArcUp = 0; ++nThrCancel;
+        InterlockedIncrement(&gwArc.seq); gwArc.n = gwArc.snapped = 0; InterlockedIncrement(&gwArc.seq);
+    }
+    if (thrHudUntil.load()) thrHudUntil = 0;
+    if (gwFreezeView.load()) gwFreezeView = 0;
+}
 static const int THR_KUNAI_AMMO = 18;   // the quick-fire ammo kind the game's wheel sets for the kunai (D-pad left), read at 0x1CE2D44 (research 0.22.57)
-static int thrSelected() { return g_base ? *(volatile int *)(g_base + 0x1CE2D44) : -1; }
+static int thrSelected() { return g_base ? *(volatile int *)(g_base + GV_RVA(0x1CE2D44)) : -1; }
 static bow::Cfg bowCfg; static bow::Sys bowSys; static int bowOn = 1; static u32 bowLongDir = 0x8 /* D-pad right: the long bow */, bowHalfDir = 0x1 /* D-pad up: the half bow (owner) */, bowSwitchDir = 0x8;
 // 0.19.60 where the bow points (room space, unit): the arrow's line from the string hand through the bow hand while one is drawn, else the
 // bow hand's pointing ray; followed through the bow's weight (bow_weight / bow_longbow_weight: seconds of lag, a heavier bow swings slower).
@@ -173,7 +231,7 @@ static std::atomic<float> bowLimbLocal[3] = {}; static std::atomic<int> bowLimbO
 // as before. bow_steady 0 = as before.
 static int bowSteady = 1; static float bowSteadyS = 0.14f, bowSteadySlow = 6.0f, bowSteadyFast = 45.0f; static std::atomic<float> bowSteadyTauNow{0.0f}; static std::atomic<u64> nBowSteady{0};
 static inline float bowSteadyTau(float baseTau, float steadyS, float degPerS, float slow, float fast) {   // the lag for this turn speed
-    if (!(steadyS > baseTau)) return baseTau; float w = fast > slow ? (degPerS - slow) / (fast - slow) : 1.0f; w = w < 0 ? 0 : w > 1 ? 1 : w; w = w * w * (3.0f - 2.0f * w); return steadyS + (baseTau - steadyS) * w; }   /* 0.19.78 the bow hand's -Z (room) and the bow's visible shooting line in the controller's axes (from the pose job) */
+    return bow::steadyTime(baseTau,steadyS,degPerS,slow,fast); }
 static inline void qRot(const float q[4], const float v[3], float o[3]) {   // v rotated by the unit quaternion q (x y z w)
     const float x = q[0], y = q[1], z = q[2], w = q[3]; const float t[3] = {2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0])};
     o[0] = v[0] + w * t[0] + (y * t[2] - z * t[1]); o[1] = v[1] + w * t[1] + (z * t[0] - x * t[2]); o[2] = v[2] + w * t[2] + (x * t[1] - y * t[0]); }
@@ -189,6 +247,8 @@ struct Cfg {
     int menuGestSteam = 1, steamRuntime = 0;   // 0.22.250 menu_gesture_steamvr (1): on SteamVR with Touch-type controllers the gesture is on whatever menu_gesture says - SteamVR keeps the left menu button for its own dashboard, so the game never gets it (owner, 16 Nov)
     int menuGest = 0, menuGestMs = 2000;   // 0.22.244 menu_gesture ([gotvr], 0): opens the pause menu - 0.22.277 the left trigger + the left upper button (Quest Y) held with nothing in your hands
     int viewHoldMoving = 1;   // 0.22.9 view_hold_moving
+    int lookSteer = 1;   /* 27 Nov look_at_steer ([controls], read only): in the game's look-at mode the game camera is steered onto where your head looks, and the left stick is not passed */
+    int rideDir = 1;   /* 29 Nov ride_direction ([controls], read only): -1 = as walking, 0 = head, 1 = the left controller's pointing direction (default) - while riding (Jin's mode 15) only */
     int moveDir = 0;   /* 23 Nov move_direction ([controls]): 0 = head (default), 1 = controller - the left controller's pointing direction */
     int moveHead = 1; int crouchStopMs = 150; int ltStandoff = 1, ironWill = 1;   // 0.19.15 / 0.19.17 iron_will_button the left trigger first taps D-pad up (the standoff), Focus after 0.2 s   // 0.18.22 (owner: "movement totally headset oriented at all times"): the left stick's forward = where the headset looks NOW
 };
@@ -201,6 +261,9 @@ static Cfg cfg;
 // scenePressNote (the run with the horses left no log to look at): every left X / Y press in a scene - Jin's cutscene mode 6, his use-animation 7, mode 9,
 // a scripted activity, a flat screen - is written down with the buttons the game got from that pad build. Writes a line only; changes nothing.
 static std::atomic<int> usePromptXY{1}; static bool promptXHeld = false, promptYHeld = false; static std::atomic<u64> nPromptXY{0};
+// 30 Nov stance_switch_y.h: R2 held, then the left Y = the game's Y (the Wind stance in the game's stance selector). stance_switch_y (gotvr.ini, read only, 1).
+// scene_stick_chord (read only, 1): both sticks pressed in a scene that owns the controls = the game's L3 + R3 (below, the scene mapping).
+static stance_switch_y::State stSw, stSwX; static bool stSwHeld = false, stSwXHeld = false; static int stanceSwitchY = 1, sceneStickChord = 1, stanceTutKatana = 1 /* 30 Nov 13:16 stance_tutorial_katana (read only) */; static bool stTutR2 = false; static std::atomic<int> blockByKatana{0};   /* 30 Nov 13:16: the block mask is the katana's own (the swd tick), not the lesson's wooden sword's */ static std::atomic<u64> nStTut{0}; static std::atomic<u64> nStSw{0}, nStSwRefused{0}, nSceneChord{0};
 static void scenePressNote(u32 rawXY, bool flat, bool cinematic, u32 sent) {
     static u32 was = 0; static u64 n = 0; const u32 edge = rawXY & ~was; was = rawXY; if (!edge) return; const int jm = g_jinMode.load(std::memory_order_relaxed), am = g_activityMode.load(std::memory_order_relaxed);
     if (!(flat || cinematic || jm == 6 || jm == 7 || jm == 9 || am != scripted_activity::None) || n++ >= 80) return;
@@ -309,7 +372,9 @@ static void loadCfg(const wchar_t *ini) {
       char bb[128]; char dd[64]; snprintf(dd, 64, "%g %g %g", bowRot[0].load(), bowRot[1].load(), bowRot[2].load()); str("blowgun_grip_rot_deg", dd, bb, 128); float r4[3] = {bowRot[0].load(), bowRot[1].load(), bowRot[2].load()};
       if (sscanf(bb, "%f %f %f", &r4[0], &r4[1], &r4[2]) == 3) for (int k = 0; k < 3; k++) blowRot[k] = fmaxf(-180.0f, fminf(180.0f, r4[k])); }   /* 0.19.68 owner: "get rid of the bow angle fix" */   /* 0.19.65 */
     str("move_follows_head", "1", b, 128); cfg.moveHead = atoi(b) != 0;
-    str("move_direction", "head", b, 128); cfg.moveDir = (!_stricmp(b, "controller") || !_stricmp(b, "hand") || !strcmp(b, "1")) ? 1 : 0;   /* 23 Nov read only; a missing key = head, as before */
+    str("look_at_steer", "1", b, 128); cfg.lookSteer = strcmp(b, "0") ? 1 : 0;   /* 27 Nov read only; a missing key = on */
+    str("move_direction", "head", b, 128); cfg.moveDir = (!_stricmp(b, "controller") || !_stricmp(b, "hand") || !strcmp(b, "1")) ? 1 : 0;
+    str("ride_direction", "controller", b, 128); cfg.rideDir = (!_stricmp(b, "controller") || !_stricmp(b, "hand") || !strcmp(b, "1")) ? 1 : (!_stricmp(b, "head") || !strcmp(b, "0")) ? 0 : -1;   /* Existing explicit walking and head choices apply while riding. */   /* 23 Nov read only; a missing key = head, as before */
     str("view_hold_moving", "1", b, 128); cfg.viewHoldMoving = atoi(b) != 0;   /* 0.22.9: 1 = while the left stick is pushed the game camera's own turns stay out of the view (any sword state); 0 = only with the game's sword drawn (0.19.63) */   /* 0.18.22: 1 = forward is always the headset's forward; 0 = taken at move start / snap / menu (0.18.21) */
     // 0.18.81 (owner: "the fast travel button isn't working in the menu"): the map's fast travel is Triangle (Xbox Y), which no Quest
     // button sent - Quest Y is X (Square) and Quest X opens the item wheel, which menus don't have. In menus Quest X now sends Y.
@@ -317,6 +382,8 @@ static void loadCfg(const wchar_t *ini) {
     str("menu_left_primary", "x", b, 128); cfg.menuLPrimary = parseOut(b); str("menu_left_secondary", "y", b, 128); cfg.menuLSecondary = parseOut(b);
     cfg.menuGestSteam = GetPrivateProfileIntW(L"gotvr", L"menu_gesture_steamvr", 1, ini) != 0;
     usePromptXY = GetPrivateProfileIntW(L"gotvr", L"use_prompt_xy", 1, ini) != 0 ? 1 : 0;   // 22 Nov, read only
+    stanceSwitchY = GetPrivateProfileIntW(L"gotvr", L"stance_switch_y", 1, ini) != 0 ? 1 : 0; stanceTutKatana = GetPrivateProfileIntW(L"gotvr", L"stance_tutorial_katana", 1, ini) != 0 ? 1 : 0; sceneStickChord = GetPrivateProfileIntW(L"gotvr", L"scene_stick_chord", 1, ini) != 0 ? 1 : 0;   // 30 Nov, read only
+    logf("controls: the right trigger held (the game's R2: its stance selector), then the left Y -> the game's Y (the Wind stance): %s and the left X -> the game's X (the Moon stance) (stance_switch_y) | both sticks pressed in a scene that owns the controls -> L3 + R3: %s (scene_stick_chord)", stanceSwitchY ? "ON" : "off", sceneStickChord ? "ON" : "off");
     logf("controls: while Jin uses something in the world (his mode 7: a horse, a shrine) the left X / Y are the game's own X / Y: %s (use_prompt_xy)", usePromptXY.load() ? "ON" : "off");
     {   // is SteamVR the OpenXR runtime of this run? vr_runtime = steamvr, or auto / empty with SteamVR as the system's active runtime (what the loader then picks)
         wchar_t rt[32] = L"", act[MAX_PATH] = L""; GetPrivateProfileStringW(L"gotvr", L"vr_runtime", L"auto", rt, 32, ini); DWORD bytes = sizeof act;
@@ -366,6 +433,7 @@ static std::atomic<u64> jumpAt{0}; static std::atomic<u64> soTryAt{0};   // 0.19
 // must never train a persistent stick rotation (collision and animation are
 // not measurements of the game's input coordinate system).
 static std::atomic<float> stickWorldYaw{0}, stickMag{0}, moveFix{0}; static std::atomic<u64> stickAt{0}, nMoveFixes{0};
+static std::atomic<int> padOutLX{0}, padOutLY{0}, kickNow{0}, chordNow{0}, lookZero{0};   // 29 Nov move_trace.h: the left stick the mod passes on and what is active - written in build(), read only by the trace
 static std::atomic<u64> stickSampleAt{0};
 #ifdef GOTVR_ISOLATED_VR_TEST
 static std::atomic<u64> simDrawNeutralArmedAt{0};
@@ -373,7 +441,77 @@ static std::atomic<int> simDrawNeutralMs{0};
 #endif
 static std::atomic<float> headYawNow{0}, headPitchNow{0}; static std::atomic<bool> headingReset{true}; static std::atomic<int> headYawOk{0}; static std::atomic<u64> nMoveStarts{0}, nHeadMoves{0};
 static view_turn::State viewTurn;
-static std::atomic<float> camPosW[3] = {}; static std::atomic<int> camPosOk{0}; static float flatCamPos[3] = {0, 0, 0}; static bool flatCamOk = false; static std::atomic<u64> nLoadFace{0};   /* 0.19.91 the game camera's world position (from the pose hook) */                                       // yaw (deg, + = left) the composed view is turned past the game camera
+static std::atomic<float> camPosW[3] = {}; static std::atomic<int> camPosOk{0}; static std::atomic<float> camFwdW[3] = {}; static std::atomic<float> camAxW[6] = {};   /* 27 Nov the game camera's other two axes (its world rows 1 and 2) */ static std::atomic<u64> lookAtAt{0}, nLookSteer{0}; static std::atomic<float> lookTgtYawW{0.0f}, lookTgtPitchW{0.0f}; static std::atomic<u64> lookTgtAt{0};   /* 29 Nov the look-at target you look at: its direction from the game camera (world yaw / pitch, deg) and when it was last published (wui) */ static std::atomic<u64> bowGameAtHandAt{0}, bowGameAwayAt{0}; static std::atomic<float> bowGameAwayCm{0.0f};   /* 29 Nov the game's own animation holds / does not hold the bow at Jin's left hand (the pose job, GetTickCount64; bowApply) */
+static std::atomic<u64> promptNearAt{0}; static std::atomic<u64> frozenSceneAt{0};   /* 29 Nov the game's clock stands still in first-person play (prologue_targeting_game: GetTickCount64 of its last tick there, 0 = not) */   /* 29 Nov the game shows one of its own prompts on something within reach of Jin (wui, kind 1) */   /* 27 Nov the tick the game's look-at mode was last seen up (wui: Jin's mode 7, no activity, a CInvestigateTarget marker); lookSteer steps */   /* 26 Nov the game camera's forward (its world row 0), for the investigate reticle */ static float flatCamPos[3] = {0, 0, 0}; static bool flatCamOk = false; static std::atomic<u64> nLoadFace{0};   /* 0.19.91 the game camera's world position (from the pose hook) */                                       // yaw (deg, + = left) the composed view is turned past the game camera
+// Direct pickup deliberately skips the wheel. In the frozen introduction
+// waiting for that wheel at release left the game without an RB press.
+// Keep this relay separate from ordinary throws: the script owns the target,
+// origin, inventory and outcome. A held button is one press, never a retry.
+static u64 lessonKunaiUntil=0;
+static unsigned lessonKunaiHands=0;
+static float lessonKunaiX=0,lessonKunaiY=0;
+static bool kunaiClockStopped(){
+    if(!g_base)return false;
+    // UI census: 22 reached zero before every forced throw, while 7 is a
+    // menu and 9 a load. A generic frozen frame alone must never steer.
+    const auto *scales=reinterpret_cast<const volatile float*>(g_base+RVA_CLOCK+0x84);
+    return scales[22]==0.f && scales[7]>0.f && scales[9]>0.f &&
+           *reinterpret_cast<const volatile float*>(g_base+RVA_CLOCK+8)==0.f;
+}
+static bool trackLessonKunai(const thr::Out& to){
+    const unsigned held=(thrSys.h[0].held==thr::KUNAI?1u:0u)|(thrSys.h[1].held==thr::KUNAI?2u:0u);
+    const bool previous=to.hand>=0 && to.hand<2 && (lessonKunaiHands & (1u<<to.hand));
+    lessonKunaiHands&=held;
+    if(held && kunaiClockStopped())lessonKunaiHands|=held;
+    return previous;
+}
+static bool frozenKunaiScene(){
+    const u64 at=frozenSceneAt.load(), tick=GetTickCount64();
+    return at && tick>=at && tick-at<300;
+}
+static void releaseLessonKunai(u64 now,bool allowed,int stock,const float *headQ,const float *direction){
+    if(!allowed || !stock || !g_base)return;
+    // A grab that began before time stopped may still own these two
+    // selection pulses. Preserve other items' pending input.
+    for(auto &p:thrPr)if(p.kunaiWheel)p={};
+    thrRbPendAt=thrRbPendUntil=0;thrRbReq.exchange(0);thrKAt=0;
+    const int prior=thrSelected();
+    if(prior!=THR_KUNAI_AMMO){
+        // Same verified single-player quick-fire slot as sticky/smoke.
+        // Never issue RB for a different item if the game takes ownership.
+        auto *slot=reinterpret_cast<volatile LONG*>(g_base+GV_RVA(0x1CE2D44));
+        if(InterlockedCompareExchange(slot,THR_KUNAI_AMMO,prior)!=prior && thrSelected()!=THR_KUNAI_AMMO){
+            logf("THROW LESSON: quick-fire changed during release, no input sent");
+            return;
+        }
+        // Retain the real selection behind a borrowed sticky/smoke slot.
+        // A first unlock can have no selection: never restore an empty slot.
+        const int back=gwQfRestoreAt && prior==gwQfMine ? gwQfPrev : prior;
+        gwQfPrev=back;gwQfMine=THR_KUNAI_AMMO;
+        gwQfRestoreAt=back>0 && back!=THR_KUNAI_AMMO ? now+1500 : 0;
+    }
+    // The prompt asks for left stick toward the target together with RB.
+    // Convert the physical release from room space to the game's stick
+    // axes once. Never feed it back into movement intent or stick history.
+    lessonKunaiX=lessonKunaiY=0;
+    float f[3];thr::headFwd(headQ,f);
+    const float fl=std::hypot(f[0],f[2]),dl=std::hypot(direction[0],direction[2]);
+    if(headYawOk.load() && gameYawOk.load() && fl>.2f && dl>.15f &&
+       std::isfinite(fl+dl+headYawNow.load()+gameYaw.load())){
+        lessonKunaiX=(f[0]*direction[2]-f[2]*direction[0])/(fl*dl);
+        lessonKunaiY=(f[0]*direction[0]+f[2]*direction[2])/(fl*dl);
+        movement_policy::rotate(lessonKunaiX,lessonKunaiY,headYawNow.load()-gameYaw.load());
+    }
+    lessonKunaiUntil=now+120;
+    logf("THROW LESSON: native kunai requested, quick-fire %d -> %d, stock %d",prior,thrSelected(),stock);
+}
+static bool lessonKunaiPress(u64 now,bool allowed){
+    if(!lessonKunaiUntil)return false;
+    if(!allowed || now>=lessonKunaiUntil || !kunaiClockStopped() || thrSelected()!=THR_KUNAI_AMMO){
+        lessonKunaiUntil=0;return false;
+    }
+    return true;
+}
 static float lastGameYaw = 0; static bool lastYawOk = false; static u64 lastPoll = 0; static std::atomic<u64> bleedUntil{0}; static bool catching = false;
 static std::atomic<u64> drawnSeenAt{0}, nDrawnBleed{0}, nMoveBleed{0}; static std::atomic<float> bleedDeg{0};   /* 0.22.9 polls holding the view while moving, degrees of game-camera turn kept out of the view */
 static std::atomic<float> gamePitch{0}, bowYawW{0}, bowPitchW{0}; static std::atomic<int> bowWOk{0}; static std::atomic<u64> nBowSteer{0}, nBowAnchored{0}; static float bowPitchSign = 1.0f;   /* 0.19.64 the game camera aimed along the bow */   /* 0.19.63 the game's sword drawn (set by gotvr each katana frame) */
@@ -385,17 +523,27 @@ static u64 kickAt = 0, flatFrom = 0; static bool kickFirst = true; static std::a
 // 0.18.54 cbt_assist=1 ONLY (off by default; owner: no attack animations in VR - kept as a setting to compare): the game's own attack
 // button pressed for a moment so Jin's attack plays when the katana's blow lands (bypasses blockMask; also works in flat play)
 static std::atomic<u32> forceMask{0}; static std::atomic<u64> forceUntil{0}, nForced{0};
-static std::atomic<u64> forceFrom{0};
+static std::atomic<u64> forceFrom{0}, guardButtonUntil{0}, guardButtonReadUntil{0};
 // 0.18.63 (review): one slot - a new press of the same button never cuts an active one short (the keep-drawn tap inside a block's
 // guard hold), and forcePressFresh releases a held button for gapMs first so the game sees a NEW press (a parry right after a block)
 static bool forceActive(u32 m, u64 now) { return (forceMask.load() & m) && now >= forceFrom.load() && now < forceUntil.load(); }
-static void forcePress(u32 m, u32 ms) { const u64 now = GetTickCount64(); nForced++;
+static u32 forcedButtons(u64 now,u64 guardEnd) {
+    if (now<forceUntil.load()) return now>=forceFrom.load() ? forceMask.load() : 0u;
+    return now<guardEnd ? (u32)XB_X : 0u;
+}
+static u32 forcedButtons(u64 now) { return forcedButtons(now,guardButtonUntil.load()); }
+static void forcePress(u32 m, u32 ms) { const u64 now = GetTickCount64(); guardButtonUntil=0; nForced++;
     if (forceActive(m, now) && forceMask.load() == m) { if (forceUntil.load() < now + ms) forceUntil = now + ms; return; }
     forceMask = m; forceFrom = now; forceUntil = now + ms; }
-static u32 forcePressFresh(u32 m, u32 ms, u32 gapMs) { const u64 now = GetTickCount64(); nForced++;
+static u32 forcePressFresh(u32 m, u32 ms, u32 gapMs) { const u64 now = GetTickCount64(); guardButtonUntil=0; nForced++;
     if (!forceActive(m, now)) { forceMask = m; forceFrom = now; forceUntil = now + ms; return 0; }
     forceMask = m; forceFrom = now + gapMs; forceUntil = now + gapMs + ms; return gapMs; }
 static std::atomic<u32> blockMask{0}; static std::atomic<u64> nBlocked{0};   // 0.18.29: pad buttons held off (the game's sword attacks while the physical katana is in hand)
+// Metadata in the same publication as the mask. Only the physical challenge
+// may pass while the right hand rests on the adult sword's sheathed hilt.
+static std::atomic<bool> sheathTriggerReserved{false};
+constexpr u32 standoffAtSheathedHilt = 1u << 31;
+static input_context::StandoffTrigger standoffTrigger;
 static u64 chordTurnAt = 0;   // 0.18.72
 static std::atomic<u32> extReqMask{0}; static std::atomic<u64> extReqSeq{0}, nExt{0}; static u64 extSeen = 0, extStart = 0, extUntil = 0; static u32 extMask = 0;
 static void requestChord(u32 m) { extReqMask = m; extReqSeq++; }
@@ -416,7 +564,31 @@ static void recenterView();               // 0.18.7: the wheel's "Recenter view"
 static void animHold(int shortHold);       // 0.18.9: the game's animation owns Jin's arms (flute until you move / dodge; takedown / quick attack 2.5 s)
 static void animMoved();                   // 0.18.9: you moved or dodged: a flute hold ends
 static float contactLevelAt(int h, u64 now);
-static void pulse(int h, float amp, u32 ms) { if (!S || h<0 || h>1) return; S->hapPulseAmp[h] = fmaxf(amp,contactLevelAt(h,nowMs())); S->hapPulseMs[h] = ms; InterlockedIncrement(&S->hapPulseSeq[h]); }
+static void pulse(int h, float amp, u32 ms, bool keepCoveringPulse=false, bool freshContact=false, bool collisionOnly=false, bool *published=nullptr) {
+    if(published)*published=false;
+    if (!S || h<0 || h>1) return;
+    const u64 now=nowMs();const float level=fmaxf(amp,contactLevelAt(h,now));
+    static SRWLOCK writers[2]={SRWLOCK_INIT,SRWLOCK_INIT};
+    AcquireSRWLockExclusive(&writers[h]);
+    auto &clock=S->pulseClock[h];
+    if (keepCoveringPulse && S->hapPulseSeq[h]) {
+        const u32 age=(u32)now-clock.issuedMs;
+        const u32 duration=S->hapPulseMs[h];
+        // An incidental weapon crossing on an already resolved strike must not
+        // replace the stronger, longer contact pulse already reaching this hand.
+        if (age<duration && ((collisionOnly && S->hapPulseAmp[h]>amp) ||
+            (S->hapPulseAmp[h]>=level && ms<=duration-age))) {
+            ReleaseSRWLockExclusive(&writers[h]);
+            return;
+        }
+    }
+    gvWriteBegin(&clock.sequence);
+    S->hapPulseAmp[h]=level;S->hapPulseMs[h]=ms;clock.issuedMs=(u32)now;
+    InterlockedIncrement(&S->hapPulseSeq[h]);
+    gvPulseWriteEnd(&clock.sequence,freshContact && level==amp);
+    if(published)*published=true;
+    ReleaseSRWLockExclusive(&writers[h]);
+}
 // 0.22.112 (owner: "there was no left controller rumble when shooting the bowgun"): the host plays a one-shot pulse, but from the next frame on it plays the
 // game's rumble level for that hand instead - the game's own shot rumble (a weak level on the low motor = the left hand) took the pulse over, and when
 // that level fell to nothing the host stopped the hand, the pulse with it. A held pulse also lifts the hand's LEVEL to amp for ms, so the host keeps it
@@ -429,24 +601,38 @@ static float grabAmp[2] = {}; static u64 grabUntil[2] = {};
 // They do not write the OpenXR mailbox from an animation/physics worker.
 static SRWLOCK contactFeedbackLock = SRWLOCK_INIT;
 static contact_feedback::BatchGate contactGate[2];
-static contact_feedback::Envelope contactPending[2], contactFloor[2];
+static contact_feedback::Envelope contactPending[2], contactFloor[2], contactScrape[2];
 static bool contactCancel[2]={};
 static float contactLevelAt(int h, u64 now) {
     AcquireSRWLockShared(&contactFeedbackLock);
-    const float level=contactFloor[h].level(now);
+    const float level=fmaxf(contactFloor[h].level(now),contactScrape[h].level(now));
     ReleaseSRWLockShared(&contactFeedbackLock);
     return level;
 }
 static void contactFeedbackFrame(int h, u64 now, u64 epoch, bool enabled, bool valid,
-                                 const contact_feedback::Contact *contacts, unsigned count) {
+                                 const contact_feedback::Contact *contacts, unsigned count, u64 poseTimeNs=0,
+                                 void (*onImpact)(int,const contact_feedback::ImpactSound &,u64)=nullptr) {
     if (h<0 || h>1) return;
     AcquireSRWLockExclusive(&contactFeedbackLock);
     const auto &g=contactGate[h];
-    const bool interrupted=!enabled || !valid || !g.have || epoch!=g.epoch || now<g.sample || now-g.sample>250;
-    const auto p=contactGate[h].step(now,epoch,enabled,valid,contacts,count);
+    // Pose time identifies physical contact. The shared motor mailbox uses host uptime.
+    const u64 sampleNs=poseTimeNs?poseTimeNs:now*1000000ull;
+    const bool interrupted=!enabled || !valid || g.discontinuous(sampleNs,epoch);
+    const bool repeated=!interrupted && sampleNs==g.sampleNs;
+    contact_feedback::ImpactSound sound,secondSound;
+    const auto p=contactGate[h].stepAt(sampleNs,epoch,enabled,valid,contacts,count,1.f,
+                                       onImpact?&sound:nullptr,onImpact?&secondSound:nullptr);
+    if (repeated && g.have) { ReleaseSRWLockExclusive(&contactFeedbackLock); return; }
     if (interrupted || !contactGate[h].have) { contactPending[h].reset(); contactCancel[h]=true; }
     else contactPending[h].add(now,p);
+    const float slide=contact_feedback::motorScrape(contactGate[h].scrape);
+    contactScrape[h].reset();
+    if (!interrupted && slide>0) contactScrape[h].add(now,{slide,50});
     ReleaseSRWLockExclusive(&contactFeedbackLock);
+    if (onImpact && !interrupted) {
+        if(sound.surface)onImpact(h,sound,now);
+        if(secondSound.surface)onImpact(h,secondSound,now);
+    }
 }
 static float hapLevelAt(int h, u64 now) {
     const float ordinary = hapMix(gameLv[h], holdAmp[h], holdUntil[h] && now < holdUntil[h]);
@@ -454,12 +640,17 @@ static float hapLevelAt(int h, u64 now) {
     return fmaxf(pickup,contactLevelAt(h,now));
 }
 static void contactFeedbackTick(u64 now, const bool allowed[2]) {
-    contact_feedback::Pulse p[2]; bool refresh[2];
+    contact_feedback::Pulse p[2]; bool refresh[2],fresh[2];
     AcquireSRWLockExclusive(&contactFeedbackLock);
     for (int h=0;h<2;++h) {
         if (!allowed[h]) { contactGate[h].reset(); contactPending[h].reset(); }
-        p[h]=contactPending[h].take(now);
-        refresh[h]=contactFloor[h].until!=0 || p[h].milliseconds;
+        static bool wasSliding[2]{};
+        if (!allowed[h]) contactScrape[h].reset();
+        const bool sliding=contactScrape[h].level(now)>0;
+        fresh[h]=now>=contactPending[h].began && now-contactPending[h].began<=12;
+        p[h]=contactPending[h].takeImpact(now);
+        refresh[h]=wasSliding[h] || sliding || contactFloor[h].until!=0 || p[h].milliseconds;
+        wasSliding[h]=sliding;
         if (contactCancel[h] || !allowed[h] || !contactFloor[h].level(now)) contactFloor[h].reset();
         contactCancel[h]=false;
         if (allowed[h]) contactFloor[h].add(now,p[h]);
@@ -468,7 +659,11 @@ static void contactFeedbackTick(u64 now, const bool allowed[2]) {
     for (int h=0;h<2;++h) {
         if (!refresh[h]) continue;
         const float level=hapLevelAt(h,now);
-        if (p[h].milliseconds) pulse(h,level,p[h].milliseconds);
+        // A stronger grab, combat or game rumble already covers this lower contact.
+        // Keep its original sequence and ending time. The independent contact floor
+        // still carries the portion of the tap left after the stronger cue finishes.
+        if (p[h].milliseconds && level<=p[h].amplitude)
+            pulse(h,p[h].amplitude,p[h].milliseconds,true,fresh[h],true);
         if (S) S->hapLevel[h]=level;
     }
 }
@@ -477,9 +672,9 @@ static void contactFeedbackTick(u64 now, const bool allowed[2]) {
 // rumble down to the cue. A held pulse that is still playing is no longer replaced by a WEAKER one: the weaker one waits, and plays what is left of its
 // own time when the stronger one ends (hapHoldTick). A stronger or equal one replaces it at once, as before.
 static float heldNextAmp[2] = {0.0f, 0.0f}; static u64 heldNextUntil[2] = {0, 0}; static std::atomic<u64> nHeldWaited{0};
-static void pulseHeld(int h, float amp, u32 ms) { if (h < 0 || h > 1) return; const u64 t = nowMs();
+static void pulseHeld(int h, float amp, u32 ms,bool *published=nullptr) { if(published)*published=false; if (h < 0 || h > 1) return; const u64 t = nowMs();
     if (holdUntil[h] && t < holdUntil[h] && amp < holdAmp[h]) { if (t + ms > holdUntil[h] && (!heldNextUntil[h] || t + ms > heldNextUntil[h] || amp > heldNextAmp[h])) { heldNextAmp[h] = amp; heldNextUntil[h] = t + ms; } nHeldWaited++; nHeldPulses++; return; }
-    heldNextUntil[h] = 0; pulse(h, amp, ms); holdAmp[h] = amp; holdUntil[h] = t + ms; if (S) S->hapLevel[h] = hapLevelAt(h, t); nHeldPulses++; }
+    heldNextUntil[h] = 0; pulse(h, amp, ms,false,false,false,published); holdAmp[h] = amp; holdUntil[h] = t + ms; if (S) S->hapLevel[h] = hapLevelAt(h, t); nHeldPulses++; }
 static void pulseGrab(int h, float amp, u32 ms) { if (h < 0 || h > 1) return; amp = 1.0f; if (ms < 120) ms = 120; grabAmp[h] = amp; grabUntil[h] = nowMs() + ms; pulseHeld(h, amp, ms); }
 static inline float blowLeftHum(float breath) { const float b = breath < 0 ? 0.0f : breath > 1 ? 1.0f : breath; return 0.18f + 0.32f * b; }   // 0.22.113 the left hand while the breath is held
 static void hapHoldTick(u64 now) { for (int h = 0; h < 2; h++) {
@@ -539,25 +734,56 @@ static void ovPublish(const bool atHead[2], bool gameplay, int wheelHand = 0) {
     gvWriteEnd(&S->ovSeq);
 }
 // 0.22.121 CHAIN ASSASSINATION (owner: "if there is an option for chain assassinating, have the assassinate button always do that"): the game chains the
-// next assassination on Triangle (Y) after a stealth kill; the assassinate button (Quest Y = Square) sends Y instead while that window is open - from a
-// kill of yours that followed a Quest Y press within 2.5 s, for chain_assassinate_ms (3500; 0 = off)
+// next assassination on Triangle. A recent kill can extend the sequence, but a new press needs a current prompt on another living target.
 static std::atomic<u64> lSecAt{0}, chainUntil{0}; static std::atomic<int> chainMs{3500}; static std::atomic<u64> nChainY{0};
 static inline bool chainOpen(u64 now, u64 until) { return until && now < until; }
 static inline u64 chainAfterKill(u64 now, u64 lastPress, int ms) { return ms > 0 && lastPress && now >= lastPress && now - lastPress < 2500 ? now + (u64)ms : 0; }
 // 0.22.235 ASSASSINATE ON Y (owner 15 Nov: "Y is disabled from doing anything ... i want it to trigger the enemy assasination when the prompt is up ... and if Jin can
 // chain assasinate, then double tapping Y achieves that"). With the katana drawn the left Y sends nothing (quietY). The game's own offer is read from its prompt: a
 // CUiPrompt on the canvas whose world anchor is a living character (gotvr.cpp wui::assn) -> assnOfferUntil. A Y press then sends the button's usual output (Square:
-// the assassination, the game's arms). Chain: a Y press while the chain is on offer (the 0.22.121 window after your kill, or a prompt on ANOTHER living character
+// the assassination, the game's arms). Chain: a Y press while the chain is on offer (a new prompt on ANOTHER living character
 // within 4 s of the assassination press) sends Triangle; a second tap within assassinate_double_ms (450) of the assassination press is remembered and sent as
 // Triangle (short presses, 3 at most) as soon as the chain is on offer. assassinate_y 0 = as before. NOT YET SEEN IN THE GAME: that the assassination prompt is
 // such a prompt - the ASSN log lines and the flat diagnostic marks (numpad 7 / Ctrl+numpad 7) answer it.
 static std::atomic<int> assnX{1}; static bool assnXHeld = false, assnYTri = false; static std::atomic<u64> nAssnX{0};   /* 0.22.246 assassinate_x (1): while the game offers an assassination the left X is the assassination (the game's X / Square) and the left Y its chain (Y / Triangle); X then neither heals nor opens the wheel */ static std::atomic<u64> assnChainPressAt{0}, assnChainTarget{0};   /* 0.22.247 the chain press (Y -> Triangle) and whom it should take: the view turns onto that enemy (gotvr.cpp, assassinate_chain_face) */ static std::atomic<int> assnWhy{0};   /* 0.22.245 a Y press that sent nothing: the game thread lists what is on the canvas (gotvr.cpp wui::assn) */ static std::atomic<u64> assnOfferUntil{0}, assnChainUntil{0}, assnPressAt{0}, assnTarget{0}, assnPressTarget{0}, nAssnY{0}, nAssnChain{0}, nAssnDouble{0}; static std::atomic<int> assnOn{1}, assnDoubleMs{450};
+// The kill timer can keep an assassination sequence eligible. Only a fresh
+// on-screen offer for a different living character can authorize Triangle.
+struct AssnOffers { u64 first=0, chain=0; bool following=false; };
+static SRWLOCK assnOfferLock=SRWLOCK_INIT;
+static u64 assnOfferFrom=0;
+static std::atomic<u64> assnChosenTarget{0};
+static void publishAssnOffers(u64 first,u64 next,u64 from,u64 firstUntil,u64 nextUntil) {
+    AcquireSRWLockExclusive(&assnOfferLock);
+    assnTarget=first; assnOfferUntil=firstUntil;
+    assnChainTarget=next; assnChainUntil=nextUntil; assnOfferFrom=from;
+    ReleaseSRWLockExclusive(&assnOfferLock);
+}
+static AssnOffers readAssnOffers(u64 now) {
+    AcquireSRWLockShared(&assnOfferLock);
+    const u64 pressed=assnPressAt.load(), last=assnPressTarget.load();
+    AssnOffers result;
+    result.following=pressed && now>=pressed && (now-pressed<4000 || chainOpen(now,chainUntil.load()));
+    if (chainOpen(now,assnOfferUntil.load())) result.first=assnTarget.load();
+    if (result.following && last && assnOfferFrom==pressed && chainOpen(now,assnChainUntil.load())) {
+        const u64 other=assnChainTarget.load();
+        if (other!=last) result.chain=other;
+    }
+    ReleaseSRWLockShared(&assnOfferLock);
+    return result;
+}
+static void beginAssn(u64 target,u64 now,bool chain) {
+    AcquireSRWLockExclusive(&assnOfferLock);
+    assnPressTarget=target; assnPressAt=now; lSecAt=now;
+    if (chain) { assnChosenTarget=target; assnChainPressAt=now; }
+    ReleaseSRWLockExclusive(&assnOfferLock);
+}
 struct AssnY { u64 lastAssn = 0, wantUntil = 0, pulseUntil = 0, nextPulse = 0; int pulses = 0, cur = 0; bool dbl = false, pulsed = false;
     // one pad build: down / edge = the left Y; offer / chain = what the game offers now. Returns 0 nothing of its own, 1 the assassination (the button's usual output), 2 Triangle
     int step(bool down, bool edge, bool offer, bool chain, u64 now, int dblMs) { dbl = false; pulsed = false;
         if (edge) { const bool second = lastAssn && dblMs > 0 && now - lastAssn <= (u64)dblMs;
             if (chain) cur = 2; else if (offer) { cur = 1; if (second) { wantUntil = lastAssn + 4000; dbl = true; } else lastAssn = now; } else { cur = 0; if (second) { wantUntil = lastAssn + 4000; dbl = true; } } }
-        if (!down) cur = 0;
+        if (!down || (cur==1 && !offer) || (cur==2 && !chain)) cur=0;
+        if (!chain) pulseUntil=0;
         if (wantUntil) { if (now >= wantUntil || (pulses > 0 && now >= pulseUntil && (!chain || pulses >= 3))) { wantUntil = 0; pulses = 0; nextPulse = 0; }
             else if (chain && now >= nextPulse && pulses < 3) { pulseUntil = now + 150; nextPulse = now + 450; pulses++; pulsed = true; } }
         return now < pulseUntil ? 2 : cur; } };
@@ -593,16 +819,35 @@ static void finishActionStick(XINPUT_GAMEPAD &g, u64 now) {
 // Device presence cannot depend on a first focused input poll: the game may
 // stop querying a disconnected user before the host finishes starting. Publish
 // a neutral configured VR pad immediately; focus/tracking still govern actions.
+static std::atomic<u64> promptVrAct{0};
+static u32 promptAxes(float x,float y) {
+    return (x>.45f?1u:0)|(x<-.45f?2u:0)|(y>.45f?4u:0)|(y<-.45f?8u:0);
+}
+static void promptHandActivity(const GvHand (&hands)[2],u64 now) {
+    static std::atomic<u64> previous[2]{};
+    for(int h=0;h<2;++h){
+        const auto& hand=hands[h];
+        const u64 bits=(hand.buttons&(0xffff0000u|GV_BTN_PRIMARY|GV_BTN_SECONDARY|GV_BTN_STICK|GV_BTN_MENU)) |
+            (u64(promptAxes(hand.stick[0],hand.stick[1]))<<32) | ((hand.trigger>.45f?1ull:0ull)<<36) |
+            ((hand.squeeze>.65f?1ull:0ull)<<37);
+        if(bits&~previous[h].exchange(bits,std::memory_order_relaxed))promptVrAct.store(now,std::memory_order_relaxed);
+    }
+}
 static bool padPresent(){return everActive || (cfg.enabled && g_cfg.xr==4 && !g_playFlat);}
 static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
+    static manual_third_person::Hold cameraHold;
+    static manual_third_person::MenuChord padMenu;
+    static manual_third_person::CarriedHand carried[2];
     static menu_gesture::Cinematic cinematicMenu;
+    static input_context::HorseCharge horseCharge;
     memset(&g, 0, sizeof g); nPolls++;
-    if (!cfg.enabled) { cinematicMenu.reset();return false; }
-    if (!S) { cinematicMenu.reset();return padPresent(); }
+    if (!cfg.enabled) { standoffTrigger.interrupt(true);cameraHold.interrupt();padMenu={};horseCharge={};cinematicMenu.reset();return false; }
+    if (!S) { standoffTrigger.interrupt(true);cameraHold.interrupt();padMenu={};horseCharge={};cinematicMenu.reset();return padPresent(); }
     GvHand hd[2]; GvPose head{}; u32 act = 0, hv = 0; LONG64 smp = 0;
-    if (!gvRead(&S->inSeq, [&] { act = S->inActive; hd[0] = S->hand[0]; hd[1] = S->hand[1]; smp = S->inSamples; })) { cinematicMenu.reset();return padPresent(); }
+    if (!gvRead(&S->inSeq, [&] { act = S->inActive; hd[0] = S->hand[0]; hd[1] = S->hand[1]; smp = S->inSamples; })) { horseCharge={};cinematicMenu.reset();return padPresent(); }
     if(tutorial_trace::active()){auto &r=tutorial_trace::raw;r.valid=true;r.active=act;r.samples=(uint64_t)smp;r.readAt=GetTickCount64();
         for(int h=0;h<2;++h){r.axes[h*2]=hd[h].stick[0];r.axes[h*2+1]=hd[h].stick[1];r.buttons[h]=hd[h].buttons;}}
+    GvHand physical[2]={hd[0],hd[1]};
     static input_context::MenuRelease menuRelease;
     if(menuReleaseEnabled)for(unsigned h=0;h<2;++h)hd[h].buttons=menuRelease.filter(h,hd[h].buttons,ctxFlat,
         !ctxFlat&&wasFlat,GV_BTN_PRIMARY|GV_BTN_SECONDARY|GV_BTN_MENU|GV_BTN_STICK);
@@ -621,21 +866,96 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
     { const int h = simWgH.load(); const u64 tn = nowMs(); if ((h == 0 || h == 1) && tn < simWgUntil.load()) { const float t = (float)(tn - simWgT0.load()) * 0.001f, w = 6.2831853f * simWgHz.load(), a = simWgCm.load() * 0.01f;
         const float dx = a * sinf(w * t), dy = 0.5f * a * sinf(2.0f * w * t); hd[h].grip.p[0] += dx; hd[h].grip.p[1] += dy; hd[h].aim.p[0] += dx; hd[h].aim.p[1] += dy; } }
     { const u64 tn = nowMs(); if (tn < simXyUntil.load()) hd[0].buttons |= simXyBtn.load() == 2 ? GV_BTN_SECONDARY : GV_BTN_PRIMARY; }
-    gvRead(&S->poseSeq, [&] { head = S->head; hv = S->poseValid; });
+    const bool gotHead=gvRead(&S->poseSeq, [&] { head = S->head; hv = S->poseValid; });
     hapHoldTick(nowMs());   // 0.22.112 a held pulse's end: the hand back to the game's rumble
     static LONG64 lastSmp = -1; static u64 lastSmpT = 0; const u64 now = nowMs();
-    if (smp != lastSmp) { lastSmp = smp; lastSmpT = now; }
+    const bool freshInput=smp!=lastSmp;
+    if (freshInput) { lastSmp = smp; lastSmpT = now; }
     const bool live = act && now - lastSmpT < 250;   // XR-002: older than 250 ms / not focused -> neutral (but stay connected)
+    if(live && freshInput)promptHandActivity(physical,now);
     if(tutorial_trace::active()){tutorial_trace::raw.live=live;tutorial_trace::raw.age=now-lastSmpT;}
     const bool childCinematic=cinematicInput();
+    const bool tracked=gotHead&&hv&&(physical[0].poseValid&5)==5&&(physical[1].poseValid&5)==5;
+    const bool nearHead=tracked&&dist(physical[0].grip.p,head.p)<=cfg.headM&&dist(physical[1].grip.p,head.p)<=cfg.headM;
+    // A writer can momentarily own the pose block. Keep the existing hold
+    // across that read without counting a new sample; a 250 ms gap cancels it.
+    const auto camera=live&&!gotHead ? manual_third_person::HoldResult{cameraHold.timing||cameraHold.release,false,false}
+        : cameraHold.step(now,freshInput&&live,live&&tracked&&!ctxFlat&&!childCinematic&&canSwitchCamera(),
+        nearHead,physical[0].trigger,physical[1].trigger);
+    if(camera.consume)for(auto &hand:hd){hand.trigger=0;hand.buttons&=~(u32)GV_BTN_TRIGGER;}
+    if(camera.pulse)for(int h=0;h<2;++h)pulse(h,.55f,75);
+    if(!live || ctxFlat || childCinematic || manualThird() || camera.toggle)lessonKunaiUntil=0;
+    if(camera.toggle){
+        lessonKunaiHands=0;
+        switchCamera();padMenu={};cancelContextActions();snap.on=catching=false;viewTurn.setHold(0.f);
+        rsDriveUntil=lungeUntil=0;guardButtonUntil=guardButtonReadUntil=forceFrom=forceUntil=0;forceMask=0;
+        headingReset=true;turnArmed=false;kickFirst=false;stickMag=0;
+        sceneFacingPending=!manualThird();
+        horseCharge={};cinematicMenu.reset();flatSaved=false;
+        bowSys={};thrSys={};bowHeld=0;bowDraw=0;bowArrowSt=0;bowAimOk=0;bowWOk=0;
+        bowTapR3Until=bowTapSwUntil=bowArrowUntil=0;
+        gwL2Until=gwQfRestoreAt=0;gwThrowSel=false;gwGameSel=0;gwFreezeView=0;thrHudUntil=0;
+        for(unsigned h=0;h<2;++h){
+            thrHeld[h]=0;prevBtn[h]=0;trigWas[h]=atHeadWas[h]=false;
+            // The upper word contains Steam Frame's native XInput buttons.
+            const u32 controlBits=0xffff0000u|GV_BTN_PRIMARY|GV_BTN_SECONDARY|GV_BTN_MENU|GV_BTN_STICK|GV_BTN_GRIP;
+            carried[h].capture(physical[h].buttons&controlBits,physical[h].squeeze);
+        }
+    }
+    for(unsigned h=0;h<2;++h){
+        if(live&&freshInput)carried[h].observe(physical[h].buttons,physical[h].squeeze);
+        hd[h].buttons&=~carried[h].buttons;physical[h].buttons&=~carried[h].buttons;
+        if(carried[h].squeeze)hd[h].squeeze=physical[h].squeeze=0.f;
+    }
+    const bool padOnly=manualThird();
+    const bool ridingNow = g_jinMode.load(std::memory_order_relaxed) == 15;
+    if (!live || ctxFlat || padOnly || childCinematic || activityBody() || camera.consume || !cfg.ltStandoff)
+        standoffTrigger.interrupt(!live || physical[0].trigger > .6f);
+    if (!ridingNow || !live || ctxFlat || childCinematic || activityBody()) horseCharge={};
     struct ScenePress { const XINPUT_GAMEPAD &g; u32 raw; bool on, flat, cine; ~ScenePress() { if (on) scenePressNote(raw, flat, cine, g.wButtons); } } scenePress{g, hd[0].buttons & (u32)(GV_BTN_PRIMARY | GV_BTN_SECONDARY), live, ctxFlat, childCinematic};   // 22 Nov
     cinematicMenu.context(live&&!ctxFlat&&childCinematic,now);
-    const bool contactAllowed[2]={live&&!ctxFlat&&!childCinematic&&!activityBody()&&(hd[0].poseValid&5)==5,
-                                  live&&!ctxFlat&&!childCinematic&&!activityBody()&&(hd[1].poseValid&5)==5};
+    const bool contactAllowed[2]={live&&!padOnly&&!ctxFlat&&!childCinematic&&!activityBody()&&(hd[0].poseValid&5)==5,
+                                  live&&!padOnly&&!ctxFlat&&!childCinematic&&!activityBody()&&(hd[1].poseValid&5)==5};
     contactFeedbackTick(now,contactAllowed);
-    if (!live) { gvWriteBegin(&S->ovSeq);S->ovActivity=0;gvWriteEnd(&S->ovSeq); headingReset = true; if (everActive) nStale++; snap.on = false; cancelContextActions(); trigWas[0] = trigWas[1] = false; ovPublish(atHeadWas, false); return padPresent(); }
+    static vive_wand::Press wandPress[2];
+    vive_wand::Click wandClick[2];
+    for(int h=0;h<2;h++){
+        const auto &hand=physical[h];
+        const bool down=live && (hand.buttons&GV_BTN_STICK) && strstr(S->inProfile[h],"/vive_controller");
+        wandClick[h]=wandPress[h].update(down,h==0 && (hand.buttons&GV_BTN_GRIP),hand.stick[0],hand.stick[1]);
+    }
+    if (!live) { S->padPollMs=0; padMenu={};gvWriteBegin(&S->ovSeq);S->ovActivity=0;gvWriteEnd(&S->ovSeq); headingReset = true; if (everActive) nStale++; snap.on = false; cancelContextActions(); trigWas[0] = trigWas[1] = false; ovPublish(atHeadWas, false); return padPresent(); }
     if (ctxFlat) headingReset = true;
     everActive = true; nActive++;
+    S->padPollMs = static_cast<LONG64>(now);
+    if(padOnly){
+        // Use the unmodified controller samples. Touch gestures and head-relative
+        // locomotion have no ownership of the native gamepad in this view.
+        const bool frame=(physical[0].buttons&physical[1].buttons&GV_BTN_FRAME_PAD)!=0;
+        float lx=physical[0].stick[0],ly=physical[0].stick[1];
+        for(unsigned h=0;h<2;++h){
+            const auto &hand=physical[h];const u32 buttons=hand.buttons;
+            const bool wmrMenu=h==0 && strstr(S->inProfile[h],"/microsoft/motion_controller") && (buttons&GV_BTN_STICK) && (buttons&GV_BTN_GRIP);
+            const bool chord=wandClick[h]==vive_wand::Click::menu||wmrMenu;
+            const bool center=wandClick[h]==vive_wand::Click::centre;
+            if(frame)g.wButtons|=(WORD)(buttons>>16);
+            else{
+                const bool primary=(buttons&GV_BTN_PRIMARY)||center;
+                if(!h)g.wButtons|=padMenu.step((buttons&GV_BTN_MENU)||chord,primary&&!chord,lx,ly,now);
+                if(primary&&!chord&&(h||!padMenu.muteX))g.wButtons|=h?XB_A:XB_X;
+                if(buttons&GV_BTN_SECONDARY)g.wButtons|=h?XB_B:XB_Y;
+                if(h&&(buttons&GV_BTN_MENU))g.wButtons|=XB_START;
+            }
+            if(!chord && (buttons&GV_BTN_STICK) && !center)g.wButtons|=h?XB_R3:XB_L3;
+            if(!chord && (hand.squeeze>.6f || (buttons&GV_BTN_GRIP)))g.wButtons|=h?XB_RB:XB_LB;
+        }
+        g.bLeftTrigger=camera.consume?0:(BYTE)(255.f*fmaxf(0.f,fminf(1.f,physical[0].trigger)));
+        g.bRightTrigger=camera.consume?0:(BYTE)(255.f*fmaxf(0.f,fminf(1.f,physical[1].trigger)));
+        g.sThumbLX=axis(lx);g.sThumbLY=axis(ly);g.sThumbRX=axis(physical[1].stick[0]);g.sThumbRY=axis(physical[1].stick[1]);
+        gvWriteBegin(&S->ovSeq);S->ovActivity=0;gvWriteEnd(&S->ovSeq);
+        wasFlat=ctxFlat;ovPublish(atHeadWas,false);
+        return true;
+    }
     const bool nativeActivity=activityBody()&&!ctxFlat;
     const bool nativeInput=nativeActivity||(childCinematic&&!ctxFlat);
     // These contexts return before turning. Remember a live neutral stick so
@@ -658,12 +978,24 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
     if(!ctxFlat&&!nativeInput&&sceneFacingPending.load()&&gameplayFacingReady()&&sceneFacingPending.exchange(false))alignViewToGame();
     wasFlat = ctxFlat; if (!ctxFlat && flatArmReset) *flatArmReset = false;   // 0.22.120 the next flat context starts its held-input check afresh
     gvWriteBegin(&S->ovSeq);S->ovActivity=nativeActivity?(u32)g_activityMode.load():0;gvWriteEnd(&S->ovSeq);
-    // Vive has no A/X buttons: its pad click is the activity's lower face button.
-    if(nativeInput)for(int h=0;h<2;h++)if(strstr(S->inProfile[h],"/vive_controller") && (hd[h].buttons&GV_BTN_STICK))hd[h].buttons|=GV_BTN_PRIMARY;
+    // Wands have a single trackpad per hand. Use the same centre click and
+    // left-grip menu chord as manual third person. Scripted prompts also
+    // accept the existing outer-pad click with its native stick-click bit.
+    for(int h=0;h<2;h++){
+        auto &hand=hd[h];
+        if(wandClick[h]==vive_wand::Click::none)continue;
+        if(wandClick[h]==vive_wand::Click::menu){
+            hand.buttons=(hand.buttons&~(u32)(GV_BTN_GRIP|GV_BTN_STICK))|GV_BTN_MENU;
+            hand.squeeze=0;
+        }else if(wandClick[h]==vive_wand::Click::centre){
+            hand.buttons|=GV_BTN_PRIMARY;
+            if(!nativeInput)hand.buttons&=~(u32)GV_BTN_STICK;
+        }else if(nativeInput)hand.buttons|=GV_BTN_PRIMARY;
+    }
     static scripted_activity::InputGate activityGate;
     const bool activityChanged=activityGate.transition(nativeInput);
     for(int h=0;h<2;h++)activityGate.filter(h,activityChanged,hd[h].buttons,hd[h].trigger,hd[h].squeeze);
-    if(activityChanged){cinematicMenu.reset();cancelContextActions();forceUntil=0;forceMask=0;prevBtn[0]=prevBtn[1]=0;trigWas[0]=trigWas[1]=false;headingReset=true;}
+    if(activityChanged){cinematicMenu.reset();cancelContextActions();forceUntil=0;forceMask=0;guardButtonUntil=0;prevBtn[0]=prevBtn[1]=0;trigWas[0]=trigWas[1]=false;headingReset=true;}
     if(nativeInput) {
         ovPublish(atHeadWas,false);
         snap.on=false;catching=false;cancelContextActions();stickMag=0;rsDriveUntil=0;lungeUntil=0;
@@ -682,6 +1014,13 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
         g.bLeftTrigger=(BYTE)(255.f*fmaxf(0.f,fminf(1.f,hd[0].trigger)));
         g.bRightTrigger=(BYTE)(255.f*fmaxf(0.f,fminf(1.f,hd[1].trigger)));
         if(hd[0].squeeze>.6f)g.wButtons|=XB_LB;if(hd[1].squeeze>.6f)g.wButtons|=XB_RB;
+        // 30 Nov (tester's video 30 Nov 19:23, the scene that first gives the Ghost Stance: "you can't activate it using L3 and R3 ... in this cutscene
+        // thing"; his log: the game held its scripted pair with the Mongol leader (scripted activity 4) for 70 s, 38 s and 10 s, its "L + R" prompt up,
+        // and this mapping - which a scripted activity gets - never sent a stick click). Both sticks pressed within the gameplay chord's window
+        // are the game's L3 + R3 here too, held 150 ms; one stick alone still sends nothing. scene_stick_chord (read only, 1).
+        { static gho::Chord chScene; bool firedS=false; const bool holdS=chScene.step((b0&GV_BTN_STICK)!=0,(b1&GV_BTN_STICK)!=0,now,ghostChordMs,150,&firedS);
+          if(firedS&&sceneStickChord){const u64 n=++nSceneChord; if(n<=40)logf("controls: both sticks pressed in a scene that owns the controls (Jin's mode %d, scripted activity %d) -> L3 + R3 (%llu so far; scene_stick_chord)",g_jinMode.load(),g_activityMode.load(),(unsigned long long)n);}
+          if(holdS&&sceneStickChord)g.wButtons|=XB_L3|XB_R3; }
         // CAnimLadder owns the body, but its native ascent/descent still needs
         // the left stick. This branch returns before ordinary locomotion; keep
         // ladder axes unrotated by headset/camera yaw and use the same deadzone.
@@ -702,6 +1041,8 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
     }
     // 0.22.80 while a ghost weapon is held X / Y only cycle them: the game gets neither. 0.22.97 any throwable (the kunai too), and a button down at the
     // take / the let-go stays held back until released (thr::XYGate); xyGateY tells the stance specials (stg) their Y is not theirs now
+    const bool pouchDuel = thrOn && duel_pouch::active(g_base);
+    if (pouchDuel) { lessonKunaiHands=0;cancelDuelThrows(); }
     const bool gwRawX = (hd[0].buttons & GV_BTN_PRIMARY) != 0, gwRawY = (hd[0].buttons & GV_BTN_SECONDARY) != 0;
     {   static thr::XYGate xyg; bool xo = false, yo = false; const bool anyHeld = thrHeld[0].load() != (int)thr::NONE || thrHeld[1].load() != (int)thr::NONE;
         xyg.step(gwRawX, gwRawY, anyHeld, xo, yo); if (!xo) hd[0].buttons &= ~(u32)GV_BTN_PRIMARY; if (!yo) hd[0].buttons &= ~(u32)GV_BTN_SECONDARY; xyGateY = gwRawY && !yo ? 1 : 0; }
@@ -749,14 +1090,18 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
     // cancel: playbook INPUT-010's "difference between two tracked points"). A controller pointing within 15 deg of straight up / down, or not tracked,
     // keeps its last direction; with none yet, the head's. Everything downstream (the body's follow, the stick's world yaw) reads the same basis.
     static float ctrlYawW = 0.0f; static bool ctrlYawHave = false; static u64 ctrlToldAt = 0; bool ctrlMove = false;
-    if (cfg.moveDir == 1 && headYawOk.load() && gameYawOk.load() && !ctxFlat) {
+    // 29 Nov (owner: "we need a setting to drive the horse by left controller direction, not head"): ride_direction - while Jin rides (his mode 15) the
+    // same choice has its own key; unset = whatever walking uses (so nothing changes for a player who never sets it).
+    const int dirNow = ridingNow && cfg.rideDir >= 0 ? cfg.rideDir : cfg.moveDir;
+    { static int toldRide = -2; if (ridingNow && cfg.rideDir >= 0 && toldRide != cfg.rideDir) { toldRide = cfg.rideDir; logf("controls: riding - the left stick's forward is %s (ride_direction)", cfg.rideDir == 1 ? "where the LEFT controller points" : "where your head faces"); } }
+    if (dirNow == 1 && headYawOk.load() && gameYawOk.load() && !ctxFlat) {
         auto fwd = [](const GvPose &p, float &yawDeg, float &horiz) { const float x = p.q[0], y = p.q[1], z = p.q[2], w = p.q[3]; const float fx = -2.0f * (x * z + w * y), fy = -2.0f * (y * z - w * x), fz = -(1.0f - 2.0f * (x * x + y * y));
             horiz = sqrtf(fx * fx + fz * fz); yawDeg = atan2f(-fx, -fz) * 57.2957795f; return std::isfinite(fx + fy + fz) && fabsf(fx * fx + fy * fy + fz * fz - 1.0f) < 0.05f; };
         float cy = 0, ch = 0, hy = 0, hh = 0; const bool aimOk = hv && (hd[0].poseValid & 2u) != 0 && fwd(hd[0].aim, cy, ch) && fwd(head, hy, hh);
         if (aimOk && ch > 0.2588f && hh > 0.2588f) { const float wy = wrap180(headYawNow.load() + wrap180(cy - hy));
             ctrlYawW = ctrlYawHave ? wrap180(ctrlYawW + wrap180(wy - ctrlYawW) * 0.35f) : wy; ctrlYawHave = true; }
         ctrlMove = ctrlYawHave;
-        if (now - ctrlToldAt > 30000) { ctrlToldAt = now; logf("controls: walking follows the left controller's pointing direction (move_direction controller) - %s, %.0f deg from where your head faces", ctrlMove ? "live" : "no controller direction yet: the head's is used", ctrlMove ? wrap180(ctrlYawW - headYawNow.load()) : 0.0f); } }
+        if (now - ctrlToldAt > 30000) { ctrlToldAt = now; logf("controls: %s follows the left controller's pointing direction (%s controller) - %s, %.0f deg from where your head faces", ridingNow ? "riding" : "walking", ridingNow && cfg.rideDir >= 0 ? "ride_direction" : "move_direction", ctrlMove ? "live" : "no controller direction yet: the head's is used", ctrlMove ? wrap180(ctrlYawW - headYawNow.load()) : 0.0f); } }
     else ctrlYawHave = false;
     // One horizontal reference, also used by body follow. The camera publisher
     // handles the near-vertical singularity; no second 45-degree heading latch.
@@ -784,7 +1129,14 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
     if (stickMag.load() > 0.05f) lungeUntil = 0; // explicit locomotion wins over an assisted sword step
     if (now < lungeUntil.load() && !ctxFlat && !wheel.open && gameYawOk.load()) {   // 0.18.48 the lunge
         const float rel = wrap180(lungeYaw.load() - gameYaw.load()) / 57.2957795f, lm = fminf(1.0f, fmaxf(0.0f, lungeMag.load())); ls[0] = -sinf(rel) * lm; ls[1] = cosf(rel) * lm; }
+    // 27 Nov (tester, video 27 Nov 23:18: "the left stick still moves the circles"): in the game's look-at mode the left stick turns the game's look too -
+    // not passed there (Jin stands; the head does the looking: lookSteer below)
+    const bool lookAtNow = cfg.lookSteer && !ctxFlat && lookAtAt.load() && now >= lookAtAt.load() && now - lookAtAt.load() < 400;
+    if (lookAtNow) { ls[0] = 0.0f; ls[1] = 0.0f; }
     g.sThumbLX = axis(ls[0]); g.sThumbLY = axis(ls[1]);
+    // 29 Nov move_trace.h (read only by the trace): the left stick as it is passed on, the look-at rule above, a turn kick due or running, a sword request's flick playing
+    lookZero.store(lookAtNow ? 1 : 0, std::memory_order_relaxed); padOutLX.store(g.sThumbLX, std::memory_order_relaxed); padOutLY.store(g.sThumbLY, std::memory_order_relaxed);
+    kickNow.store(kickAt && now >= kickAt ? 1 : 0, std::memory_order_relaxed); chordNow.store(now < extUntil ? 1 : 0, std::memory_order_relaxed);
     auto btn = [&](int h, u32 bit) { return (hd[h].buttons & bit) != 0; };
     const bool lsc = btn(0, GV_BTN_STICK), rsc = btn(1, GV_BTN_STICK);
     if (lsc) apply(cfg.out[C_LSTICKCLICK].m, g);
@@ -806,36 +1158,78 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
         static gho::Chord ch; static bool lW = false, rW = false; if (lsc && !lW) l3At = now; if (rsc && !rW) r3At = now; lW = lsc; rW = rsc;
         bool fired = false; const bool hold = ch.step(lsc, rsc, now, ghostChordMs, 150, &fired); if (fired) logf("controls: both sticks pressed -> L3 + R3 (Ghost Stance)");
         if (hold) g.wButtons |= XB_L3 | XB_R3; }
-    const bool quietLeftSecondary = quietY() && !ctxFlat; bool lsecAssn = false;   /* 0.22.244 (owner, 16 Nov: "Y isn't working in menus now"): the quiet flag is set by the katana tick, which stands still in a menu - a flag left on from the gameplay before it silenced Y there. Never in the flat context */   /* 0.22.235 this pad build's left Y is an assassination press with the katana drawn */
+    {   // 30 Nov stance_switch_y.h. R2 here is your trigger past 0.6 with the right trigger bound to the game's own, the hand not at your head and no
+        // fist (both send no R2); whether the game really gets R2 is checked again at the end of this pad build (the katana out: no R2, so no X / Y).
+        // An interaction offered = one of the game's own prompts on something within 6 m in the last 0.5 s (the world UI's promptNearAt) or Jin
+        // already using something (his mode 7). A press the rule takes is hidden from everything below until the button is let go.
+        const u64 tS = GetTickCount64(); const u64 fzS = frozenSceneAt.load();
+        // 30 Nov 13:16 (stance_switch_y.h tutorialOpen): a tutorial holds the game (a frozen scene) with the katana in the hand -> the stance buttons work
+        const bool tutS = !ctxFlat && stanceSwitchY && (cfg.out[C_RTRIGGER].m & OX_RT) != 0 && stance_switch_y::tutorialOpen(stanceTutKatana != 0, blockByKatana.load() != 0, fzS && tS >= fzS && tS - fzS < 300);
+        stTutR2 = stance_switch_y::tutorialR2(tutS, hd[1].trigger, atHeadWas[1]);
+        { static bool was = false; if (tutS != was) { was = tutS; const u64 n = ++nStTut; if (n <= 40) logf("controls: %s (stance_tutorial_katana; %llu so far)", tutS ? "the game's clock stands still (a tutorial waiting for you) with the katana in your hand -> the right trigger is the game's R2 and R2 + A / B / X / Y pick a stance until the game runs again" : "the game runs again (or the katana is away) -> with the katana out the trigger and X / Y are held off again", (unsigned long long)n); } }
+        const bool r2S = stTutR2 || (!ctxFlat && (cfg.out[C_RTRIGGER].m & OX_RT) != 0 && hd[1].trigger > 0.6f && !atHeadWas[1] && !trigFist[1]); const u64 pnS = promptNearAt.load();
+        const bool useS = g_jinMode.load(std::memory_order_relaxed) == 7 || (pnS && tS >= pnS && tS - pnS < 500);
+        const auto offers=readAssnOffers(tS);
+        const bool offerS=assnOn.load()!=0 && (offers.first || offers.chain);
+        const bool blkS = ctxFlat || !stanceSwitchY || bowHeld.load() || offerS || g_jinMode.load(std::memory_order_relaxed) == 7 /* using something: the left X / Y are the game's own there (use_prompt_xy) */ || (!tutS && (blockMask.load() & (u32)(XB_X | XB_Y | OX_RT)) != 0);
+        const stance_switch_y::Out so = stance_switch_y::step(stSw, r2S, btn(0, GV_BTN_SECONDARY), useS, blkS);
+        const stance_switch_y::Out sx = stance_switch_y::step(stSwX, r2S, btn(0, GV_BTN_PRIMARY), useS, blkS || wheel.open || wheel.used || assnXHeld || promptXHeld || downForIronWill());   // X: not with the wheel up, an assassination's or a use prompt's X held, or Jin down (X revives)
+        stSwHeld = so.y; stSwXHeld = sx.y;
+        if (so.began || sx.began) { const u64 n = ++nStSw; if (n <= 60) logf("controls: the left %s button pressed with the right trigger held (the game's R2, its stance selector) -> the game's %s while both are held (the %s stance) (%llu so far; stance_switch_y)", so.began ? "Y" : "X", so.began ? "Y" : "X", so.began ? "Wind" : "Moon", (unsigned long long)n); }
+        if (so.refused || sx.refused) { const u64 n = ++nStSwRefused; if (n <= 60) logf("controls: the left %s button pressed with the right trigger held -> its usual job, not the stance button: that pull of the trigger began while the game offered something to use (a prompt within 6 m %lld ms before now, Jin's mode %d) (%llu so far)", so.refused ? "Y" : "X", pnS ? (long long)(tS - pnS) : -1LL, g_jinMode.load(), (unsigned long long)n); }
+        if (so.taken) hd[0].buttons &= ~(u32)GV_BTN_SECONDARY; if (sx.taken) hd[0].buttons &= ~(u32)GV_BTN_PRIMARY; }
+    const bool quietLeftSecondary = quietY() && !ctxFlat; bool lsecAssn = false, consumedAssnY=false;   /* 0.22.244 (owner, 16 Nov: "Y isn't working in menus now"): the quiet flag is set by the katana tick, which stands still in a menu - a flag left on from the gameplay before it silenced Y there. Never in the flat context */   /* 0.22.235 this pad build's left Y is an assassination press with the katana drawn */
     {   // 0.22.246 (owner, 16 Nov: "instead of Y triggering chain assassination, why not have X trigger regular assassination and Y trigger chain if available - thus,
         // when the assassination prompt is up, X doesn't heal or pull up the item wheel like it normally does"): an X press that begins while the game offers an
         // assassination is the assassination - the game's X (Square), the arms to the game's animation - from its edge to its release; the wheel never sees it
         const bool xNow = btn(0, GV_BTN_PRIMARY); static bool xW = false; const u64 tx = GetTickCount64(); const bool xMode = assnX.load() != 0 && assnOn.load() != 0 && !ctxFlat;
-        if (xNow && !xW) { assnXHeld = xMode && chainOpen(tx, assnOfferUntil.load());
+        const auto offers=readAssnOffers(tx);
+        if (xNow && !xW) { assnXHeld=xMode && offers.first && (!offers.following || offers.first!=assnPressTarget.load());
             promptXHeld = !assnXHeld && useAnimNow(ctxFlat); if (promptXHeld) { const u64 n = ++nPromptXY; if (n <= 40) logf("controls: the left X button while Jin uses something in the world (mode 7) -> the game's X (no wheel, no heal) (%llu so far; use_prompt_xy)", (unsigned long long)n); }
-            if (assnXHeld) { lSecAt = tx; assnPressAt = tx; assnPressTarget = assnTarget.load(); if (!bowHeld.load()) animHold(1); const u64 n = ++nAssnX; if (n <= 40) logf("controls: the left X button while the game offers an assassination -> the assassination (the game's X; no heal, no wheel) (%llu so far)", (unsigned long long)n); } }
+            if (assnXHeld) { beginAssn(offers.first,tx,false); if (!bowHeld.load()) animHold(1); const u64 n = ++nAssnX; if (n <= 40) logf("controls: the left X button while the game offers an assassination -> the assassination (the game's X; no heal, no wheel) (%llu so far)", (unsigned long long)n); } }
         if (!xNow || ctxFlat) { assnXHeld = false; promptXHeld = false; } xW = xNow; if (assnXHeld || promptXHeld) g.wButtons |= XB_X; }
-    if (btn(0, GV_BTN_PRIMARY) && !assnXHeld && !promptXHeld) apply(cfg.out[C_LPRIMARY].m, g); { const bool secNow = btn(0, GV_BTN_SECONDARY) && !stanceY(); static bool secW = false; const u64 tc = GetTickCount64(); const bool secEdge = secNow && !secW;
-        if (secEdge) promptYHeld = useAnimNow(ctxFlat); if (!secNow || ctxFlat) promptYHeld = false;   // 22 Nov use_prompt_xy (an offered assassination / chain still comes first below)
-        static AssnY ay; const bool xMode = assnX.load() != 0, aOn = assnOn.load() != 0 && !ctxFlat, oldChain = !ctxFlat && chainOpen(tc, chainUntil.load()), chainNow = oldChain || (aOn && chainOpen(tc, assnChainUntil.load())), offerNow = aOn && chainOpen(tc, assnOfferUntil.load());   // 0.22.235
-        if (secEdge) assnYTri = xMode && aOn && (offerNow || chainNow); if (!secNow || ctxFlat || !xMode) assnYTri = false;   // 0.22.246 Y while the game offers an assassination or its chain: Triangle, from the press to its release
-        if (secEdge && assnYTri) { assnChainPressAt = tc; if (!bowHeld.load()) animHold(1); nChainY++; logf("controls: the left Y button while the game offers an assassination -> Triangle (the chain assassination; %s)", oldChain ? "your kill's window" : chainNow ? "the game's prompt on another enemy" : "the prompt is up");  }
-        const int ar = aOn && !xMode ? ay.step(secNow, secEdge, offerNow, chainNow, tc, assnDoubleMs.load()) : 0; lsecAssn = (ar == 1 || (ar == 2 && secNow)) && quietLeftSecondary;   // the assassination (or its chain) with the katana drawn: the press hands the arms to the game's animation as with the katana sheathed
-        if (secEdge && (!quietLeftSecondary || ar == 1)) lSecAt = tc;
-        if (secEdge && ar == 1) { assnPressAt = tc; assnPressTarget = assnTarget.load(); const u64 n = ++nAssnY; if (n <= 40) logf("controls: the left Y button while the game offers an assassination (%s) -> its usual output, the assassination (%llu so far)", quietLeftSecondary ? "Y otherwise quiet" : "Y not quiet", (unsigned long long)n); }
+    if (btn(0, GV_BTN_PRIMARY) && !assnXHeld && !promptXHeld) apply(cfg.out[C_LPRIMARY].m, g); { const bool secNow = btn(0, GV_BTN_SECONDARY) && !stanceY() && !stSwHeld;   /* 30 Nov: a stance-switch press is nothing else */ static bool secW = false; const u64 tc = GetTickCount64(); const bool secEdge = secNow && !secW;
+        static bool swallowed=false;
+        static u64 heldChain=0,alternateChain=0;
+        if (!secNow || ctxFlat) { swallowed=false; heldChain=0; }
+        const auto offers=readAssnOffers(tc);
+        if (secEdge) promptYHeld=useAnimNow(ctxFlat);
+        if (!secNow || ctxFlat) promptYHeld=false;
+        static AssnY ay;
+        const bool xMode=assnX.load()!=0, aOn=assnOn.load()!=0 && !ctxFlat;
+        const bool chainNow=aOn && offers.chain;
+        if (!aOn || xMode) { ay={}; alternateChain=0; }
+        const bool offerNow=aOn && offers.first && (secEdge ? (!offers.following || offers.first!=assnPressTarget.load())
+            : (ay.cur==1 && offers.first==assnPressTarget.load()));
+        const bool continuingAlternate=alternateChain && !secEdge && offers.first==alternateChain &&
+            ((secNow && ay.cur==2) || tc<ay.pulseUntil);
+        if (!continuingAlternate) alternateChain=0;
+        if (secEdge && aOn && !promptYHeld && (chainNow || offers.following || (xMode && offerNow))) swallowed=true;
+        if (secEdge && xMode && chainNow) {
+            heldChain=offers.chain; beginAssn(heldChain,tc,true);
+            if (!bowHeld.load()) animHold(1);
+            ++nChainY; logf("controls: Y -> chain assassination on the game's offered target %p",(void*)heldChain);
+        }
+        assnYTri=aOn && xMode && secNow && heldChain && (offers.chain==heldChain || offers.first==heldChain);
+        if (!assnYTri) heldChain=0;
+        const int ar=aOn && !xMode ? ay.step(secNow,secEdge,offerNow,chainNow || continuingAlternate,tc,assnDoubleMs.load()) : 0;
+        if (ar==2 && chainNow && (secEdge || ay.pulsed)) { alternateChain=offers.chain; beginAssn(offers.chain,tc,true); }
+        lsecAssn=(ar==1 || (ar==2 && secNow)) && quietLeftSecondary;
+        consumedAssnY=swallowed;
+        if (secEdge && ar==1) { beginAssn(offers.first,tc,false); const u64 n = ++nAssnY; if (n <= 40) logf("controls: the left Y button while the game offers an assassination (%s) -> its usual output, the assassination (%llu so far)", quietLeftSecondary ? "Y otherwise quiet" : "Y not quiet", (unsigned long long)n); }
         if (aOn && ay.dbl) { const u64 n = ++nAssnDouble; if (n <= 40) logf("controls: the left Y button tapped twice - Triangle (the chain assassination) is sent as soon as the game offers the chain, for up to %llu ms (%llu so far)", (unsigned long long)(ay.wantUntil > tc ? ay.wantUntil - tc : 0), (unsigned long long)n); }
-        if (aOn && ay.pulsed) { if (!bowHeld.load()) animHold(1); const u64 n = ++nAssnChain; if (n <= 40) logf("controls: the double tap -> Triangle (the chain assassination, press %d of 3 at most; %s)", ay.pulses, oldChain ? "your kill's window" : "the game's prompt on another enemy"); }
+        if (aOn && ay.pulsed) { if (!bowHeld.load()) animHold(1); const u64 n = ++nAssnChain; if (n <= 40) logf("controls: the double tap -> Triangle (the chain assassination, press %d of 3 at most; %s)", ay.pulses, "the game's prompt on another enemy"); }
         if (assnYTri) g.wButtons |= XB_Y;
-        else if (ar == 2 || (secNow && oldChain && !xMode)) { g.wButtons |= XB_Y; if (secEdge) { nChainY++; logf("controls: the assassinate button -> Triangle (the chain assassination, %s)", oldChain ? "your kill's window" : "the game's prompt on another enemy"); } }
+        else if (ar==2 && (chainNow || continuingAlternate)) { g.wButtons |= XB_Y; if (secEdge) { nChainY++; logf("controls: the assassinate button -> Triangle (the chain assassination, %s)", "the game's prompt on another enemy"); } }
         else if (secNow && ctxFlat) apply(cfg.menuLSecondary.m & ~(u32)(OX_WHEEL | OX_HUD | OX_RECENTER | OX_ANIM | OX_ANIMS), g);   // 0.22.244 a menu / the map: Quest Y = the game's Y
         else if (secNow && promptYHeld) { g.wButtons |= XB_Y; if (secEdge) { const u64 n = ++nPromptXY; if (n <= 40) logf("controls: the left Y button while Jin uses something in the world (mode 7) -> the game's Y (%llu so far; use_prompt_xy)", (unsigned long long)n); } }
-        else if (secNow) { if (!quietLeftSecondary || ar == 1) apply(cfg.out[C_LSECONDARY].m, g); else if (secEdge) { assnWhy = 1; const u64 n = ++nYQuiet; if (n <= 20) logf("controls: the left Y button -> nothing (the game offers no assassination%s; assassinate_y_only / katana_y_attack 0) (%llu so far)", xMode ? " or chain" : "", (unsigned long long)n); } }
+        else if (secNow) { if (ar==1 || (!quietLeftSecondary && !consumedAssnY)) apply(cfg.out[C_LSECONDARY].m, g); else if (secEdge) { if (!consumedAssnY) assnWhy=1; const u64 n = ++nYQuiet; if (n <= 20) logf("controls: the left Y button -> nothing (the game offers no assassination%s; assassinate_y_only / katana_y_attack 0) (%llu so far)", xMode ? " or chain" : "", (unsigned long long)n); } }
         secW = secNow; } if (btn(0, GV_BTN_MENU)) apply(cfg.out[C_LMENU].m, g);
     if (btn(1, GV_BTN_PRIMARY)) apply(cfg.out[C_RPRIMARY].m, g); if (btn(1, GV_BTN_SECONDARY)) apply(cfg.out[C_RSECONDARY].m, g); if (btn(1, GV_BTN_MENU)) apply(cfg.out[C_RMENU].m, g);
     { static bool dW = false; const bool dN = !ctxFlat && (g.wButtons & XB_B) != 0; if (dN && !dW) g_dodgeAt = GetTickCount64(); dW = dN; }   // 22 Nov: the dodge press in play (flank_rule.h: a dodge, then a blow not from the enemy's front)
     {   // 0.18.9: press edges of outputs that hand Jin's arms to the game's animation (anim / anim_short)
         static const struct { int h; u32 bit; int c; } eb[] = {{0, GV_BTN_PRIMARY, C_LPRIMARY}, {0, GV_BTN_SECONDARY, C_LSECONDARY}, {1, GV_BTN_PRIMARY, C_RPRIMARY}, {1, GV_BTN_SECONDARY, C_RSECONDARY}};
-        for (auto &x : eb) if ((hd[x.h].buttons & x.bit) && !(prevBtn[x.h] & x.bit) && !(x.c == C_LPRIMARY && (assnXHeld || promptXHeld)) && !(x.c == C_LSECONDARY && (assnYTri || promptYHeld || stanceY() || (quietLeftSecondary && !lsecAssn && !chainOpen(GetTickCount64(), chainUntil.load()))))) { const u32 m = cfg.out[x.c].m; if (!bowHeld.load()) { if (m & OX_ANIM) animHold(0); if (m & OX_ANIMS) animHold(1); }   /* 0.19.63 (owner, v66: "when switching bows ... gets rid of VR arm control"): the bow switch (Y) is no takedown */ if (x.c == C_RSECONDARY) animMoved(); }
+        for (auto &x : eb) if ((hd[x.h].buttons & x.bit) && !(prevBtn[x.h] & x.bit) && !(x.c == C_LPRIMARY && (assnXHeld || promptXHeld)) && !(x.c == C_LSECONDARY && (assnYTri || promptYHeld || stanceY() || stSwHeld || ((consumedAssnY || quietLeftSecondary) && !lsecAssn)))) { const u32 m = cfg.out[x.c].m; if (!bowHeld.load()) { if (m & OX_ANIM) animHold(0); if (m & OX_ANIMS) animHold(1); }   /* 0.19.63 (owner, v66: "when switching bows ... gets rid of VR arm control"): the bow switch (Y) is no takedown */ if (x.c == C_RSECONDARY) animMoved(); }
         if (ls[0] * ls[0] + ls[1] * ls[1] > 0.25f) animMoved();
     }
     // 0.19.17 (owner: "make the heal button (B) work for getting the player revived when dead"): the game's Iron Will (a lethal blow survived for
@@ -892,32 +1286,47 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
             gestMask[h] = m & ~(u32)(OX_HUD | OX_WHEEL | OX_ANIM | OX_ANIMS); gestStart[h] = now; gestUntil[h] = now + 450; pulse(h, 0.4f, 30);
             ovGesture(h, (m & OX_HUD) ? "HUD" : h ? "GUIDING WIND" : "GESTURE");
         }
-        if (atHead[h] != atHeadWas[h] && atHead[h]) pulse(h, 0.15f, 12);   // you can feel when the hand is in the gesture zone
+        // A raised grip can cross the head zone repeatedly while walking.
+        // Suppress only the passive proximity tick. Keep explicit trigger cues.
+        if (atHead[h] && !atHeadWas[h] && (h ? thrKatanaFree.load() && !thrRightOnHilt.load() : thrLeftFree.load()))
+            pulse(h, 0.15f, 12);
         atHeadWas[h] = atHead[h];
         if (now < gestUntil[h]) applyStaged(gestMask[h], gestStart[h], gestUntil[h], now, g);   // 0.18.6: chord played in order
         else gestMask[h] = 0;
     }
     // ---- triggers and grips (not while that hand is at the head) ----
+    bool challengePulse = false;
+    const u32 swordMask = blockMask.load();
+    const bool hiltAllowsChallenge = !(swordMask & XB_UP) || (swordMask & standoffAtSheathedHilt);
+    const bool inStandoff = g_mythStandoff.load() || g_jinMode.load() == 21;
+    const bool challengeAllowed = hiltAllowsChallenge && !ridingNow && !inStandoff && !g_onSheathNow.load() &&
+        !bowHeld.load() && !thrHeld[0].load() && !thrHeld[1].load() && !wheel.open;
+    if (atHead[0] || now < gestUntil[0] || trigFist[0] || fistWait(0) || (cfg.out[C_LTRIGGER].m & OX_WHEEL))
+        standoffTrigger.interrupt(hd[0].trigger > .6f && !fistWait(0));
     auto trig = [&](int h, int c) {
         const u32 m = cfg.out[c].m; const float v = hd[h].trigger;
+        if(h==0 && !ctxFlat && sheathTriggerReserved.load()){standoffTrigger.interrupt(v>.6f);return;}
         if (atHead[h] || (trigWas[h] && now < gestUntil[h])) return;
         if (trigFist[h] || fistWait(h)) return;   // 0.18.74 a fist sends nothing
         if (m & OX_WHEEL) return;   // the wheel reads it below
-        // 0.19.15 the standoff on the left trigger: each pull first taps D-pad up (the game starts a standoff only where it offers one) and
-        // holds the trigger's own output (Focus) back for 0.2 s, so the two never reach the game together; soTryAt tells the game DLL
-        if (c == C_LTRIGGER && cfg.ltStandoff && !ctxFlat) { static u64 ltFrom = 0, tapUntil = 0; const bool pr = v > 0.6f;
-            if (pr && !trigWas[h]) { ltFrom = now; soTryAt = now; }
-            // 0.19.77: a pull let go before the 0.22 s hold-back used to send no Focus at all - its Focus is now sent for 0.15 s after the release
-            if (!pr && ltFrom && now - ltFrom < 220) { tapUntil = now + 150; nFocusTaps++; }
-            if (!pr) ltFrom = 0;
-            if (pr && ltFrom && now - ltFrom < 140) g.wButtons |= XB_UP;
-            if (pr && ltFrom && now - ltFrom < 220) return;
-            if (!pr && now < tapUntil) { apply(m & ~(u32)(OX_LT | OX_RT), g); return; } }
+        if (c == C_LTRIGGER && cfg.ltStandoff && !ctxFlat) {
+            if (inStandoff) { standoffTrigger.interrupt(v > .6f); return; }
+            if (v <= .6f && standoffTrigger.held && now-standoffTrigger.from < 220) ++nFocusTaps;
+            const auto stage = standoffTrigger.step(now, v > .6f, !trigWas[h], challengeAllowed);
+            if (stage == input_context::StandoffTrigger::Challenge) { challengePulse = true; return; }
+            if (stage == input_context::StandoffTrigger::Quiet) return;
+            if (stage == input_context::StandoffTrigger::FocusTap) {
+                apply(m & ~(u32)(OX_LT | OX_RT), g); return;
+            }
+        }
         if (m & (OX_LT | OX_RT)) apply(m & (OX_LT | OX_RT), g, v > 0.05f ? v : 0.0f);
         if (v > 0.6f) apply(m & ~(u32)(OX_LT | OX_RT), g);
     };
     trig(0, C_LTRIGGER); trig(1, C_RTRIGGER);
-    if (hd[0].squeeze > 0.6f) apply(cfg.out[C_LGRIP].m, g); if (hd[1].squeeze > 0.6f) apply(cfg.out[C_RGRIP].m, g);
+    // Mounted LB is arbitrated after both hands have had a chance to take gear.
+    const u32 leftGripMask=cfg.out[C_LGRIP].m;
+    if (hd[0].squeeze > 0.6f) apply(ridingNow ? leftGripMask & ~(u32)XB_LB : leftGripMask, g);
+    if (hd[1].squeeze > 0.6f) apply(cfg.out[C_RGRIP].m, g);
     // ---- item wheel: the control bound to "wheel" (X by default) holds it open; the right stick picks; stick back to centre confirms ----
     // 0.18.24 (owner's CONTROL_SCHEME: "X - weapon wheel"): any control bound to "wheel" holds it open - a trigger, a grip or a button
     int wheelHand = -1; bool wheelHeld = false;
@@ -925,7 +1334,7 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
                                                            {C_RPRIMARY, 1, GV_BTN_PRIMARY}, {C_RSECONDARY, 1, GV_BTN_SECONDARY}, {C_RMENU, 1, GV_BTN_MENU}, {C_RSTICKCLICK, 1, GV_BTN_STICK}};
         for (auto &x : wb) if (cfg.out[x.c].m & OX_WHEEL) { if (wheelHand < 0) wheelHand = x.h; if ((hd[x.h].buttons & x.bit) && !(x.c == C_LPRIMARY && (assnXHeld || promptXHeld))) { wheelHeld = true; wheelHand = x.h; } }   /* 0.22.246 not the assassination's X */
         for (int h = 0; h < 2; h++) {
-            if (cfg.out[h ? C_RTRIGGER : C_LTRIGGER].m & OX_WHEEL) { if (wheelHand < 0) wheelHand = h; if (!atHead[h] && hd[h].trigger > 0.6f && !trigFist[h] && !fistWait(h)) { wheelHeld = true; wheelHand = h; } }
+            if ((h || ctxFlat || !sheathTriggerReserved.load()) && (cfg.out[h ? C_RTRIGGER : C_LTRIGGER].m & OX_WHEEL)) { if (wheelHand < 0) wheelHand = h; if (!atHead[h] && hd[h].trigger > 0.6f && !trigFist[h] && !fistWait(h)) { wheelHeld = true; wheelHand = h; } }
             if (cfg.out[h ? C_RGRIP : C_LGRIP].m & OX_WHEEL) { if (wheelHand < 0) wheelHand = h; if (hd[h].squeeze > 0.6f) { wheelHeld = true; wheelHand = h; } }
         }
     }
@@ -943,12 +1352,9 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
     bool stickBusy = false;
     if (wheel.open) {
         stickBusy = true;
-        const float r = sqrtf(rs[0] * rs[0] + rs[1] * rs[1]);
-        if (r > 0.6f) {   // option i sits at 90 - i*360/n degrees (the first at the top, then clockwise)
-            const float a = atan2f(rs[1], rs[0]) * 57.2957795f; int best = 0; float bd = 999; const float step = 360.0f / (float)cfg.nWheel;
-            for (int i = 0; i < cfg.nWheel; i++) { const float d = fabsf(wrap180(a - (90.0f - i * step))); if (d < bd) { bd = d; best = i; } }
-            if (best != wheel.sel) { wheel.sel = best; pulse(1, 0.3f, 15); }
-        } else if (r < 0.3f && wheel.sel >= 0) {   // released onto an option: use it, close until the trigger is let go
+        const int selected=item_wheel_selection::highlighted(rs[0],rs[1],cfg.nWheel,wheel.sel);
+        if(selected!=wheel.sel){wheel.sel=selected;pulse(1,0.3f,15);}
+        else if(item_wheel_selection::committed(rs[0],rs[1],wheel.sel)){
             const u32 wm = cfg.wheel[wheel.sel].m; if (wm & OX_RECENTER) recenterView(); if (wm & OX_ANIM) animHold(0); if (wm & OX_ANIMS) animHold(1);
             wheel.tapMask = wm & ~(u32)(OX_RECENTER | OX_HUD | OX_WHEEL | OX_ANIM | OX_ANIMS); wheel.tapStart = now;
             { const u32 STK = OX_RSU | OX_RSD | OX_RSL | OX_RSR | OX_LSU | OX_LSD | OX_LSL | OX_LSR; wheel.tapUntil = now + (((wheel.tapMask & STK) && (wheel.tapMask & ~STK)) ? 450 : 150); }
@@ -1016,18 +1422,44 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
     // offset (as in the catch-up), so your view does not move. Its pitch direction is checked against the camera's answer and flipped if the
     // game's look is inverted (logged).
     const bool bowSteer = !gameCam && bowHeld.load() && bowWOk.load() && gameYawOk.load() && !chordBusy && !r3Quiet && !g_mythStandoff.load() && fabsf(rs[0]) < 0.2f && fabsf(rs[1]) < 0.2f;
+    // 27 Nov (tester's video 27 Nov 23:18: the look-at circle "moves the wrong way" - look up and it drops, look left and it slides right): the game's
+    // look-at mode works on the GAME camera (its arcs close onto a target as that camera comes onto it) and nothing turned that camera to the head: only
+    // snap / smooth turns move it, and its pitch is never driven on foot. While the mode is up the camera is steered onto where your head looks, yaw and
+    // pitch, by the right stick - the haiku's gaze steering (scripted_activity::gazeAxis: nothing within 1.5 deg), and as with the bow every degree it
+    // turns goes into the view offset, so your view does not move. Your own right stick wins (a snap turn as ever). look_at_steer 0 = off.
+    const bool lookSteer = !bowSteer && lookAtNow && !gameCam && headYawOk.load() && gameYawOk.load() && !chordBusy && !r3Quiet && !g_mythStandoff.load() && fabsf(rs[0]) < 0.2f && fabsf(rs[1]) < 0.2f;
     if (bowSteer) { const float ey = wrap180(bowYawW.load() - gameYaw.load()), ep = bowPitchW.load() - gamePitch.load();
         auto gain = [](float e) { const float a = fabsf(e); return a < 0.6f ? 0.0f : fminf(0.85f, fmaxf(0.12f, a / 18.0f)); };
         const float ky = gain(ey), kp = gain(ep); if (ky > 0.0f) g.sThumbRX = axis(ey > 0 ? -ky : ky); if (kp > 0.0f) g.sThumbRY = axis((ep > 0 ? kp : -kp) * bowPitchSign);
         if (ky > 0.0f || kp > 0.0f) { bleedUntil = now + 250; nBowSteer++; }
         /* 0.19.65: the 0.19.64 pitch-direction flip is gone - v68 flipped it back and forth (the camera's lag, not an inverted look) */ }
+    else if (lookSteer) {
+        // 29 Nov (the tester's run of 28 Nov: steered toward the HEAD the game camera never arrived - 9 to 13 deg to go for 40 s with the stick over, the game
+        // pulling it onto its own targets): it is steered onto the TARGET YOU LOOK AT (wui: the one nearest your head's forward), with the bow steer's gain -
+        // never under 0.25, the game's own stick dead zone - and its signs, which the bow has proven. With no target near where you look: toward the head,
+        // gently, as before.
+        const u64 ta = lookTgtAt.load(); const bool onTarget = ta && now >= ta && now - ta < 300; float ky = 0.0f, kp = 0.0f, ey = 0.0f, ep = 0.0f;
+        if (onTarget) { ey = wrap180(lookTgtYawW.load() - gameYaw.load()); ep = lookTgtPitchW.load() - gamePitch.load();
+            auto gain = [](float e) { const float a = fabsf(e); return a < 0.8f ? 0.0f : copysignf(fminf(0.85f, fmaxf(0.25f, a / 15.0f)), e); }; ky = gain(ey); kp = gain(ep); }
+        else { ey = wrap180(headYawNow.load() - gameYaw.load()); ep = headPitchNow.load() - gamePitch.load(); ky = scripted_activity::gazeAxis(ey); kp = scripted_activity::gazeAxis(ep); }
+        if (ky != 0.0f) g.sThumbRX = axis(-ky); if (kp != 0.0f) g.sThumbRY = axis(kp * bowPitchSign);
+        if (ky != 0.0f || kp != 0.0f) { bleedUntil = now + 250; nLookSteer++; }
+        static u64 told = 0; if (now - told > 10000) { told = now; logf("controls: look-at mode - the game camera is steered onto %s (%.1f deg sideways, %.1f deg up / down to go; right stick %.2f %.2f to the game; the left stick is not passed; %llu steps so far; look_at_steer 1)", onTarget ? "the target you look at" : "your head (no target near where you look)", ey, ep, ky != 0.0f ? -ky : 0.0f, kp != 0.0f ? kp * bowPitchSign : 0.0f, (unsigned long long)nLookSteer.load()); } }
     else if (catching && gameYawOk.load() && !chordBusy && !r3Quiet && !g_mythStandoff.load() && !gameCam) {   /* 0.19.29 (owner, v49: "the camera kept fighting itself trying to turn to the right enemy"): no catch-up stick in a standoff */   // catch-up: the stick turns the game camera toward the view (right stick + = right)
         const float k = fminf(0.8f, fmaxf(0.25f, fabsf(yawOff) / 25.0f)); g.sThumbRX = axis(yawOff < 0 ? k : -k); bleedUntil = now + 250; }
     { const u32 bm = blockMask.load(); if (bm && (g.wButtons & (WORD)(bm & 0xFFFF))) { g.wButtons &= (WORD)~(bm & 0xFFFF); nBlocked++; }
       if ((bm & OX_RT) && g.bRightTrigger) { g.bRightTrigger = 0; nBlocked++; } if ((bm & OX_LT) && g.bLeftTrigger) { g.bLeftTrigger = 0; nBlocked++; } }
-    if (bowOn) {   // 0.19.59 the bow (bow.h): over the left shoulder = the bow, over the right = an arrow, to the bow = on the string, pull = the draw
-        bow::In bi{}; for (int k = 0; k < 3; k++) bi.head[k] = head.p[k]; for (int k = 0; k < 4; k++) bi.headQ[k] = head.q[k];
-        for (int h = 0; h < 2; h++) { bi.valid[h] = (hd[h].poseValid & 1) != 0; for (int k = 0; k < 3; k++) bi.hand[h][k] = hd[h].grip.p[k]; bi.grip[h] = hd[h].squeeze; }
+    bow::In bi{};
+    if (bowOn || ridingNow) {
+        for (int k=0;k<3;++k) bi.head[k]=head.p[k];
+        for (int k=0;k<4;++k) bi.headQ[k]=head.q[k];
+        for (int h=0;h<2;++h) {
+            bi.valid[h]=(hd[h].poseValid&1)!=0;
+            for (int k=0;k<3;++k) bi.hand[h][k]=hd[h].grip.p[k];
+            bi.grip[h]=hd[h].squeeze;
+        }
+    }
+    if (bowOn) {
         {   // 0.19.63 where the bow points (its string is behind the bow hand along it): the arrow's line when nocked (the previous frame's), else the bow hand's pointing ray
             static float lastAim[3] = {0, 0, -1}; float f[3] = {0, 0, 0}; bool ok = false;
             if (hd[0].poseValid & 2) { ok = bowVisRoom(hd[0].aim.q, f); }   /* 0.19.83 the bow's visible line, nocked or not */   /* 0.19.78 the bow's visible line (your grip turn applied to the hand's -Z): the string sits behind the bow hand along it */   /* 0.19.71 back to the bow hand's pointing ray (-Z) */   /* 0.19.68 the bow points out of your fist's back: -Y of the hand's pointing pose */
@@ -1079,7 +1511,8 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
         if (bo.tapConcentrate) { bowTapR3Until = now + 80; nBowConc++; }
         if (bo.tapSwitch) { arrowL.forget(); arrowItem = -1; const bool fromBlow = blowgunOn.load() != 0; blowSel.bowSwitch(now); blowgunOn = 0; bowTapSwUntil = now + 90; if (!fromBlow) bowLong = !bowLong.load();   /* 0.22.107 Y from the blowgun: back to the bow you had (no half / long flip) */ bowSwitchDir = bowLong.load() ? bowLongDir : bowHalfDir; nBowSwitch++; logf("BOW: switch -> the %s (the game's L2 + D-pad %s); its draw length, speed and weight from now on", bowLong.load() ? "long bow" : "half bow", bowSwitchDir == 0x8u ? "right" : bowSwitchDir == 0x1u ? "up" : bowSwitchDir == 0x4u ? "left" : "down"); }
         {   // 0.19.60 the aim line, the reticle and the arrow count's places (room space)
-            static float aS[3] = {0, 0, -1}; static bool aOk = false; float d[3] = {0, 0, 0}; bool have = false;
+            static bow::AimFilter aim; auto &aS=aim.direction; bool &aOk=aim.ready;
+            float d[3] = {0, 0, 0}; bool have = false;
             if (bo.fired) arrowL.shot(now);   // 0.22.66 the payment that follows names the arrow item
             if (bo.fired && aOk) { for (int c = 0; c < 3; c++) bowShotDir[c] = aS[c]; bowShotDraw = bowDraw.load(); bowShotAt = now; }   // the line the arrow was drawn along (last frame's)
             // 0.19.83 (owner, v77: "stop having the right hand change the bow's orientation when I nock an arrow"): the aim is the bow's own visible line
@@ -1095,14 +1528,9 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
             if (have && bi.valid[1]) { float nl[3]; if (bow::aimLine(bowSys.arrow, bi.hand[0], bi.hand[1], d, 0.05f, nl)) { memcpy(d, nl, 12); nBowAnchored++; } }
             float l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
             if (have && l > 0.05f) { for (auto &v : d) v /= l; const bool blowUpNow = blowOnCfg && blowgunOn.load(); float tau = blowUpNow ? blowWeight.load() : bowLong.load() ? bowWeightLong : bowWeight;
-                {   // 0.22.234 the steady aim (above): how fast the raw line turns, smoothed over 0.1 s so the tremble itself does not count as a turn
-                    static float rawPrev[3] = {0, 0, -1}; static bool rawOk = false; static float turnF = 0.0f;
-                    if (rawOk && dt > 1e-4f) { float cs = d[0] * rawPrev[0] + d[1] * rawPrev[1] + d[2] * rawPrev[2]; cs = cs > 1 ? 1 : cs < -1 ? -1 : cs; const float w = acosf(cs) * 57.2957795f / dt; turnF += (fminf(w, 2000.0f) - turnF) * (1.0f - expf(-dt / 0.10f)); } else turnF = 0.0f;
-                    memcpy(rawPrev, d, 12); rawOk = true;
-                    if (bowSteady && !blowUpNow && bowSys.arrow == bow::A_NOCKED && aOk) { tau = bowSteadyTau(tau, bowSteadyS, turnF, bowSteadySlow, bowSteadyFast); nBowSteady++; }
-                    bowSteadyTauNow = tau; }
-                const float k = !aOk || tau <= 0.0f ? 1.0f : 1.0f - expf(-dt / tau);
-                for (int c = 0; c < 3; c++) aS[c] += (d[c] - aS[c]) * k; l = sqrtf(aS[0] * aS[0] + aS[1] * aS[1] + aS[2] * aS[2]); if (l > 1e-4f) for (auto &v : aS) v /= l; aOk = true; }
+                const bool steady=bowSteady && !blowUpNow && bowSys.arrow==bow::A_NOCKED;
+                if(steady&&aOk)nBowSteady++;
+                bowSteadyTauNow=aim.step(d,dt,tau,steady,bowSteadyS,bowSteadySlow,bowSteadyFast); }
             else if (bowSys.bowSt != bow::B_HELD) aOk = false;
             for (int c = 0; c < 3; c++) { bowAim[c] = aS[c]; bowRet[c] = bi.hand[0][c] + aS[c] * bowRetM; bowHandPos[c] = bi.hand[0][c]; }
             { float r[3], f[3]; bow::yawBasis(bi.headQ, r, f); for (int c = 0; c < 3; c++) { bowAmmo[c] = bi.hand[0][c] + r[c] * bowAmmoSideM; bowTypePos[c] = bi.hand[0][c] - r[c] * bowAmmoSideM; } }
@@ -1114,6 +1542,7 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
         { static bool aimWas = false; if (bo.aimHold && !aimWas && gwGameSel) gwBowFixAt = now; if (!bo.aimHold && gwBowFixAt && gwGameSel) gwBowFixAt = 0; aimWas = bo.aimHold; }   // 0.22.99 a raise: put the bow back first (again next raise if let go early)
         bowHeld = bo.aimHold ? 1 : 0; bowDraw = bo.draw; bowArrowSt = bowSys.arrow;
         if (bo.aimHold && S) S->bowHeldMs = (LONG)(u32)GetTickCount64();   // 0.22.27 (owner: "make sure the forearm HUD doesn't appear when holding the bow"; shared v23): the host keeps the forearm panel off
+        static u64 bowHeldFrom = 0; if (!bo.aimHold) bowHeldFrom = 0;   /* 29 Nov when your bow came up (the aim re-press below) */
         if (bo.aimHold) {
             g.wButtons &= (WORD)~(XB_BACK | XB_X | XB_Y | XB_R3);   // Focus (left trigger), quick attack (Y): not while the bow is up
             // 0.22.34 the game's draw starts only once the game has its next arrow back on the bow after the last shot (bow::gameDrawReady)
@@ -1122,6 +1551,17 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
             else if (!pressing) { if (bow::gameDrawReady(now, bowShotAt.load() > bowGameShotAt.load() ? bowShotAt.load() : bowGameShotAt.load(), gameArrowAwayAt.load(), gameArrowRestAt.load(), 2500)) { pressing = true; if (waitFrom) logf("BOW: the game's arrow is back on the bow - its draw pressed now (%llu ms after your draw began)", (unsigned long long)(now - waitFrom)); waitFrom = 0; }
                                   else if (!waitFrom) { waitFrom = now; nDrawWaits++; logf("BOW: drawn %llu ms after the last shot - the game is still putting its next arrow on the string; its draw waits for it", (unsigned long long)(now - bowShotAt.load())); } }
             g.bLeftTrigger = 255; g.bRightTrigger = pressing ? 255 : 0;
+            // 29 Nov (owner: "stop the bow from vanishing"; tester's videos 28 Nov 04:10 / 12:42 / 12:34): the game's aim is the left trigger HELD, and the mod
+            // holds it for as long as your bow is up. When the game drops its aim by itself - a hit's stagger, its own sword coming out on the horse - it does
+            // not always take the still-held trigger as a new aim: your bow stayed up with no bow in the game. While the pose job reports the game's bow NOT
+            // at Jin's hand (bowApply, fresh within 200 ms, and not at the hand for 400 ms) the trigger is let go for 130 ms, at most every 1.5 s - a new press -
+            // until the game has its bow up again. Never for the blowgun (its own trigger rules), never in the first 600 ms after you took the bow.
+            { static u64 repAt = 0; static std::atomic<u64> nRep{0}; const u64 t = GetTickCount64(); if (!bowHeldFrom) { bowHeldFrom = t; repAt = 0; } const u64 heldFrom = bowHeldFrom;
+              const u64 at = bowGameAtHandAt.load(), aw = bowGameAwayAt.load();
+              /* never while the game is still bringing its bow up: only once it HAD the bow at the hand since you took yours and lost it, or after 2.5 s without it; and 1.5 s between presses, so its raise is never cut short */
+              const bool hadIt = at && at >= heldFrom; const bool away = !blowNow && aw && t >= aw && t - aw < 200 && (!at || at < aw) && (!at || t - at > 400) && (hadIt ? t - heldFrom > 600 : t - heldFrom > 2500);
+              if (away && t - repAt > 1500) { repAt = t; const u64 n = ++nRep; if (n <= 30 || n % 50 == 0) logf("BOW: your bow is up but the game has no bow at Jin's hand (its bow joint %.0f cm away) - the game's aim (left trigger) is let go for 130 ms and pressed again (%llu so far)", (double)bowGameAwayCm.load(), (unsigned long long)n); }
+              if (away && repAt && t - repAt < 130) { g.bLeftTrigger = 0; g.bRightTrigger = 0; } }
             if (blowNow) { g.bRightTrigger = blo.rtHold ? 255 : 0; if (now < blowL2DropUntil) g.bLeftTrigger = 0; }   // 0.22.65 the blowgun: R2 is the breath, an early let-out takes the game's aim again
             if (now < bowTapR3Until) g.wButtons |= XB_R3;
             if (now < bowTapSwUntil) g.wButtons |= (WORD)bowSwitchDir;
@@ -1159,13 +1599,6 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
               100.0f * ((neck[0] - ref[0]) * gi.fwd[0] + (neck[2] - ref[2]) * gi.fwd[2]), 100.0f * (ref[1] - neck[1]),
               100.0f * (ref[1] - gi.hand[0][1]), 100.0f * ((gi.hand[0][0] - ref[0]) * gi.fwd[0] + (gi.hand[0][2] - ref[2]) * gi.fwd[2]), 100.0f * (ref[1] - gi.hand[1][1]), 100.0f * ((gi.hand[1][0] - ref[0]) * gi.fwd[0] + (gi.hand[1][2] - ref[2]) * gi.fwd[2]), gi.handV[0], gi.handV[1],
               go.held ? "holding the bow" : go.why ? go.why : ""); } } } }
-    {static clean_flick::State flick;
-     float relative[3];for(int k=0;k<3;k++)relative[k]=hd[1].grip.p[k]-head.p[k];
-     const bool allowed=cleanFlickCfg.load() && hv && (hd[1].poseValid&1) && !ctxFlat
-         && cleanFlickAllowed.load() && now-cleanFlickAllowedAt.load()<300;
-     if(flick.step((uint64_t)smp,now,hd[1].grip.q,relative,allowed)){
-         requestChord(XB_RIGHT|OX_RSR);pulse(1,.6f,60);logf("WIPE FLICK: deliberate wrist flick settled - native sword clean requested");
-     }}
     if (thrOn) {   // 0.22.57 throwables (throw.h): stepped once per new pose snapshot, at the poses' own display time
         static LONG64 thrSmp = -1; static int64_t t0 = 0; int64_t it = 0; gvRead(&S->inSeq, [&] { it = S->inTime; });
         if (smp != thrSmp && it) { thrSmp = smp; if (!t0) t0 = it;
@@ -1174,7 +1607,7 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
                 float f[3]; thr::headFwd(head.q, f); f[1] = 0; const float l = sqrtf(f[0] * f[0] + f[2] * f[2]); const u64 bt = thrBodyOffAt.load();
                 if (l > 1e-4f && bt && now - bt < 500) { const float a = thrBodyOff.load(), c = cosf(a), sn = sinf(a); const float x = f[0] / l, z = f[2] / l; ti.bodyFwd[0] = x * c + z * sn; ti.bodyFwd[2] = -x * sn + z * c; } }
             for (int h = 0; h < 2; h++) { ti.valid[h] = (hd[h].poseValid & 1) != 0; for (int k = 0; k < 3; k++) ti.hand[h][k] = hd[h].grip.p[k]; ti.grip[h] = hd[h].squeeze; }
-            ti.allowed = !ctxFlat && hv && thrAllowed.load() != 0 && !bowHeld.load(); ti.handFree[1] = thrKatanaFree.load() != 0; ti.handFree[0] = thrLeftFree.load() != 0;   // 0.22.58 either hand, either place, when that hand is free
+            ti.allowed = !pouchDuel && !ctxFlat && hv && thrAllowed.load() != 0 && !bowHeld.load(); ti.handFree[1] = thrKatanaFree.load() != 0; ti.handFree[0] = thrLeftFree.load() != 0;   // 0.22.58 either hand, either place, when that hand is free
             { const u64 sa = thrKStockAt.load(); ti.kunai = sa && now - sa < 1000 ? thrKStock.load() : -1; }   // 0.22.59 the kunai in stock (inventory item 15); not read lately: -1 (the game's own throw decides)
             {   // 0.22.80 the ghost weapons you can throw now: unlocked (a capacity) and in stock, in cycling order; none while the inventory is not read (fail closed)
                 int gn = 0; const u64 ia = invAt.load(); const bool fresh = ia && now - ia < 1000;
@@ -1199,6 +1632,7 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
             ti.t = (float)((double)(it - t0) * 1e-9);
             thr::Enemy en[16]; int nEn = 0; if (now - thrEnAt.load() < 500) { AcquireSRWLockShared(&thrEnLock); for (int i = 0; i < thrEnN && i < 16; i++) { for (int k = 0; k < 3; k++) en[nEn].p[k] = thrEn[i].p[k]; en[nEn].attacking = thrEn[i].attacking != 0; en[nEn].id = i; nEn++; } ReleaseSRWLockShared(&thrEnLock); }
             thr::Out to; thrSys.step(ti, thrCfg, en, nEn, to);
+            const bool heldDuringLesson=trackLessonKunai(to);
             for (int h = 0; h < 2; h++) { if (to.pulse[h]) { if (!thrHeld[h] && thrSys.h[h].held != thr::NONE) pulseGrab(h, to.pulseAmp[h], (u32)to.pulseMs[h]); else pulseHeld(h, to.pulseAmp[h], (u32)to.pulseMs[h]); }   /* 0.22.113 held through the game's rumble (the zone ticks were lost under it) */ thrHeld[h] = thrSys.h[h].held; }
             if (to.quickTo && to.quickTo != qkSel) { qkSel = to.quickTo; nGwCycle++; logf("THROW: X / Y at the hip - the %s now", qkSel == thr::QK_KUNAI ? "kunai" : gwInfo[qkSel].name); }   // 0.22.92
             auto kindOf = [&](int hand) { return thrQuickHip && hand >= 0 && thrSys.h[hand].src == 0 ? (qkSel == thr::QK_KUNAI ? 0 : qkSel) : (to.cycleTo ? to.cycleTo : gwSel); };   // 0.22.92 the gadget kind of what that hand holds / held
@@ -1206,15 +1640,25 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
             if (to.ev) logf("THROW: %s", to.ev);
             if (to.took == thr::KUNAI) { nThrTakes++; const int sel = thrSelected();
                 // 0.22.60 direct: the game's quick-fire is not used - its wheel is not opened (owner: "don't have the HUD activate when I grab / am holding kunai")
-                if (sel != THR_KUNAI_AMMO && !(thrDirectMode.load() && thrDirectReady.load())) { thrPress(OX_RT, now, 900); thrPress(XB_LEFT, now + 450, 250); nThrSelect++; logf("THROW: the game's quick-fire holds ammo kind %d, not the kunai (%d) - its wheel pressed (right trigger + D-pad left)", sel, THR_KUNAI_AMMO); } }
+                if (sel != THR_KUNAI_AMMO && !(thrDirectMode.load() && thrDirectReady.load()) && !kunaiClockStopped()) { thrPress(OX_RT, now, 900, true); thrPress(XB_LEFT, now + 450, 250, true); nThrSelect++; logf("THROW: the game's quick-fire holds ammo kind %d, not the kunai (%d) - its wheel pressed (right trigger + D-pad left)", sel, THR_KUNAI_AMMO); } }
             if (to.cancelled) nThrCancel++;
             if (to.kind == thr::KUNAI && to.dropped) { nThrDrops++; logf("THROW: the kunai went back (no swing: %.1f m/s) - nothing thrown", to.speed); }
-            if (to.kind == thr::KUNAI && to.threw) { nThrThrows++; if (to.targetId >= 0) nThrAssisted++;
+            if (to.kind == thr::KUNAI && to.threw) { thrKAt = 0; nThrThrows++; if (to.targetId >= 0) nThrAssisted++;
                 for (int k = 0; k < 3; k++) { thrKDir[k] = to.dir[k]; thrKFrom[k] = to.from[k]; }
                 float f = thrFullMps > 0.0f ? to.speed / thrFullMps : 1.0f; thrKFactor = f < 0.5f ? 0.5f : f > 1.0f ? 1.0f : f;
                 int tid = -1; u32 tg = 0; if (to.targetId >= 0) { AcquireSRWLockShared(&thrEnLock); if (to.targetId < thrEnN) { tid = thrEn[to.targetId].id; tg = thrEn[to.targetId].gen; } ReleaseSRWLockShared(&thrEnLock); }
                 thrKTarget = tid; thrKTargetGen = tg;
-                if (thrDirectMode.load() && thrDirectReady.load()) { thrDAt = now; thrDHand = to.hand; thrDSeq++; }   // 0.22.59 direct: launched from your hand by the game thread now (gotvr.cpp thrk::directTick), paid there
+                // 29 Nov (owner: "once the tester throws the kunai, it doesn't damage the enemy" - "the section is unpassable"; the kunai's introduction stops the
+                // game's clock and waits for ITS quick-fire: the mod's own launch flew in stopped time, spent the only kunai and the scene never went on). While
+                // the clock stands still the throw is the game's own quick-fire press - the game throws, counts it and goes on.
+                const bool frozenThrow = frozenKunaiScene();
+                if (kunaiClockStopped()) releaseLessonKunai(now,ti.allowed && !pouchDuel,ti.kunai,ti.headQ,to.dir);
+                else if (heldDuringLesson) {
+                    // A pause can remove reason 22 for several seconds. A
+                    // release then must not spend the item on a direct spawn.
+                    logf("THROW LESSON: released during transition, no kunai spent");
+                }
+                else if (!frozenThrow && thrDirectMode.load() && thrDirectReady.load()) { thrDAt = now; thrDHand = to.hand; thrDSeq++; }   // 0.22.59 direct: launched from your hand by the game thread now (gotvr.cpp thrk::directTick), paid there
                 // the game's quick-fire: pressed now, or once its wheel has switched to the kunai (at most 1 s)
                 else if (thrSelected() == THR_KUNAI_AMMO) { thrPress(XB_RB, now, 120); thrKAt = now; thrKSeq++; } else { thrRbPendAt = now; thrRbPendUntil = now + 1000; }
                 logf("THROW: kunai thrown at %.1f m/s (the game's speed x%.2f) along %.2f %.2f %.2f%s (%.1f deg turned toward it)", to.speed, thrKFactor.load(), to.dir[0], to.dir[1], to.dir[2], to.targetId >= 0 ? " - AT the enemy you meant" : " - no enemy in the cones", to.assistDeg); }
@@ -1239,12 +1683,16 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
             if (to.kind == thr::GADGET && to.threw && evK > 0 && evK < GW_N) { nGwThrows++; if (to.usedArc) nGwArc++; const GwInfo &gi = gwInfo[evK];
                 for (int k = 0; k < 3; k++) { gwLand[k] = to.landing[k]; gwFrom[k] = to.from[k]; gwDir[k] = to.dir[k]; } gwSpeedOut = to.speed; gwKind = evK; gwThrowHand = to.hand; gwUsedArc = gwGameAimAt(to.usedArc, gwArcUp.load() != 0, gwGameArcMode.load() != 0) ? 1 : 0;
                 int tid = -1; u32 tg = 0; if (to.targetId >= 0) { AcquireSRWLockShared(&thrEnLock); if (to.targetId < thrEnN) { tid = thrEn[to.targetId].id; tg = thrEn[to.targetId].gen; } ReleaseSRWLockShared(&thrEnLock); }
-                gwTarget = tid; gwTargetGen = tg; gwAt = now; gwSeq++;
+                gwTarget = tid; gwTargetGen = tg; gwAt = now;
+                GwRelease release{now, ++gwSeq, evK, to.hand, tid, tg};
+                for (int i=0;i<3;++i) { release.from[i]=to.from[i]; release.dir[i]=to.dir[i]; release.land[i]=to.landing[i]; }
+                release.speed=to.speed; release.assisted=gwGameArcMode.load() && gwUsedArc.load();
+                rememberThrow(release);
                 if (gi.aimed) {   // R2 with the game's aim (L2) held: at once when it is held, else L2 first
                     const bool l2 = gwAimHold && gwThrowSel; u64 r2 = l2 ? now : now + gwR2LeadMs;
                     if (!l2 && gwGameSel != evK) { const GwPlan pl = gwSelPlan(gwGameSel, evK); if (pl.dLeftAt >= 0) thrPress(XB_LEFT, now + (u64)pl.dLeftAt, 120); if (pl.faceAt >= 0) thrPress(gi.face, now + (u64)pl.faceAt, 120); r2 = now + 560; gwGameSel = evK; }   // 0.22.99 not in the slot yet (a lost selection): first selected
                     thrPress(OX_RT, r2, 150); gwL2Until = r2 + 600; gwThrowSel = false; }   // 0.22.99 nothing put back after: the slot keeps it (the bow comes back when you raise it)
-                else { gwQfPrev = thrSelected(); gwQfMine = gi.qf; if (g_base) *(volatile int *)(g_base + 0x1CE2D44) = gi.qf; thrPress(XB_RB, now, 120); gwQfRestoreAt = now + 1500;   // the quick-fire: its selection written, RB, put back after
+                else { gwQfPrev = thrSelected(); gwQfMine = gi.qf; if (g_base) *(volatile int *)(g_base + GV_RVA(0x1CE2D44)) = gi.qf; thrPress(XB_RB, now, 120); gwQfRestoreAt = now + 1500;   // the quick-fire: its selection written, RB, put back after
                 }
                 const float dx = to.landing[0] - to.from[0], dz = to.landing[2] - to.from[2];
                 logf("THROW: the %s THROWN %s at %.1f m/s (you threw %.1f), along %.2f %.2f %.2f - lands %.1f m out%s", gi.name, to.usedArc ? "along the arc shown" : gwUsedArc.load() ? "onto the game's arc (shown at the release)" : "where you threw it", to.speed, to.speedRaw, to.dir[0], to.dir[1], to.dir[2],
@@ -1254,7 +1702,11 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
                 static bool was = false; if (to.arcShown && !was) nGwArcShown++; was = to.arcShown;
                 { const int ak = to.arcShown ? kindOf(to.arcHand) : 0; gwArcUp = (to.arcShown && ak > 0 && ak < GW_N && gwInfo[ak].aimed) ? 1 : 0; }   // 0.22.104 the game's arc shown while this is up
                 InterlockedIncrement(&gwArc.seq); gwArc.n = to.arcShown ? to.arcN : 0; gwArc.snapped = to.arcSnapped ? 1 : 0; gwArc.kind = to.arcShown ? kindOf(to.arcHand) : gwSel; if (to.arcShown) { memcpy(gwArc.pts, to.arcPts, sizeof(float) * 3 * (size_t)(to.arcN < 24 ? to.arcN : 24)); memcpy(gwArc.end, to.arcEnd, sizeof gwArc.end); } InterlockedIncrement(&gwArc.seq); } }
-        { const u64 rq = thrRbReq.exchange(0); if (rq && now - rq < 500) { if (thrSelected() == THR_KUNAI_AMMO) { thrPress(XB_RB, now, 120); thrKAt = now; thrKSeq++; } else { thrRbPendAt = now; thrRbPendUntil = now + 1000; } logf("THROW: the direct throw goes the game's way - its quick-fire pressed"); } }   // 0.22.59
+        { const u64 rq = thrRbReq.exchange(0);
+          // Discard stale direct fallback or wheel wait on lesson entry.
+          // Only a new hand release may press the scripted quick-fire.
+          if ((rq || thrRbPendAt) && kunaiClockStopped()) thrRbPendAt=thrRbPendUntil=0;
+          else if (!pouchDuel && rq && now - rq < 500) { if (thrSelected() == THR_KUNAI_AMMO) { thrPress(XB_RB, now, 120); thrKAt = now; thrKSeq++; } else { thrRbPendAt = now; thrRbPendUntil = now + 1000; } logf("THROW: the direct throw goes the game's way - its quick-fire pressed"); } }   // 0.22.59
         if (thrRbPendAt && (thrSelected() == THR_KUNAI_AMMO || now >= thrRbPendUntil)) { const bool ok = thrSelected() == THR_KUNAI_AMMO; if (ok) { thrPress(XB_RB, now, 120); thrKAt = now; thrKSeq++; }
             logf("THROW: %s", ok ? "the wheel switched to the kunai - the game's quick-fire pressed" : "the game's wheel never switched to the kunai in 1 s - nothing pressed"); thrRbPendAt = 0; }
         const u32 tm = thrMask(now); if (tm) { g.wButtons |= (WORD)(tm & 0xFFFF); if (tm & OX_RT) g.bRightTrigger = 255; if (tm & OX_LT) g.bLeftTrigger = 255; }
@@ -1266,12 +1718,45 @@ static bool build(XINPUT_GAMEPAD &g, bool ctxFlat) {
               if (tk > 0) g.bLeftTrigger = 255; }   // 0.22.102 research gwaim
             gwFreezeView = (aimedHeld || now < gwL2Until) ? 1 : 0;   // 0.22.101 the game's aim pose (Jin lowers his head ~35 cm) does not move your view
             if (thrHudNow() && S) S->bowHeldMs = (LONG)(u32)now;   // 0.22.99 the forearm HUD held off as with the bow up (the host: xrwrist.h)
-            if (gwQfRestoreAt && now >= gwQfRestoreAt) { gwQfRestoreAt = 0; if (g_base && gwQfPrev >= 0 && *(volatile int *)(g_base + 0x1CE2D44) == gwQfMine) *(volatile int *)(g_base + 0x1CE2D44) = gwQfPrev; } }
+            if (gwQfRestoreAt && now >= gwQfRestoreAt) { gwQfRestoreAt = 0; if (g_base && gwQfPrev >= 0 && *(volatile int *)(g_base + GV_RVA(0x1CE2D44)) == gwQfMine) *(volatile int *)(g_base + GV_RVA(0x1CE2D44)) = gwQfPrev; } }
         { static u64 lastG = 0; if (now - lastG >= 10000) { lastG = now; if (nGwTakes.load()) logf("THROW GADGETS/10s: taken %llu, thrown %llu (along the arc %llu), back in the pouch %llu, X / Y %llu, the arc shown %llu times | the pouch: the %s",
               (unsigned long long)nGwTakes.load(), (unsigned long long)nGwThrows.load(), (unsigned long long)nGwArc.load(), (unsigned long long)nGwPutBack.load(), (unsigned long long)nGwCycle.load(), (unsigned long long)nGwArcShown.load(), gwInfo[gwSel].name); } }
         { static u64 lastL = 0; if (now - lastL >= 10000) { lastL = now; if (nThrTakes.load() || nThrCancel.load()) logf("THROW/10s: kunai taken %llu, thrown %llu (at an enemy %llu), put back %llu, cancelled %llu, the wheel pressed %llu", (unsigned long long)nThrTakes.load(), (unsigned long long)nThrThrows.load(), (unsigned long long)nThrAssisted.load(), (unsigned long long)nThrDrops.load(), (unsigned long long)nThrCancel.load(), (unsigned long long)nThrSelect.load()); } }
     }
     for (int h = 0; h < 2; h++) { trigWas[h] = hd[h].trigger > 0.6f && !trigFist[h] && !fistWait(h); prevBtn[h] = hd[h].buttons; }   // 0.18.74 a held-back pull is not a press yet
+    if (ridingNow) {
+        // Use the bow's exact calibrated reach even when it is locked, disabled,
+        // or just picked up on this poll. A held grip cannot change owners.
+        const bool tracked=hv && bi.valid[0] && (head.q[0]!=0 || head.q[1]!=0 || head.q[2]!=0 || head.q[3]!=0);
+        const bool bowReserved=!tracked || bow::bowReach(bi,bowCfg) || bowHeld.load();
+        const bool occupied=thrHeld[0].load()!=0 || (thrRightOnHilt.load() && !thrLeftFree.load());
+        const bool useGrip=!leftGripMask || (leftGripMask&XB_LB);
+        const bool wasDown=horseCharge.state==input_context::HorseCharge::Held;
+        if (bowReserved) g.wButtons&=(WORD)~XB_LB;
+        if (horseCharge.step(useGrip && !bowReserved && !occupied,hd[0].squeeze,bowCfg.gripOn,bowCfg.gripOff)) {
+            g.wButtons|=XB_LB;
+            if (!wasDown) logf("controls: mounted left grip -> hold LB for horse charge");
+        }
+    }
+    if (lessonKunaiPress(now,thrOn && !pouchDuel && !ctxFlat && hv && thrAllowed.load() && !bowHeld.load())) {
+        g.wButtons |= XB_RB;
+        g.bRightTrigger = 0; // no simultaneous stance wheel while accepting the forced throw
+        if(!g.sThumbLX && !g.sThumbLY && !lookAtNow && !wheel.open && frozenKunaiScene()){
+            g.sThumbLX=axis(lessonKunaiX);g.sThumbLY=axis(lessonKunaiY);
+        }
+    } else if (stTutR2 && !ctxFlat) g.bRightTrigger = 255;   /* 30 Nov 13:16 a tutorial holds the game with the katana in your hand: the trigger is the game's R2 (stance_switch_y.h tutorialR2); here, after the block mask - outside the region tools/sword_draw_chord_test.py compiles */
+    if (challengePulse && !bowHeld.load() && !thrHeld[0].load() && !thrHeld[1].load() && !wheel.open) {
+        g.wButtons |= XB_UP;
+        if (soTryAt.exchange(standoffTrigger.from) != standoffTrigger.from) {
+            static unsigned requests=0;
+            if (++requests<=16 || requests%32==0)
+                logf("STANDOFF INPUT: left trigger delivered D-pad Up%s", (swordMask & standoffAtSheathedHilt) ? " with sheathed hilt held" : "");
+        }
+    } else if (challengePulse) {
+        // Equipment acquired later in this same poll owns the whole pull.
+        standoffTrigger.interrupt(hd[0].trigger > .6f);
+    }
+    if (!ctxFlat && g.bRightTrigger >= 128) { if (stSwHeld) g.wButtons |= XB_Y; if (stSwXHeld) g.wButtons |= XB_X; }   // 30 Nov stance_switch_y.h: only together with an R2 the game really gets
     finishActionStick(g,now);
     if (g.wButtons & XB_BACK) focusAt = now;   /* 0.19.34 */
     if (r3Log) { r3Log = false; logf("controls: right stick click (crouch; to the game 100 ms later, a clean press of 150 ms or more) -> the game gets buttons 0x%04x now | left stick %.2f %.2f | right stick %.2f %.2f (camera catch-up %d, view offset %.1f) | Jin's mode %d | menu %d", (unsigned)g.wButtons, g.sThumbLX / 32767.0f, g.sThumbLY / 32767.0f, g.sThumbRX / 32767.0f, g.sThumbRY / 32767.0f, catching ? 1 : 0, viewTurn.read().hold, g_jinMode.load(), ctxFlat ? 1 : 0); }

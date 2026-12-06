@@ -16,10 +16,16 @@ p.add_argument('--source', type=Path, default=root/'mod/src/gotvr.cpp')
 p.add_argument('--output', type=Path, default=root/'build/prologue-target-reach-integration-check')
 a = p.parse_args()
 source = a.source.read_text()
+cross_pulse = source[source.index('static void weaponCrossPulse('):source.index('static void noteBladeContact(')]
 blade = source[source.index('static int vrBlade('):]
 prefix = blade[:blade.index('    u8 *hero = fp::heroPtr(); float hp3[3];')]
-prefix = prefix.replace('static int vrBlade(', 'static int admission(', 1)+'    return 1;\n}\n'
-geometry = blade[blade.index('    melee::V3 tip = melee::v3(tipW[0]'):blade.index('    int res = core.tooSlow')]
+split_defense = 'bool woodenDefenseOnly=' in prefix
+prefix = prefix.replace('static int vrBlade(', 'static int admission(', 1)+(
+    '    return woodenDefenseOnly?2:1;\n}\n' if split_defense else '    return 1;\n}\n')
+# Admission now builds the same physical blade before seeding a young stroke.
+# Reuse that construction and the real sweeps, with the fixture's own actor table.
+geometry = blade[blade.index('    melee::V3 tip = melee::v3(tipW[0]'):blade.index('    if(woodenLesson || strikeKind==2 || targetingLesson)')]
+geometry += blade[blade.index('    g_bA[0] = gd.x;'):blade.index('    int res = core.tooSlow')]
 cap = blade[blade.index('        float hv9 = -1.0f;'):blade.index('        /* 0.19.51 (owner, v60:')]
 assert geometry.index('if (pcMode == 3)') < geometry.index('if (pcMode != 3)') < geometry.index('prologue_target_reach::extend(')
 assert 'core.step(now, gd, contactTip,' in geometry
@@ -34,6 +40,8 @@ runtime = runtime.replace('@MEMORY@', memory)
 cpp = runtime+r'''
 #include "melee.h"
 #include "prologue_target_reach.h"
+#include "training_defense.h"
+#include "training_stroke.h"
 #include <cstdlib>
 static void check(bool ok,const char*why){if(!ok){std::printf("FAIL %s\n",why);std::exit(1);}}
 static bool close(float a,float b){return std::abs(a-b)<.001f;}
@@ -61,24 +69,45 @@ static void parryAssistStep(const float*g,const float*t){assist(g,t);}
 static void outcomeZoneStep(const float*g,const float*t){assist(g,t);}
 static float g_bA[3],g_bB[3];static u64 g_bAt=0;
 static int pcMode=3;static u8*reg[1]={(u8*)0xbeef};
+static constexpr int NR=1;static u32 regGen[1]={23};
+static std::atomic<u32> g_renderEpoch{1},trainingGuardGeneration{1};
 static float physicalSpeed=5;static bool motionValid=true;
 static bool xtMotion(u64,float,float&net,float&path,float&avg){net=path=1;avg=physicalSpeed;return motionValid;}
 static int clsOf(u8*){return 14;}
-static bool enemyBlade(u8*,melee::V3&a,melee::V3&b){a=melee::v3(-10,300,100);b=melee::v3(10,300,100);return true;}
+static melee::V3 enemyA{-10,300,100},enemyB{10,300,100};
+static bool enemyBlade(u8*,melee::V3&a,melee::V3&b){a=enemyA;b=enemyB;return true;}
 static float clashCm=10,clashAng=0,clashSpd=0,clashParrySpd=3,pcEnhCrossDeg=20;
+static float defenseCrossDeg=20;
+static training_defense::Intercept trainingIntercept{};
+static int trainingInterceptLock=0;
+namespace gtr::oz {static float minSpeed=2.f;}
+namespace gtr::icpt {static struct {bool moving=false;u64 moveStart=0;} trk;static int leadMs=245;}
 static u8*clashAtt=nullptr;static u64 clashAt=0,clashSwing=0;static unsigned nClashes=0;static int clashMs=700;
-namespace vrin {static void pulse(int,float,int){}}
+// The reach fixture starts with no previous hit on its target.
+static bool weaponCrossedAfterHit(int){return false;}
+namespace vrin {static void pulse(int,float,int,bool=false){}}
+static std::atomic<u64> physicalStroke{0};
+namespace trainingNative {static training_stroke::Pass physicalIntent;}
+// No incoming enemy attack is staged in this adult targeting lesson.
+namespace gtr { static u64 incoming=0;static int phase(u8*,u64* =nullptr,float* =nullptr,u64* =nullptr,u64* start=nullptr){
+    if(start)*start=incoming;return incoming?2:0;} }
+namespace gtr::r6 { static bool guardedWeaponPass(int,u64){return false;} }
 static float hitHandMin=1.2f;static unsigned nHandDrops=0;
-''' + prefix + r'''
-static melee::V3 offense(const float*guardW,const float*tipW,int strikeKind=0){
+''' + cross_pulse + prefix + r'''
+static int sampleBlade(const float*guardW,const float*tipW,int strikeKind,bool woodenDefenseOnly,melee::V3 &delivered){
+    const bool woodenLesson=fp::rigKind.load()==634;
     const bool heavy=strikeKind!=0;const u64 targetingLesson=game::generation();
     melee::Target tg[1];tg[0].id=1;tg[0].a=melee::v3(0,300,25);tg[0].b=melee::v3(0,300,170);tg[0].r=26;
-    int idx[1]={0},nt=1;melee::V3 sv;float hp3[3]{};
+    int idx[1]={0},nt=1,owner=-1;int *guardOwner=&owner;float guardLeadMs=60;melee::V3 sv;float hp3[3]{};
 ''' + geometry + r'''
     check(core.hn>0&&close(core.ht[core.hn-1].x,contactTip.x)&&close(core.ht[core.hn-1].y,contactTip.y),"actual core.step consumes offensive tip");
-    return contactTip;
+    delivered=contactTip;return 1;
+}
+static melee::V3 offense(const float*guardW,const float*tipW,int strikeKind=0){
+    melee::V3 result;check(sampleBlade(guardW,tipW,strikeKind,false,result)==1,"offensive sample reaches melee core");return result;
 }
 static bool contactSpeed(float candidate,float physical,float &result){
+    const bool woodenThrust=false;const u64 chargedMotion=0;
     const u64 targetingLesson=game::generation();physicalSpeed=physical;
     melee::Hit h[1];h[0].speed=candidate;float guardW[3]{};int j=0;
     for(int k=0;k<1;++k){
@@ -141,6 +170,40 @@ int main(){
         core.reset();check(close(offense(guard,tip).y,135),"rejected context never extends geometry");
     }
     resetRuntime();intent.n=intent.swings=0;fp::rigKind=634;check(admit()==0,"child real-stroke gate retained");
+    pcMode=3;physicalSpeed=0;clashAtt=nullptr;now+=30;gtr::incoming=now-60;unsigned contactsBefore=nClashes;
+    melee::V3 untouched{9,8,7};
+    auto defendOnly=[&]{
+        check(admit()==2,"defense still samples a pose rejected as an offensive stroke");
+        check(sampleBlade(guard,tip,0,true,untouched)==0&&untouched.y==8,"defensive weapon crossing cannot enter offensive delivery");
+    };
+    // Neither pair overlaps at either endpoint. Shimura's sword passes
+    // through Jin's stationary guard during this one game tick.
+    enemyA={-20,70,70};enemyB={20,70,70};defendOnly();
+    check(nClashes==contactsBefore,"separated blades stay separated");
+    now+=14;enemyA.z=enemyB.z=130;defendOnly();
+    check(clashAtt==reg[0]&&nClashes==contactsBefore+1&&clashAng>89&&clashSpd==0,"fresh incoming sweep sees the held guard without promoting it to a parry");
+    now+=14;defendOnly();check(nClashes==contactsBefore+1,"same defended swing gives one clash");
+    for(int gap=0;gap<4;++gap){
+        now+=150;clashAtt=nullptr;enemyA.z=enemyB.z=70;defendOnly();
+        if(gap==0)++fp::rigEpoch;if(gap==1)++gtr::incoming;if(gap==2)++regGen[0];if(gap==3)++trainingGuardGeneration;
+        now+=14;enemyA.z=enemyB.z=130;defendOnly();check(!clashAtt,"new rig, incoming blow, actor slot or tracking epoch cannot sweep old poses");
+    }
+    hitOn=false;now+=14;defendOnly();hitOn=true;
+    physicalSpeed=4;clashAtt=nullptr;now+=150;++gtr::incoming;
+    guard[2]=tip[2]=65;enemyA.z=enemyB.z=95;defendOnly();
+    now+=14;guard[2]=tip[2]=125;enemyA.z=enemyB.z=155;defendOnly();
+    check(!clashAtt,"two blades moving together remain separated even when they visit the same places at different times");
+    now+=150;guard[2]=tip[2]=65;enemyA.z=enemyB.z=125;defendOnly();
+    gtr::icpt::trk={true,now-30};
+    now+=14;guard[2]=tip[2]=125;enemyA.z=enemyB.z=65;defendOnly();
+    check(clashAtt==reg[0]&&clashAng>89&&clashSpd==4,"real moving transverse defense reaches the native parry rules without an offensive input");
+    auto witness=[&](u64 move,u64 occurrence,u64 clock){return trainingIntercept.atFor((uintptr_t)reg[0],occurrence,
+        fp::rigEpoch.load(),g_renderEpoch.load(),trainingGuardGeneration.load(),move,clock,400);};
+    const u64 hit=witness(gtr::icpt::trk.moveStart,gtr::incoming,now);
+    check(hit&&hit<now&&hit>=now-14,"qualified crossing keeps its measured instant between both render samples");
+    check(witness(0,gtr::incoming,now+50)==hit,"native query after deceleration keeps the original interception");
+    check(!witness(now+1,gtr::incoming,now+50)&&!witness(0,gtr::incoming+1,now+50)&&!witness(0,gtr::incoming,hit+400),"new movement, opponent attack or expired contact cannot borrow a parry");
+    guard[2]=tip[2]=100;
     fp::rigKind=655;check(admit(2)==0,"adult thrust real-stroke gate retained");
     puts("PASS actual vrBlade integration: exact native lesson generation, physical parry geometry, real stroke admission, physical speed cap, entry/exit/replacement sweep reset; ordinary adult and child gates preserved");
 }

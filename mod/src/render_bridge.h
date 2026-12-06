@@ -1,7 +1,9 @@
 #pragma once
 #include "render_config.h"
 #include "render_policy.h"
+#include "../../launcher/src/steamvr_manifest.h"
 #include "ofxr_profile.h"
+#include "ofxr_overlay.h"
 #include "ofxr_history_restart.h"
 #include "third_party/ofxr/provider_api.hpp"
 namespace render_bridge {
@@ -9,6 +11,8 @@ static render_config::Settings cfg;
 static const char *layerName = "XR_APILAYER_OFXRBridge";
 static bool requested = false, active = false;
 static ofxr_profile::Result multiplierProfile;
+static wchar_t appProfile[MAX_PATH]{};
+static bool checkCreatedProfile=false;
 static int configuredMultiplier=0; // 0 unknown; configured request, not a delivery receipt
 static decltype(&OFXR_GetControlSnapshotV2) getControl;
 static decltype(&OFXR_RequestControlV2) setControl;
@@ -23,15 +27,16 @@ static uint64_t accepted = 0, rejected = 0, gapResets = 0, cutResets = 0;
 // suppressed a reset without composing motion across the omitted render. Early
 // projection-space priming now repairs the recovery path instead. Legacy INI
 // text is left untouched, but no longer authorizes mismatched endpoints.
-static uint32_t offHoldMs = 1500; static uint64_t offHoldSince = 0, offHoldKept = 0, offHoldExpired = 0; static bool everAllowed = false;   // 22 Nov ofxr_off_hold_ms (render_policy::fgKeepOn)
+static int configuredHoldMs = -1; static uint32_t offHoldMs = 1500; static uint64_t offHoldSince = 0, offHoldKept = 0, offHoldExpired = 0; static bool everAllowed = false;   // 22 Nov ofxr_off_hold_ms (render_policy::fgKeepOn)
 static bool file(const wchar_t *path) { const DWORD a = GetFileAttributesW(path); return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY); }
 static bool runtime(const wchar_t *dir) {
     wchar_t ini[MAX_PATH], value[MAX_PATH] = {}; swprintf(ini, MAX_PATH, L"%ls\\gotvr.ini", dir); cfg.read(ini);
     {
-        wchar_t app[MAX_PATH],global[MAX_PATH];
-        swprintf(app,MAX_PATH,L"%ls\\OFXR\\profiles\\Profiles\\GoTVRHost.exe.ini",dir);
+        wchar_t global[MAX_PATH];
+        swprintf(appProfile,MAX_PATH,L"%ls\\OFXR\\profiles\\Profiles\\GoTVRHost.exe.ini",dir);
         swprintf(global,MAX_PATH,L"%ls\\OFXR\\profiles\\ofxr-bridge.ini",dir);
-        multiplierProfile=ofxr_profile::read(app,global);
+        multiplierProfile=ofxr_profile::read(appProfile,global);
+        checkCreatedProfile=cfg.frameGen && !multiplierProfile.app;
         cfg.ofxrTriple=multiplierProfile.triple;
         configuredMultiplier=0;
         if(cfg.frameGen)logf("OFXR startup multiplier: %s profile, generator %d backend %d, runtime factor %d triple %d, classification %s (startup settings only; provider V2 has no actual-factor query)",
@@ -47,9 +52,12 @@ static bool runtime(const wchar_t *dir) {
     } else if (!_wcsicmp(cfg.runtime, L"auto")) {
         logf("runtime: automatic (OpenXR loader selection)"); return true;
     } else if (!_wcsicmp(cfg.runtime, L"steamvr")) {
-        wchar_t steam[MAX_PATH] = {}; DWORD bytes = sizeof steam;
-        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, nullptr, steam, &bytes) != ERROR_SUCCESS) return false;
-        swprintf(value, MAX_PATH, L"%ls\\steamapps\\common\\SteamVR\\steamxr_win64.json", steam);
+        const std::wstring selected=steamvr_manifest::installed();
+        if (!steamvr_manifest::selectForProcess(selected)) {
+            logf("runtime: explicit SteamVR selection unavailable: %ls", selected.c_str());
+            return false;
+        }
+        logf("runtime: process-local selection %ls", selected.c_str()); return true;
     } else if (!_wcsicmp(cfg.runtime, L"virtualdesktop") || !_wcsicmp(cfg.runtime, L"oculus")) {
         wchar_t pf[MAX_PATH] = {}; GetEnvironmentVariableW(L"ProgramFiles", pf, MAX_PATH);
         swprintf(value, MAX_PATH, !_wcsicmp(cfg.runtime, L"oculus") ? L"%ls\\Oculus\\Support\\oculus-runtime\\oculus_openxr_64.json" : L"%ls\\Virtual Desktop Streamer\\OpenXR\\virtualdesktop-openxr.json", pf);
@@ -60,7 +68,11 @@ static bool runtime(const wchar_t *dir) {
 }
 static bool setup(const wchar_t *dir) {
     { wchar_t gapIni[MAX_PATH]; swprintf(gapIni, MAX_PATH, L"%ls\\gotvr.ini", dir);
-      const int hold = GetPrivateProfileIntW(L"gotvr", L"ofxr_off_hold_ms", 1500, gapIni); offHoldMs = (uint32_t)(hold < 0 ? 0 : hold > 10000 ? 10000 : hold); }
+      wchar_t value[32]{};
+      if(GetPrivateProfileStringW(L"gotvr",L"ofxr_off_hold_ms",L"",value,32,gapIni)){
+          const int ms=GetPrivateProfileIntW(L"gotvr",L"ofxr_off_hold_ms",1500,gapIni);
+          configuredHoldMs=ms<0?0:ms;
+      }else configuredHoldMs=-1; }
     wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%ls\\OFXR\\XR_APILAYER_OFXRBridge.json", dir);
     requested = cfg.frameGen != 0;
     if (!requested) { SetEnvironmentVariableW(L"XRFG_DISABLE_OFXR_BRIDGE", L"1"); return true; }
@@ -72,6 +84,7 @@ static bool setup(const wchar_t *dir) {
     // still enabled by name; its private profile has no launcher arm event.
     SetEnvironmentVariableW(L"XRFG_DISABLE_OFXR_BRIDGE", L"1");
     swprintf(path, MAX_PATH, L"%ls\\OFXR\\profiles", dir); CreateDirectoryW(path, nullptr);
+    if (!ofxr_overlay::prepare(path)) logf("OFXR: could not initialize the private headset overlay preference");
     SetEnvironmentVariableW(L"OFXR_BRIDGE_PROFILE_DIR", path);
     {   // 0.22.256 (owner, 16 Nov: "Turn it on but ONLY for 3x optical fg because the other settings seemed to work fine"): OFXR v773 at 3x on its Virtual
         // Desktop path makes no generated frame once its frame generation was switched off once (a menu, a load: its presenter's stop request stays latched and
@@ -106,14 +119,27 @@ static void bind() {
     configure(cfg.guided() ? 1 : 0);
     logf("OFXR: provider API v2 bound; waiting for native stereo frames (mode %d)", cfg.frameGen);
 }
-static void control(bool native, bool afw, bool flat, bool fresh) {
+static void control(bool native, bool afw, bool flat, bool fresh, bool quadOnly = false) {
     const bool allow = render_policy::nativeFg(requested, native, afw, flat, fresh);
     if (!getControl || !setControl) { active = false; configuredMultiplier=0; return; }
     OFXR_ControlSnapshotV2 state{}; if (!getControl(&state)) { active = false; configuredMultiplier=0; return; }
+    // On the first launch the layer creates the executable profile only when
+    // it binds the app. Read that profile once when its first session exists.
+    if(checkCreatedProfile && state.sessions) {
+        checkCreatedProfile=false;
+        const auto created=ofxr_profile::read(appProfile,appProfile);
+        if(created.app) {
+            multiplierProfile=created;
+            cfg.ofxrTriple=created.triple;
+            logf("OFXR session profile: generator %d backend %d, configured factor %d, classification %s",
+                 created.generator,created.backend,created.startup.runtime,created.startup.known?"known":"unknown");
+        }
+    }
     // 22 Nov: a short break (a cutscene's edge, a one-frame flat picture, a late game frame) does not switch the generator off and on (fgKeepOn)
     const uint64_t holdNow = GetTickCount64(), holdWas = offHoldSince;
     static bool holdExpired = false;
     if (allow) everAllowed = true;   // a generator left on by an earlier session is not "held" at start-up: off at once, as before
+    if (!allow) offHoldMs=render_policy::nativeHoldMs(configuredHoldMs,quadOnly && flat && fresh && !afw);
     const bool keepOn = render_policy::fgKeepOn(offHoldSince, allow, requested && !afw && everAllowed, state.desired.enabled != 0, holdNow, offHoldMs);
     if (allow) { if (holdWas && !holdExpired) { ++offHoldKept; if (offHoldKept <= 12 || offHoldKept % 50 == 0) logf("OFXR: the generator was kept through a %llu ms break - not switched off and on (%llu kept, %llu breaks outlasted the %u ms; ofxr_off_hold_ms)", (unsigned long long)(holdNow - holdWas), (unsigned long long)offHoldKept, (unsigned long long)offHoldExpired, offHoldMs); }
         holdExpired = false; }

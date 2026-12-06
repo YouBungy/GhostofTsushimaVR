@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstdarg>
 #include <limits>
+#include <filesystem>
 static void logf(const char *, ...) {}
 #include "../mod/src/render_bridge.h"
 static int failures, requests, publications;
@@ -12,7 +13,44 @@ static void check(bool ok, const char *name) { if (!ok) { ++failures; printf("FA
 static int controlGet(OFXR_ControlSnapshotV2 *p) noexcept { *p = state; return 1; }
 static int controlSet(const OFXR_ControlSettingsV2 *p) noexcept { state.desired = *p; ++requests; return 1; }
 static int guide(const OFXR_DlssGuidePublicationV2 *p) noexcept { publication = *p; ++publications; return acceptGuide ? 1 : 0; }
+static void existingOverlayMigration() {
+    namespace fs=std::filesystem;
+    const fs::path dir=fs::absolute("ofxr-overlay-test-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64()));
+    const fs::path profiles=dir/"profiles",appDir=profiles/"Profiles";
+    fs::create_directories(appDir);
+    const fs::path global=profiles/"ofxr-bridge.ini",app=appDir/"GoTVRHost.exe.ini",embedded=dir/"ofxr_bridge.ini";
+    const auto set=[](const fs::path &p,const wchar_t *section,const wchar_t *key,const wchar_t *value){
+        check(WritePrivateProfileStringW(section,key,value,p.c_str())!=FALSE,"prepare temporary private bridge profile");
+    };
+    const auto is=[](const fs::path &p,const wchar_t *section,const wchar_t *key,const wchar_t *value){
+        wchar_t actual[80]{};
+        GetPrivateProfileStringW(section,key,L"",actual,80,p.c_str());
+        return !_wcsicmp(actual,value);
+    };
+    set(global,L"ofxr",L"overlay_enabled",L"0");set(global,L"ofxr",L"overlay_position",L"0");
+    set(embedded,L"overlay",L"position",L"elliott_bottom");
+    check(ofxr_overlay::prepare(profiles.c_str())&&!fs::exists(app),"first launch inherits full private profile without creating an incomplete app INI");
+    check(is(embedded,L"overlay",L"position",L"off"),"embedded overlay is hidden before the first OpenXR frame");
+    set(app,L"ofxr",L"overlay_enabled",L"1");set(app,L"ofxr",L"overlay_position",L"6");
+    set(app,L"route.dlssg",L"frame_multiplier",L"3");set(embedded,L"overlay",L"position",L"elliott_bottom");
+    check(ofxr_overlay::prepare(profiles.c_str())&&is(app,L"ofxr",L"overlay_enabled",L"0")&&
+          is(app,L"ofxr",L"overlay_position",L"0")&&is(embedded,L"overlay",L"position",L"off"),
+          "a legacy per-exe bottom panel cannot override the hidden private factory default");
+    check(is(app,L"route.dlssg",L"frame_multiplier",L"3"),"display migration preserves unrelated generation preferences");
+    set(app,L"ofxr",L"overlay_enabled",L"1");set(app,L"ofxr",L"overlay_position",L"6");
+    check(ofxr_overlay::prepare(profiles.c_str())&&is(app,L"ofxr",L"overlay_position",L"6"),
+          "a player's later choice to show the panel remains in effect");
+    const auto migration=profiles/"gotvr-overlay-state.ini";fs::remove(migration);set(app,L"ofxr",L"overlay_position",L"3");
+    check(ofxr_overlay::prepare(profiles.c_str())&&is(app,L"ofxr",L"overlay_position",L"3"),
+          "an existing non-default panel location remains unchanged");
+    set(app,L"ofxr",L"overlay_enabled",L"0");set(app,L"ofxr",L"overlay_position",L"6");
+    check(ofxr_overlay::prepare(profiles.c_str())&&is(app,L"ofxr",L"overlay_enabled",L"0")&&
+          is(app,L"ofxr",L"overlay_position",L"6"),"an already hidden app keeps its favorite position for the next toggle");
+    fs::remove(migration);fs::remove(app);fs::remove(global);fs::remove(embedded);fs::remove(appDir);fs::remove(profiles);fs::remove(dir);
+}
+
 int main() {
+    existingOverlayMigration();
     using namespace render_bridge;
     getControl = controlGet; setControl = controlSet; publish = guide; requested = true; cfg.frameGen = 2;
     control(false, false, true, false); check(!state.desired.enabled, "startup FG disabled");

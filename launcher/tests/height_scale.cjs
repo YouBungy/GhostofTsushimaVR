@@ -11,6 +11,7 @@ const ui=path.resolve(process.argv[2]||path.join(root,'launcher/dist/GoTVRLaunch
   for(const custom of [false,true]){
    const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
    // Exercise the current catalog against the packaged production app.
+   await page.addInitScript(()=>{addEventListener('DOMContentLoaded',()=>{const g=document.getElementById('guide');if(g)g.showModal=()=>{};});});   // the first-start walkthrough has its own test (guide_walkthrough.cjs); here it must not cover the page
    await page.addInitScript(custom=>{
     const listeners=[];window.testCalls=[];
     let values={xr:'4',vr_same_frame:'0',vr_afw:'1',dlss_quality:'quality',vr_frame_generation:'off',unknown_calibration:'keep me',...(custom?{fp_eye_up_cm:'7.25',units_per_m:'97',player_height_cm:'182',world_scale:'1.15'}:{})};

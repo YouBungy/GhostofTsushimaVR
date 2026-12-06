@@ -18,10 +18,31 @@ source = args.source.read_text()
 marker = 'noteLayerOrder(layers,nLayers,theatre,uiFlags);'
 start = source.index(marker,source.index('static void frame()')) + len(marker)
 end = source.index('const u64 frameBeforeEndTick = GetTickCount64();', start)
-boundary = source[start:end]
-gate = re.search(r'const bool deferNativeBorrow=[^;]+;', source).group()
+display_end=source.index("xrEndFrame_(sess,&fe)",end)
+mirror_call=source.index("spectator_host::publish(",display_end)
+assert start<end<display_end<mirror_call
+# Return completed, unselected game buffers before the potentially blocking
+# headset submission. The selected images stay owned until all GPU reads retire.
+retire_end=re.search(r"^    borrowed_images::retire\(\);\s*\Z",source[start:end],re.M)
+assert retire_end
+before_retire=re.sub(r"//[^\n]*","",source[start:start+retire_end.start()]).rstrip()
+assert not before_retire or before_retire[-1] in ";}", "retirement must not be conditional"
+boundary=retire_end.group()
+spectator=(ROOT/'mod/src/spectator_host.h').read_text()
+assert 'borrowed_images::owns(s.tex)' in spectator
+staging=spectator[spectator.index('static void captureEyes('):spectator.index('static bool readyExchange(')]
+private_read=spectator[spectator.index('static EyeImage native('):spectator.index('static bool texture(')]
+presentation=spectator[spectator.index('static void publish('):]
+assert 'if(!acquired[e]' in staging and 'sourceEye(s)' in staging and 'dst.hmdFence=ownNext' in staging
+assert '!copy.submitted' in private_read and 'done==UINT64_MAX' in private_read and 'copy.color.Get()' in private_read and 'native_candidate::same' in private_read
+assert source.index('const bool headsetListQueued=submitCl();') < source.index('spectator_host::captureSubmitted(ownVal[ring],headsetListQueued);') < display_end
+assert 'dst.submitted=false' in staging and 'dst.hmdFence>done' in staging and 'desk+1<nextFence' in staging
+assert not any(token in presentation for token in ('borrowed_images::','sourceEye(','ownNext++','WaitForSingleObject','queue->Wait('))
+assert source.index('spectator_host::captureEyes(')<source.index('submitCl();',source.index('spectator_host::captureEyes('))<display_end
+match = re.search(r'const bool deferNativeBorrow=[^;]+;', source)
+gate = match.group() if match else ''
 assert source.index('submitCl();', source.index('static void frame()')) < start
-assert source.index('if (uiAcq) release(uiSc);', source.index('static void frame()')) < start
+assert source.index('const bool hudReleased=uiAcq && release(uiSc);', source.index('static void frame()')) < start
 assert source.index('xrEndFrame_(sess,&fe)', start) > end
 cpp = r'''
 #include <cwchar>
@@ -30,6 +51,7 @@ cpp = r'''
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 static GvShared storage{};static GvShared *S=&storage;static int texGen=1;
 namespace render_bridge {static bool active=true;}
 struct Fence {uint64_t completed=0;uint64_t GetCompletedValue(){return completed;}} fence;
@@ -55,21 +77,29 @@ static int writable(){GvNativePairWrite pair;int slot;
  {GvWriteLease w(S);slot=pair.first(w,0,7,106);}pair.cancel();return slot;
 }
 int main(){using namespace borrowed_images;
- setup(true,4,false);fence.completed=10;
+ for(bool frameGen:{false,true}) {
+ setup(frameGen,4,false);fence.completed=10;
  check(writable()==2,"without the final poll, only unconsumed C can be overwritten");
  boundary();
  check(!owns(0)&&!owns(3),"completed unselected A must be released before xrEndFrame");
  check(owns(1)&&owns(4),"selected and unfinished B must remain leased");
  check(writable()==0,"producer now reuses consumed A, preserving pending C");
  fence.completed=11;boundary();check(owns(1)&&owns(4),"selected B remains protected even when GPU-complete");
- setup(true,4,false);fence.completed=9;boundary();
+ // Desktop output stays busy on its own private textures at fence 12.
+ // The next headset frame may release its real sources at the existing fence 11.
+ begin();boundary();check(!owns(1)&&!owns(4),"busy private mirror does not extend either headset borrow");
+ setup(frameGen,4,false);fence.completed=9;boundary();
  check(owns(0)&&owns(3)&&owns(1)&&owns(4),"no unfinished read is released");
  check(writable()==2,"unfinished A stays unavailable");
- for(int scenario=0;scenario<3;scenario++){
-  setup(scenario!=0,scenario==1?3:4,scenario==2);fence.completed=10;boundary();
-  check(owns(0)&&owns(3)&&owns(1)&&owns(4),"disabled FG, alternate eye and AFW retain prior boundary behavior");
  }
- std::puts("PASS actual host pre-EndFrame boundary: completed unselected release, pending pair preserved, selected/unfinished retained; disabled/AER/AFW unchanged");
+ for(int scenario=0;scenario<2;scenario++){
+  setup(true,scenario==0?3:4,scenario==1);fence.completed=10;boundary();
+  check(!owns(0)&&!owns(3),"AER/AFW must also release completed unselected source images before runtime wait");
+  check(owns(1)&&owns(4),"AER/AFW selected and unfinished sources remain protected");
+  setup(true,scenario==0?3:4,scenario==1);fence.completed=9;boundary();
+  check(owns(0)&&owns(3)&&owns(1)&&owns(4),"AER/AFW unfinished reads are never released");
+ }
+ std::puts("PASS actual host pre-EndFrame boundary, normal/OFXR/AER/AFW: completed unselected release, pending images preserved, selected/unfinished retained");
 }
 '''
 args.output.mkdir(parents=True, exist_ok=True)

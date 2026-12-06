@@ -34,7 +34,7 @@ inline void usbDevices(json::Writer &w) {
             const bool sony = sonyVid && psvr2Name;
             const bool vrName = ln.find("quest") != std::string::npos || ln.find("oculus") != std::string::npos || ln.find("valve index") != std::string::npos ||
                                 ln.find("index hmd") != std::string::npos || ln.find("steam frame") != std::string::npos || psvr2Name ||
-                                ln.find("pimax") != std::string::npos || ln.find("dream air") != std::string::npos;
+                                ln.find("beyond") != std::string::npos || ln.find("pimax") != std::string::npos || ln.find("dream air") != std::string::npos;
             if (!meta && !valve && !sony && !vrName) continue;
             const char *vendor = meta ? "meta" : valve ? "valve" : sony ? "sony" : "";
             w.beginObject().kv("name", n).kv("hardwareId", h).kv("vendor", vendor).endObject(); ++listed;
@@ -63,16 +63,42 @@ inline void steamvrLog(json::Writer &w) {
     if (fi.present && win::readFile(log, t)) {
         if (t.size() > (512u << 10)) t = t.substr(t.size() - (512u << 10));
         std::string lt = lowerA(t);
-        static const char *names[] = {"steam frame", "valve index", "index hmd", "playstation vr2", "ps vr2", "psvr2", "dream air", "crystal super", "crystal light", "pimax crystal", "pimax", "quest 3s", "quest 3", "quest 2", "quest pro", "meta quest"};
+        static const char *names[] = {"beyond 2e", "beyond 2", "beyond2", "steam frame", "valve index", "index hmd", "playstation vr2", "ps vr2", "psvr2", "dream air", "crystal super", "crystal light", "pimax crystal", "pimax", "quest 3s", "quest 3", "quest 2", "quest pro", "meta quest"};
         size_t best = std::string::npos; std::string bestName;
-        for (auto n : names) { size_t p = lt.rfind(n); if (p != std::string::npos && (best == std::string::npos || p > best)) { best = p; bestName = n; } }
+        for (auto n : names) {
+            for(size_t p=lt.rfind(n);p!=std::string::npos;p=p?lt.rfind(n,p-1):std::string::npos){
+                // "Valve Index Controller" in a recent SteamVR event identifies a hand.
+                if(lt.compare(p+strlen(n),11," controller")==0)continue;
+                if(best==std::string::npos||p>best){best=p;bestName=n;}
+                break;
+            }
+        }
         w.kv("modified", fi.modified).kv("model", bestName).kvInt("ageSec", (int)fi.ageSeconds());
     }
     w.endObject();
 }
 
+// Wireless headsets have no headset USB node. Streamer remembers the model even
+// before GoTVR's first session. This record describes a previous connection.
+inline void lastVirtualDesktopHeadset(json::Writer &w) {
+    wchar_t dir[MAX_PATH] = {};
+    const DWORD n = GetEnvironmentVariableW(L"ProgramData", dir, MAX_PATH);
+    if (!n || n >= MAX_PATH) return;
+    const auto file = win::join(dir, L"Virtual Desktop\\StreamerSettings.json");
+    const auto fi = win::info(file);
+    std::string text;
+    json::Value settings;
+    if (!fi.present || fi.size > (256u << 10) || !win::readFile(file, text)) return;
+    if (text.compare(0, 3, "\xef\xbb\xbf") == 0) text.erase(0, 3);
+    if (!json::parse(text, settings)) return;
+    const auto model = settings.str("DeviceName"), stamp = settings.str("LastConnectDate");
+    if (!model.empty() && model.size() <= 128 && !stamp.empty() && stamp.size() <= 64)
+        w.key("lastVirtualDesktop").beginObject().kv("model", model).kv("connection", stamp).endObject();
+}
+
 inline std::string headset(const std::wstring &modDir) {
     json::Writer w; w.beginObject();
+    lastVirtualDesktopHeadset(w);
     usbDevices(w);
     services(w);
     steamvrLog(w);

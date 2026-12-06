@@ -7,6 +7,13 @@ root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--compiler', type=Path, required=True)
 args = parser.parse_args()
+production = (root / 'mod/src/gotvr.cpp').read_text(encoding='utf-8')
+start = production.index('static bool handoffToTargeting()')
+tick = production.index('static void tick(int state, int prevState, bool onHilt', start)
+entry = production.index('const int jm = cbt::gtr::jinMode.load()', tick)
+arm = production.index('if (soOn && soState == 0 && nativeEntry)', entry)
+grab = production.index('const bool inTargeting=mth::handoffToTargeting()')
+assert grab < production.index('if (resetReq.exchange(0))') and 'GetTickCount64(),inTargeting)' in production
 cpp = r'''
 @MEMORY@
 #include <atomic>
@@ -24,7 +31,7 @@ static bool g_playFlat=false;static u8*g_base=(u8*)base;static constexpr uintptr
 static float nativeDt=0;static bool clockReadable=true;
 namespace fp {static u8*hero=(u8*)0x123400;static bool on=true;static std::atomic<u64>rigEpoch{8};static std::atomic<int>rigKind{655};static u8*heroPtr(){return hero;}}
 namespace ui {static std::atomic<int>worldMode{2},pausedTick{0},loadingTick{0},camCut{0};}
-namespace vrin {static bool cinematic=false;static bool trainingCinematic(){return cinematic;}}
+namespace vrin {static bool cinematic=false;static bool trainingCinematic(){return cinematic;} static std::atomic<unsigned long long> frozenSceneAt{0};}
 static bool activity=false,hostLive=true;static bool activityBody(){return activity;}static bool hostFresh(){return hostLive;}
 struct Shared {int poseValid=1;};static Shared shared;static Shared*S=&shared;
 static const float frozenValues[]={0,0,FLT_MAX,.25f};
@@ -38,6 +45,17 @@ namespace tutorial_time_trace {static constexpr u32 ExpectedHooks=15;static u32 
 #include "prologue_targeting_game.h"
 #include "prologue_targeting_game.inc"
 namespace game=prologue_targeting_game;
+namespace cbt::gtr{std::atomic<int> jinMode{1};std::atomic<u64> jinModeAt{0};}
+namespace vrin{enum{XB_Y=0x8000};std::atomic<unsigned>forceMask{XB_Y},forceUntil{2000};}
+static int soState=1,soSince=500,soHoldAt=980,soRelAt=1,moveUntil=0;
+static bool soHolding=true,soSeen16=false,soReleased=false,soStruck=false,soLost=false;
+static int resetReq=1,g_mythStandoff=1,g_mythHoldDraw=1,g_mythNoHits=1;
+@HANDOFF@
+static void nativeStart(bool targeting,bool hpOk,bool &armed){
+    armed=false;
+    @ENTRY@
+    armed=nativeEntry;
+}
 static constexpr uintptr_t manager=base+timeManagerRva;
 static void resetRuntime(){
     ::setup();game::watch={};game::serial=game::published=0;game::scriptContext=0;
@@ -51,6 +69,27 @@ static u64 createLesson(){
     assert(game::watch.node==(uintptr_t)&a&&!game::generation());game::tick();assert(game::generation());return game::generation();
 }
 int main(){
+    resetRuntime();
+    // Dec 6 run. The previous mode 21 ended before the verified first lesson.
+    assert(!handoffToTargeting()&&soState&&soHolding&&resetReq&&vrin::forceUntil==2000);
+    createLesson();assert(handoffToTargeting()&&!soState&&!soHolding&&!resetReq&&vrin::forceUntil==now);
+    assert(!g_mythStandoff&&!g_mythNoHits&&!g_mythHoldDraw&&!soSince);
+    // A different input and a real mythic move retain ownership of their timers.
+    soState=1;soHolding=true;vrin::forceMask=1;vrin::forceUntil=2400;
+    moveUntil=1200;g_mythNoHits=g_mythHoldDraw=1;
+    assert(handoffToTargeting()&&vrin::forceUntil==2400&&g_mythNoHits&&g_mythHoldDraw);
+    // A mode 21 entry consumed by the lesson cannot arm on a brief thaw.
+    cbt::gtr::jinMode=21;cbt::gtr::jinModeAt=999;bool armed=false;
+    assert(handoffToTargeting());nativeStart(true,true,armed);assert(!armed);
+    nativeDt=.016f;game::tick();assert(!handoffToTargeting());nativeStart(false,true,armed);assert(!armed);
+    // Missing hero position must not replay the lesson entry after a thaw.
+    nativeDt=0;game::tick();assert(handoffToTargeting());
+    cbt::gtr::jinModeAt=++now;nativeStart(true,false,armed);assert(!armed);
+    nativeDt=.016f;game::tick();assert(!handoffToTargeting());nativeStart(false,true,armed);assert(!armed);
+    // Genuine challenge outside lesson waits for and then uses a valid position.
+    cbt::gtr::jinModeAt=++now;nativeStart(false,false,armed);assert(!armed);
+    nativeStart(false,true,armed);assert(armed);
+    nativeStart(false,true,armed);assert(!armed);
     resetRuntime();assert(!game::beforeCreate(manager,frozenValues).valid);
     auto outer=game::enterScript((uintptr_t)context,0x712080);assert(!outer&&game::beforeCreate(manager,frozenValues).valid);
     auto nested=game::enterScript((uintptr_t)context,0x712081);assert(nested==(uintptr_t)context&&!game::beforeCreate(manager,frozenValues).valid);
@@ -86,6 +125,7 @@ int main(){
     puts("PASS actual prologue runtime: exact/nested creator, native token, zero-dt publication, UI/host/actor/rig boundaries, freshness, unlink/reset, no native time/node writes");
 }
 '''.replace('@MEMORY@', (root / 'tools/prologue_targeting_test.cpp').read_text().split('int main(){', 1)[0])
+cpp = cpp.replace('@HANDOFF@', production[start:tick]).replace('@ENTRY@', production[entry:arm])
 out = root / 'build/prologue-targeting-game-check'
 out.mkdir(parents=True, exist_ok=True)
 src, exe = out / 'actual.cpp', out / 'actual.exe'

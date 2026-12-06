@@ -9,6 +9,7 @@ using namespace contact_terrain_snapshot;
 struct Snapshot {
     uintptr_t collider=0,shape=0,owner=0;uint32_t flags=0,type=0;
     V center{},axes[3]{}; // native units, before world-origin rebasing
+    int sceneryRow=-1;
 };
 inline V transform(V p,const V rows[4]){
     return contact_geometry::add(rows[3],contact_geometry::add(contact_geometry::add(
@@ -16,8 +17,9 @@ inline V transform(V p,const V rows[4]){
 }
 inline Status load(Read read,void *context,uintptr_t collider,Snapshot &out){
     out=contact_round_snapshot::Snapshot();Reader r{read,context};Snapshot s;s.collider=collider;
-    uintptr_t fields[4]{};
-    if(!r.get(collider,fields)||!r.get(fields[0]+0xa4,s.type)||!r.get(fields[0]+0x68,s.flags))return r.status;
+    uintptr_t fields[4]{};uint32_t rowAndType[3]{};
+    if(!r.get(collider,fields)||!r.get(fields[0]+0x9c,rowAndType)||!r.get(fields[0]+0x68,s.flags))return r.status;
+    std::memcpy(&s.sceneryRow,&rowAndType[0],sizeof s.sceneryRow);s.type=rowAndType[2];
     s.shape=fields[0];s.type>>=28;if(s.type!=1&&s.type!=2)return Status::Invalid;
     V rows[4];
     for(unsigned i=0;i<4;++i){float row[4];if(!r.get(fields[3]+i*16,row))return r.status;

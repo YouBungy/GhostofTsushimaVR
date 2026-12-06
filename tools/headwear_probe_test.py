@@ -48,7 +48,7 @@ def main():
     old = '#include "headwear_runtime.inc"'
     assert source.count(old) == 1
     source = source.replace(old,
-        'static constexpr uintptr_t RVA_FRAMECTR=0x100;\nstatic std::atomic<int> g_zPhase{-1};\n'
+        'static constexpr uintptr_t RVA_FRAMECTR=0x100;\n'
         '#include "headwear_runtime.inc"\n#include "headwear_probe.h"')
     source += (root / 'tools/headwear_probe_fixture.cpp').read_text()
     translation = out / 'headwear_probe_test.cpp'

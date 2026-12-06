@@ -59,7 +59,10 @@ for name, oid, mode in entries:
     p = PurePosixPath(name)
     parts = [x.lower() for x in p.parts]
     asset = name.startswith(('ui-kit/', 'launcher/res/', 'launcher/ui/assets/', 'launcher/fonts/', 'mod/install/GoTVR/fonts/'))
-    forbidden = (p.suffix.lower() in bad_extensions or any(x in bad_dirs or x.startswith(('handoff', 'gpthandoff')) for x in parts)
+    # These are fixed product inputs. Diagnostic images and recordings stay local.
+    cover = name == 'launcher/ui/assets/castle-shimura.jpg'
+    sound = bool(re.fullmatch(r'mod/sounds/(blade|hand|scabbard)_(wood|metal|ground|stone|generic)_[01]\.wav', name))
+    forbidden = ((p.suffix.lower() in bad_extensions and not cover) or any(x in bad_dirs or x.startswith(('handoff', 'gpthandoff')) for x in parts)
                  or 'handoff' in p.name.lower() or p.name == 'near.txt' or p.name.startswith('afwcap_')
                  or name.startswith(('docs/night_', 're/out/', 'docs/zdiff/', 'ui-kit/launcher/previews/'))
                  or (p.suffix.lower() in {'.png', '.webp'} and not asset))
@@ -74,6 +77,10 @@ for name, oid, mode in entries:
         raise SystemExit('Cannot read indexed blob: ' + name)
     size = int(header[2]); data = proc.stdout.read(size); proc.stdout.read(1)
     total_bytes += size
+    if cover and hashlib.sha256(data).hexdigest() != "cc64f46dc8d953b6aa49e5621365f5cb5e864a082ff7501ed8230462e8e35804":
+        errors.append(name + ': unreviewed launcher background')
+    if sound and data[:4] == b'RIFF' and data[8:12] == b'WAVE' and len(data) < 1000000:
+        asset = True
     if data.startswith((b'MZ', b'\x7fELF')):
         errors.append(name + ': executable content')
     if b'\0' in data:

@@ -4,6 +4,19 @@
 using namespace contact_mesh;
 static void check(bool yes,const char *why){if(!yes){std::fprintf(stderr,"FAIL: %s\n",why);std::exit(1);}}
 int main(){
+    // At time zero the sphere overlaps two triangles of the same floor.
+    // The face underneath it determines the depth even when the BVH visits
+    // the neighbouring triangle's internal edge first.
+    Triangle floor[2]={{{-1,-1,0},{1,1,0},{-1,1,0}},{{-1,-1,0},{1,-1,0},{1,1,0}}};
+    for(unsigned order=0;order<2;++order){
+        Mesh plane;check(plane.build(floor,2),"build split floor");
+        for(float sign:{-1.f,1.f}){
+            const V center{.012f,-.004f,sign*.012f};Touch contact;
+            check(plane.sweep(center,center,.05f,contact)==Status::Hit&&contact.fraction==0&&
+                  contact.normal.z*sign>.99999f,"initial mesh contact uses the closest face in either triangle order");
+        }
+        std::swap(floor[0],floor[1]);
+    }
     std::vector<Triangle> tris;
     for(int x=0;x<32;++x)for(int y=0;y<32;++y){
         const float a=float(x),b=float(y),z=.02f*float((x+y)%5);

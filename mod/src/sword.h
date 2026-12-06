@@ -54,9 +54,19 @@ struct Cfg {
     // 0.18.98 (owner: "sometimes I would try and move my sword upwards around the sheathe mouth but it thought I was sheathing it - you need to
     // go down to sheathe"): the tip is only caught while it moves INTO the sheath (down its axis) at sheathInSpeedCmS or more (0 = any)
     float sheathInSpeedCmS = 12.0f;
+    // 30 Nov (owner: the sword "disappeared" twice in a fight - the mouth took a blade swung into an enemy's weapon at 45.9 m/s, 57 deg to the sheath,
+    // and one at 83 deg while he defended; "I don't want this to happen again ... BUT MAKE SURE MOVING THE SWORD DOWN RELATIVELY DIRECTLY INTO THE
+    // SHEATHE AT FAST SPEEDS WILL STILL SHEATHE IT"). A swing turns the blade - its tip moves ACROSS the blade's line; sheathing pushes the tip ALONG
+    // it. "Straight in" = the blade within sheathDirectDeg of the sheath's line AND the tip's movement (from the mouth's own point of view, so Jin's
+    // walking does not count) within sheathDirectDirDeg of the way in. A tip moving at sheathFastCmS or more is taken only when it comes straight in;
+    // slower, the window is what it was. In::noSwingSheath (the 0.7 s after a swing / cut / clash / defence) also gives way to a straight-in blade.
+    // sheathFastCmS 0 = no speed rule.
+    // 45 / 50 deg: wide on purpose (the owner: "RELATIVELY directly") - a hand sheathing past its own hip points the blade 30 - 60 deg down, the scabbard
+    // hangs 25; his two swings came at 57 and 83 deg to it, with the tip moving across the blade.
+    float sheathFastCmS = 250.0f, sheathDirectDeg = 45.0f, sheathDirectDirDeg = 50.0f;
     float gain() const { return drawCm > 1.0f ? drawnFrac * bladeCm / drawCm : 1.0f; }
 };
-struct In { bool noSword = false;   /* 0.22.277 no sword on Jin's hip: no hover ticks, no grab of the sheath or the hilt */ bool noDraw = false;   /* 0.19.57 on a beam / log / rope (Jin's mode 4 / 18): the blade does not come out */ bool noGrab = false;   /* 0.19.30 after the crouch drop: the hilt is not taken again until the grip is let go */ bool noSheath = false;   /* 0.19.28 Jin knocked down / thrown (mode 17): his pose swings the sheath onto the blade - no sheathing */ bool keepInHand = false;   /* 0.19.22 a standoff after your strike: letting go never puts the katana back */ bool leftBusy = false;   /* 0.18.92: the left hand holds the hilt with the right (two hands) - it never takes the sheath then */
+struct In { bool carrySheath=false; bool noSword = false;   /* 0.22.277 no sword on Jin's hip: no hover ticks, no grab of the sheath or the hilt */ bool noDraw = false;   /* 0.19.57 on a beam / log / rope (Jin's mode 4 / 18): the blade does not come out */ bool noGrab = false;   /* 0.19.30 after the crouch drop: the hilt is not taken again until the grip is let go */ bool noSheath = false;   /* 0.19.28 Jin knocked down / thrown (mode 17): his pose swings the sheath onto the blade - no sheathing */ bool noSwingSheath = false;   /* 30 Nov the 0.22.272 time after a swing / a cut / a clash / a defence in a fight: no catch unless the blade comes straight in (Cfg::sheathDirectDeg) */ bool alt = false; float mouth2[3] = {0, 0, 0}, axis2[3] = {0, 0, 1}, outDir2[3] = {0, 0, 0}; bool outOk2 = false;   /* 30 Nov a second place where the blade is taken: the scabbard as it would hang at YOUR hip (gotvr.cpp ownHip); the blade is still shown going into Jin's */ bool keepInHand = false;   /* 0.19.22 a standoff after your strike: letting go never puts the katana back */ bool leftBusy = false;   /* 0.18.92: the left hand holds the hilt with the right (two hands) - it never takes the sheath then */
     float hand[2][3]; float grip[2]; bool valid[2]; float mouth[3], axis[3]; float dt, unitsPerCm; float armExt = 0.0f;   // armExt: the right arm's reach used (0..1+), from the job's IK
             bool bladeOk; float tip[3], dir[3];
             float outDir[3] = {0, 0, 0}; bool outOk = false; };   // 0.22.68 outDir: unit, from Jin's body out through the sheath mouth (his left, level) - the catch is wider that way   // dir: the blade's unit direction tip -> pommel (= the rail axis when it is in the sheath)
@@ -68,13 +78,19 @@ struct Sys {
     float tipAx = 0.0f, tipPerp = 0.0f, tipDeg = 0.0f; bool tipNear = false;   // the drawn blade's tip against the mouth (logged)
     bool trackingPaused = false, requireGripRelease = false;
     float prevTipAx = 0.0f, tipInVel = 0.0f; bool prevTipOk = false;   // 0.18.98 the tip's speed along the sheath axis (cm/s, negative = going in)
+    // 30 Nov the tip against one mouth: A = Jin's scabbard (tipAx / tipPerp / tipDeg / tipInVel above mirror it), B = the scabbard at your own hip
+    struct TipAt { float ax = 0, perp = 0, deg = 0, inVel = 0, spd = 0, dirDeg = 180.0f, prevAx = 0, prevRel[3] = {0, 0, 0}, vel[3] = {0, 0, 0}; bool prevOk = false, in = false, close = false, direct = false, fast = false; };
+    TipAt tipA, tipB; int caughtBy = 0;   // which mouth took the blade last: 1 Jin's scabbard, 2 your own hip
+    int refused = 0;   // this step a tip inside a mouth's window, moving in, was NOT taken: 1 knocked down / Ghost Stance, 2 the time after a swing and not straight in, 3 fast and not straight in
+    float hAxLast = 0.0f;   // the hand along the line the slide is measured on (Jin's rail, or your own hip's while a catch there is guided home)
+    float altOff[3] = {0, 0, 0}, altAx[3] = {0, 0, 1};   // a catch at your own hip: that line as it was at the catch, kept from Jin's scabbard mouth (it goes with his hip, not with your head, while you guide the blade home)
     static float dist(const float *a, const float *b) { const float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; return sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]); }
     static float rightT(const Cfg &c) { const float lo = c.guardCm + c.handHalfCm, hi = c.guardCm + c.hiltCm - c.handHalfCm, v = c.guardCm + c.rightCm; return v < lo ? lo : v > hi ? (hi > lo ? hi : lo) : v; }
-    void reset() { requireGripRelease = false; trackingPaused = false; prevTipOk = false; state = S_SHEATHED; onSheath = onHilt = hoverSheath = hoverHilt = homing = tipNear = false; s = speed = a0 = s0 = hiltT = 0.0f; }
+    void reset() { caughtBy = 0; refused = 0; tipA = TipAt{}; tipB = TipAt{}; requireGripRelease = false; trackingPaused = false; prevTipOk = false; state = S_SHEATHED; onSheath = onHilt = hoverSheath = hoverHilt = homing = tipNear = false; s = speed = a0 = s0 = hiltT = 0.0f; }
     void resetForScene() { reset(); requireGripRelease = true; }
-    void pauseGeometry() { trackingPaused = true; prevTipOk = false; tipInVel = speed = 0.0f; }
+    void pauseGeometry() { trackingPaused = true; prevTipOk = false; tipInVel = speed = 0.0f; tipA.prevOk = tipB.prevOk = false; }
     void step(const In &in, const Cfg &c, Out &o) {
-        o.pulseHand[0] = o.pulseHand[1] = 0; o.pulseAmp[0] = o.pulseAmp[1] = 0; o.pulseMs[0] = o.pulseMs[1] = 0; o.rumble = 0; o.event = false; o.what = "";
+        o.pulseHand[0] = o.pulseHand[1] = 0; o.pulseAmp[0] = o.pulseAmp[1] = 0; o.pulseMs[0] = o.pulseMs[1] = 0; o.rumble = 0; o.event = false; o.what = ""; refused = 0;
         // A held grip across death/loading is not a new grab. Missing tracking
         // is not a release either. Require a real released sample, then let a
         // subsequent squeeze use the ordinary hilt-distance/draw rules.
@@ -91,7 +107,7 @@ struct Sys {
             return;
         }
         if (trackingPaused) {
-            trackingPaused = false; prevTipOk = false; tipInVel = speed = 0.0f;
+            trackingPaused = false; prevTipOk = false; tipInVel = speed = 0.0f; tipA.prevOk = tipB.prevOk = false; if (caughtBy == 2) caughtBy = 1;   // 30 Nov rebased on Jin's rail below
             const float u0 = in.unitsPerCm > 0 ? in.unitsPerCm : 1.0f;
             a0 = 0.0f;
             for (int k = 0; k < 3; ++k) a0 += (in.hand[1][k] - in.mouth[k]) * in.axis[k] / u0;
@@ -103,19 +119,25 @@ struct Sys {
         auto ev = [&](const char *w) { o.event = true; o.what = w; };
         auto axial = [&](const float *p) { const float d[3] = {p[0] - in.mouth[0], p[1] - in.mouth[1], p[2] - in.mouth[2]}; return (d[0] * in.axis[0] + d[1] * in.axis[1] + d[2] * in.axis[2]) / u; };
         { float q[3]; for (int k = 0; k < 3; k++) q[k] = in.mouth[k] + in.axis[k] * c.leftAx * u; dSheath = in.valid[0] ? dist(in.hand[0], q) / u : 1e9f; }
-        float hAx = in.valid[1] ? axial(in.hand[1]) : 0.0f;
+        const float hAxRail = in.valid[1] ? axial(in.hand[1]) : 0.0f;
+        auto axial2 = [&](const float *p) { const float d[3] = {p[0] - in.mouth[0] - altOff[0], p[1] - in.mouth[1] - altOff[1], p[2] - in.mouth[2] - altOff[2]}; return (d[0] * altAx[0] + d[1] * altAx[1] + d[2] * altAx[2]) / u; };
+        // 30 Nov a blade taken at your own hip is guided home along THAT line (Jin's rail can be turned 27 - 51 deg from it in the sword stance - a push
+        // down your own hip would move the blade only 0.6 - 0.9 of the way). Whenever that guiding ends, the hand is rebased onto Jin's rail.
+        const bool onAlt = state == S_SHEATHING && caughtBy == 2;
+        float hAx = onAlt ? axial2(in.hand[1]) : hAxRail; hAxLast = hAx;
+        auto toRail = [&]() { if (caughtBy == 2) { a0 = hAxRail - (hAx - a0); hAx = hAxRail; hAxLast = hAx; caughtBy = 1; } };   // keep the slide's progress, measure on Jin's rail again
         {   // 0.18.28: the hilt is a segment (mouth .. pommel, riding out with the blade): any point along it can be grabbed
             dHilt = 1e9f; if (in.valid[1]) { float t = hAx - s; t = t < c.guardCm ? c.guardCm : t > c.guardCm + c.hiltCm ? c.guardCm + c.hiltCm : t;
                 float q[3]; for (int k = 0; k < 3; k++) q[k] = in.mouth[k] + in.axis[k] * (t + s) * u; dHilt = dist(in.hand[1], q) / u; }
         }
         // ---- the left hand on the sheath ----
-        const bool hs = !in.noSword && dSheath < c.grabCm; if (hs && !hoverSheath && !onSheath) pulse(0, 0.12f, 10); hoverSheath = hs;
+        const bool hs = !in.noSword && dSheath < c.grabCm; if (hs && !hoverSheath && !onSheath && !in.leftBusy && in.valid[0]) pulse(0, 0.12f, 10); hoverSheath = hs;
         if (!onSheath && !in.leftBusy && !in.noSword && in.valid[0] && in.grip[0] > c.gripOn && dSheath < c.grabCm) { onSheath = true; pulse(0, 0.45f, 25); ev("left hand took the sheath"); }
-        else if (onSheath && (!in.valid[0] || in.grip[0] < c.gripOff || dSheath > c.grabCm * c.leaveMul)) { onSheath = false; ev("left hand let go of the sheath"); }
+        else if (onSheath && !in.carrySheath && (!in.valid[0] || in.grip[0] < c.gripOff || dSheath > c.grabCm * c.leaveMul)) { onSheath = false; ev("left hand let go of the sheath"); }
         const float s1 = s;
         // ---- the right hand on the hilt (sheathed / being drawn) ----
         if (state == S_SHEATHED || state == S_DRAWING) {
-            const bool hh = !in.noSword && dHilt < c.hiltGrabCm; if (hh && !hoverHilt && !onHilt) pulse(1, 0.12f, 10); hoverHilt = hh;
+            const bool hh = !in.noSword && dHilt < c.hiltGrabCm; if (hh && !hoverHilt && !onHilt && !in.noGrab && in.valid[1]) pulse(1, 0.12f, 10); hoverHilt = hh;
             if (!onHilt && !in.noGrab && in.valid[1] && in.grip[1] > c.gripOn && dHilt < c.hiltGrabCm) {
                 onHilt = true; homing = false; a0 = hAx; s0 = s; hiltT = rightT(c);   // 0.18.38: always rightCm below the guard (the fist clear of the guard and the pommel)
                 pulse(1, 0.6f, 30); ev("right hand took the hilt");
@@ -135,25 +157,47 @@ struct Sys {
             else if (in.bladeOk) {   // the tip at the mouth, lined up -> back onto the rail (it stays in Jin's hand otherwise, grip or not)
                 // 0.18.42 the catch at the LEFT HAND while it holds the sheath (where you feel the mouth), within 10 cm of the setting's place
                 float mAx = c.mouthAx; if (onSheath && in.valid[0]) { const float la = axial(in.hand[0]); mAx = la < c.mouthAx - 10.0f ? c.mouthAx - 10.0f : la > c.mouthAx + 10.0f ? c.mouthAx + 10.0f : la; }
-                const float ta0 = axial(in.tip), ta = ta0 - mAx; float pp[3]; for (int k = 0; k < 3; k++) pp[k] = in.tip[k] - (in.mouth[k] + in.axis[k] * ta0 * u);
-                tipAx = ta; tipPerp = sqrtf(pp[0] * pp[0] + pp[1] * pp[1] + pp[2] * pp[2]) / u;
-                if (in.outOk && c.sheathOutMult > 1.0f) { const float po = (pp[0] * in.outDir[0] + pp[1] * in.outDir[1] + pp[2] * in.outDir[2]) / u; if (po > 0.0f) { const float rest = tipPerp * tipPerp - po * po; tipPerp = sqrtf((rest > 0.0f ? rest : 0.0f) + (po / c.sheathOutMult) * (po / c.sheathOutMult)); } }   // 0.22.68 outward (left) off the line counts less
-                if (prevTipOk && in.dt > 1e-4f) { const float v = (ta0 - prevTipAx) / in.dt; tipInVel = 0.5f * tipInVel + 0.5f * v; } else tipInVel = 0.0f; prevTipAx = ta0; prevTipOk = true;
-                float cd = in.dir[0] * in.axis[0] + in.dir[1] * in.axis[1] + in.dir[2] * in.axis[2]; cd = cd > 1 ? 1 : cd < -1 ? -1 : cd; tipDeg = acosf(cd) * 57.2957795f;
-                const bool closeTip = tipPerp < c.sheathTipCm * 1.5f && ta < c.sheathOutCm * 2.0f && ta > -c.sheathInWinCm - 5.0f && tipDeg < c.sheathDeg * 1.5f;
-                if (closeTip && !tipNear) pulse(1, 0.15f, 12); tipNear = closeTip;   // a tick: the tip is close to the mouth
-                if (!in.noSheath && tipPerp < c.sheathTipCm && ta < c.sheathOutCm && ta > -c.sheathInWinCm && tipDeg < c.sheathDeg && (c.sheathInSpeedCmS <= 0.0f || tipInVel < -c.sheathInSpeedCmS)) {
-                    state = S_SHEATHING; s = fminf(c.bladeCm + c.sheathOverCm, fmaxf(0.0f, c.tipLenCm + ta0)); s0 = s; a0 = hAx; homing = false; onHilt = true;   // where the blade IS (no jump)
+                if (!prevTipOk) tipA.prevOk = tipB.prevOk = false;
+                // 30 Nov one test, run against each place the blade can be taken (Jin's scabbard; your own hip when In::alt). Returns the tip along that line.
+                auto evalTip = [&](TipAt &t, const float *mouth, const float *axis, float mouthAx, const float *outDir, bool outOk) {
+                    const float d[3] = {in.tip[0] - mouth[0], in.tip[1] - mouth[1], in.tip[2] - mouth[2]};
+                    const float ta0 = (d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2]) / u, ta = ta0 - mouthAx; float pp[3]; for (int k = 0; k < 3; k++) pp[k] = d[k] - axis[k] * ta0 * u;
+                    float perp = sqrtf(pp[0] * pp[0] + pp[1] * pp[1] + pp[2] * pp[2]) / u;
+                    if (outOk && c.sheathOutMult > 1.0f) { const float po = (pp[0] * outDir[0] + pp[1] * outDir[1] + pp[2] * outDir[2]) / u; if (po > 0.0f) { const float rest = perp * perp - po * po; perp = sqrtf((rest > 0.0f ? rest : 0.0f) + (po / c.sheathOutMult) * (po / c.sheathOutMult)); } }   // 0.22.68 outward (left) off the line counts less
+                    const float rel[3] = {d[0] / u, d[1] / u, d[2] / u};
+                    if (t.prevOk && in.dt > 1e-4f) { const float v = (ta0 - t.prevAx) / in.dt; t.inVel = 0.5f * t.inVel + 0.5f * v;
+                        for (int k = 0; k < 3; k++) t.vel[k] = 0.5f * t.vel[k] + 0.5f * (rel[k] - t.prevRel[k]) / in.dt;
+                        t.spd = sqrtf(t.vel[0] * t.vel[0] + t.vel[1] * t.vel[1] + t.vel[2] * t.vel[2]);
+                        float ci = t.spd > 1.0f ? -(t.vel[0] * axis[0] + t.vel[1] * axis[1] + t.vel[2] * axis[2]) / t.spd : -1.0f; ci = ci > 1 ? 1 : ci < -1 ? -1 : ci; t.dirDeg = acosf(ci) * 57.2957795f; }
+                    else { t.inVel = 0.0f; t.spd = 0.0f; t.dirDeg = 180.0f; t.vel[0] = t.vel[1] = t.vel[2] = 0.0f; }
+                    t.prevAx = ta0; for (int k = 0; k < 3; k++) t.prevRel[k] = rel[k]; t.prevOk = true;
+                    float cd = in.dir[0] * axis[0] + in.dir[1] * axis[1] + in.dir[2] * axis[2]; cd = cd > 1 ? 1 : cd < -1 ? -1 : cd; const float deg = acosf(cd) * 57.2957795f;
+                    t.ax = ta; t.perp = perp; t.deg = deg;
+                    t.close = perp < c.sheathTipCm * 1.5f && ta < c.sheathOutCm * 2.0f && ta > -c.sheathInWinCm - 5.0f && deg < c.sheathDeg * 1.5f;
+                    t.in = perp < c.sheathTipCm && ta < c.sheathOutCm && ta > -c.sheathInWinCm && deg < c.sheathDeg && (c.sheathInSpeedCmS <= 0.0f || t.inVel < -c.sheathInSpeedCmS);
+                    t.fast = c.sheathFastCmS > 0.0f && t.spd >= c.sheathFastCmS; t.direct = deg <= c.sheathDirectDeg && t.dirDeg <= c.sheathDirectDirDeg;
+                    return ta0; };
+                const float ta0 = evalTip(tipA, in.mouth, in.axis, mAx, in.outDir, in.outOk); float ta0B = 0.0f;
+                if (in.alt) ta0B = evalTip(tipB, in.mouth2, in.axis2, c.mouthAx, in.outDir2, in.outOk2); else tipB = TipAt{};
+                tipAx = tipA.ax; tipPerp = tipA.perp; tipDeg = tipA.deg; tipInVel = tipA.inVel; prevTipAx = ta0; prevTipOk = true;
+                const bool closeTip = tipA.close || tipB.close;
+                if (closeTip && !tipNear && !in.noSheath && !in.noSwingSheath) pulse(1, 0.15f, 12); tipNear = closeTip;   // a tick: the tip is close to the mouth
+                // -1 not in this mouth's window; 0 taken; 1 knocked down / Ghost Stance; 2 the time after a swing and not straight in; 3 fast and not straight in
+                auto verdict = [&](const TipAt &t) { return !t.in ? -1 : in.noSheath ? 1 : (in.noSwingSheath && !t.direct) ? 2 : (t.fast && !t.direct) ? 3 : 0; };
+                const int va = verdict(tipA), vb = in.alt ? verdict(tipB) : -1; refused = 0;
+                if (va == 0 || vb == 0) { const bool byHip = va != 0; caughtBy = byHip ? 2 : 1;
+                    if (byHip) for (int k = 0; k < 3; k++) { altOff[k] = in.mouth2[k] - in.mouth[k]; altAx[k] = in.axis2[k]; }
+                    state = S_SHEATHING; s = fminf(c.bladeCm + c.sheathOverCm, fmaxf(0.0f, c.tipLenCm + (byHip ? ta0B : ta0))); s0 = s; hAx = byHip ? axial2(in.hand[1]) : hAxRail; hAxLast = hAx; a0 = hAx; homing = false; onHilt = true;   // where the blade IS (no jump)
                     pulse(1, 0.55f, 30); pulse(0, 0.3f, 20); ev("the tip is in the sheath mouth - guide it home");
-                }
+                } else refused = va > 0 ? va : vb > 0 ? vb : 0;
             }
         } else if (state == S_SHEATHING) {
-            if (!in.valid[1] || (c.releaseHome && in.grip[1] < c.gripOff)) { onHilt = false; homing = c.autoHome != 0;   /* 0.18.40: the katana stays in the hand (sword_release_home 0) until it is home, grip or not */ ev(c.autoHome ? "right hand let go - the blade slides home" : "right hand let go - the blade stays where it is in the sheath"); pulse(1, 0.3f, 20); a0 = hAx; s0 = s; state = S_DRAWING; }
+            if (!in.valid[1] || ((c.releaseHome || in.carrySheath) && in.grip[1] < c.gripOff)) { toRail(); onHilt = false; homing = c.autoHome != 0;   /* 0.18.40: the katana stays in the hand (sword_release_home 0) until it is home, grip or not */ ev(c.autoHome ? "right hand let go - the blade slides home" : "right hand let go - the blade stays where it is in the sheath"); pulse(1, 0.3f, 20); a0 = hAx; s0 = s; state = S_DRAWING; }
             else {
                 const float t = s0 + g * (hAx - a0);
-                if (hAx - a0 > c.unsheathCm) { state = S_DRAWN; tipNear = false; prevTipOk = false; pulse(1, 0.5f, 25); ev("pulled back out - the katana is free again"); }
+                if (hAx - a0 > c.unsheathCm) { toRail(); state = S_DRAWN; tipNear = false; prevTipOk = false; pulse(1, 0.5f, 25); ev("pulled back out - the katana is free again"); }
                 else { const float top = fminf(s0, c.bladeCm + c.sheathOverCm); s = t < 0.0f ? 0.0f : t > top ? top : t;
-                    if (s <= 1.0f) { state = S_SHEATHED; s = 0.0f; a0 = hAx; s0 = 0.0f; pulse(1, 1.0f, 110); pulse(0, 0.85f, 100); ev("SHEATHED - the blade is home"); } }   /* 0.22.199 (owner: "heavier feedback when it fully sheathes"): 0.8 / 40 ms -> 1.0 / 110 ms */
+                    if (s <= 1.0f) { toRail(); state = S_SHEATHED; s = 0.0f; a0 = hAx; s0 = 0.0f; pulse(1, 1.0f, 110); pulse(0, 0.85f, 100); ev("SHEATHED - the blade is home"); } }   /* 0.22.199 (owner: "heavier feedback when it fully sheathes"): 0.8 / 40 ms -> 1.0 / 110 ms */
             }
         }
         speed = in.dt > 0.0f ? fabsf(s - s1) / in.dt : 0.0f;

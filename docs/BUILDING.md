@@ -19,17 +19,35 @@ sh mod/build.sh
 # Or: python3 tools/build.py
 ```
 
-Both produce `mod/build/xinput1_4.dll` and `mod/build/GoTVRHost.exe`. `MH` overrides
+Both produce `mod/build/xinput1_4.dll`, `mod/build/HID.DLL` and `mod/build/GoTVRHost.exe`. `MH` overrides
 `deps/minhook`; `OXR` overrides `deps/openxr/include`. The shell build also accepts
 `CC`, `CXX` and `STRIP`. The Python build accepts `--output` and compiler overrides.
 Checked-in AFW shader bytecode allows builds without a Windows shader compiler;
 when changing shader source regenerate it using `tools/build_afw_shaders.py` on Windows.
 
-## Launcher
+### Verify a retail update
 
-On Windows, build the production launcher and run isolated fixture tests with:
+On Windows, a developer build of the DLL with `GOTVR_SELFTEST` can validate the
+actual game image and saved combat records offline. Run once per supported
+executable, using your own local files.
 
 ```text
+python tools/check_game_profile.py path/to/gotvr_selftest.dll path/to/GhostOfTsushima.exe --ini path/to/gotvr.ini
+```
+
+This maps the game without starting it and tests a copy of the optional INI. It
+checks the executable identity, startup signatures, hook installation and removal,
+and the native class used by saved combat hits. For a future Steam update,
+compare code, calling conventions, data references and individual signature bytes
+in both executables before adding its profile. The two supported retail hashes
+are listed in [the target profile](TARGET_PROFILE.md).
+
+## Launcher
+
+On Windows, fetch the pinned WebView2 loader, then build the launcher and run its isolated tests.
+
+```text
+python tools/fetch_webview2.py
 python tools/build_launcher.py --compiler "C:/toolchains/llvm-mingw/bin" --tests
 ```
 
@@ -40,14 +58,13 @@ WebView2 loader, the mod and the Cheeky patch inside (it unpacks them on first s
 python tools/build_launcher.py --compiler "C:/toolchains/llvm-mingw/bin" --payload <mod build dir> --cheeky-runtime <verified runtime> --single-exe <out>/GoTVRLauncher.exe
 ```
 
-`--payload` is a directory with `xinput1_4.dll` and `GoTVR/GoTVRHost.exe` (plus
+`--payload` is a directory with `xinput1_4.dll`, `HID.DLL` and `GoTVR/GoTVRHost.exe` (plus
 `GoTVR/openxr_loader.dll` and `GoTVR/fonts/` when present). Attach the resulting exe to a
 GitHub release; executables are never committed to the repository. Releases are normally
 built and published by the workflow on every push to `main`: see `docs/RELEASES.md`
 (`tools/ci_release.sh` does the whole build on Linux, including the pinned downloads).
 
-This packages `launcher/ui/`, the current production UI. The older `ui-kit/` copy
-is not the launcher build input. Tests use fake game folders, isolated launcher
+This packages `launcher/ui/`, the current production UI. Tests use fake game folders, isolated launcher
 state and a temporary test registry key; they do not change game settings.
 The WebView2 setup fixture checks detection, failed installs, signature rejection
 and timeout handling without installing the runtime. The launcher downloads and

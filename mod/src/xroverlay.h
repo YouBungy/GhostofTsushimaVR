@@ -85,19 +85,26 @@ static void draw(u64 now) {
     nDraws++;
 }
 // once per host frame, before the frame's command list: read the state; true when the image must be redrawn this frame
-static bool wantDraw(u64 now) {
+static bool wantDraw(u64 now,const St* practiceWheel=nullptr) {
     St s{}; bool got = gvRead(&S->ovSeq, [&] { s.activity=0;s.wheelOpen = S->ovWheelOpen; s.sel = S->ovWheelSel; s.n = S->ovWheelN; s.hand = S->ovWheelHand; memcpy(s.names, S->ovWheelName, sizeof s.names);
         s.dbg = S->ovDebug; s.atHead = S->ovAtHead; s.gseq[0] = S->ovGestSeq[0]; s.gseq[1] = S->ovGestSeq[1]; memcpy(s.gname, S->ovGestName, sizeof s.gname); });
+    if(practiceWheel){
+        if(!got)memcpy(s.gseq,seenSeq,sizeof s.gseq);
+        s.wheelOpen=practiceWheel->wheelOpen;s.hand=practiceWheel->hand;s.sel=practiceWheel->sel;s.n=practiceWheel->n;
+        memcpy(s.names,practiceWheel->names,sizeof s.names);s.activity=s.dbg=s.atHead=0;got=true;
+    }
     if (!got) return false;
     for (int h = 0; h < 2; h++) if (s.gseq[h] != seenSeq[h]) { seenSeq[h] = s.gseq[h]; flashUntil[h] = now + 1500; memcpy(flashName[h], s.gname[h], 24); flashName[h][23] = 0; }
     if(!gvRead(&S->inSeq,[&]{memcpy(s.profiles,S->inProfile,sizeof s.profiles);}))memcpy(s.profiles,cur.profiles,sizeof s.profiles);
+    const bool wheelChanged=s.n!=cur.n||memcmp(s.names,cur.names,sizeof s.names)!=0;
     const bool profileChanged=memcmp(s.profiles,cur.profiles,sizeof s.profiles)!=0;
+    if(wheelChanged&&s.wheelOpen)sigDrawn=~u64(0);
     cur = s;
     const bool flash = now < flashUntil[0] || now < flashUntil[1];
     const u64 sig = ((u64)s.activity<<12) | (u64)s.wheelOpen | ((u64)(s.sel + 1) << 1) | ((u64)s.dbg << 4) | ((u64)s.atHead << 5) | ((u64)(flash ? 1 : 0) << 7) | ((u64)(now < flashUntil[0]) << 8) | ((u64)(now < flashUntil[1]) << 9);
     if (!s.wheelOpen && !s.dbg && !s.activity) return false;
     if (!init()) return false;
-    return sig != sigDrawn || !haveImage || (s.activity && profileChanged);
+    return sig != sigDrawn || !haveImage || (s.activity && profileChanged) || (s.wheelOpen&&wheelChanged);
 }
 static u64 pendingSig = 0;
 static void record(ID3D12GraphicsCommandList *c, ID3D12Resource *img, int ring, u64 now) {

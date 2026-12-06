@@ -93,10 +93,10 @@ static bool begin(int eye){
 static void fog(int eye,u8 *cam,u8 *ctx,const u8 *root){
     if(!selected||eye<0||eye>1||jobs[eye].state.load()!=0||!cam||!root||!readable(root,0xCD0))return;
     taken|=1u<<eye;auto *gl=listOf(ctx);
-    if(!gl||gl->GetType()!=D3D12_COMMAND_LIST_TYPE_DIRECT||*(u8 *)(g_base+0x1CC1029)){
+    if(!gl||gl->GetType()!=D3D12_COMMAND_LIST_TYPE_DIRECT||*(u8 *)(g_base+GV_RVA(0x1CC1029))){
         logf("HAZE GPU: frame %u eye %d skipped: no verified direct fog queue",selected,eye);return;
     }
-    Job &j=jobs[eye];u8 *handle[2]={g_base+0x33852B0,g_base+0x33852D0};ID3D12Resource *src[2]{};
+    Job &j=jobs[eye];u8 *handle[2]={g_base+GV_RVA(0x33852B0),g_base+GV_RVA(0x33852D0)};ID3D12Resource *src[2]{};
     u64 reserve=0;bool ok=true;
     for(int i=0;i<2;++i){src[i]=nativeOf(handle[i]);u8 *rec=resOf(handle[i]);
         // A texture record's +20 is an object pointer (nativeRec), NOT the
@@ -107,7 +107,7 @@ static void fog(int eye,u8 *cam,u8 *ctx,const u8 *root){
     if(!ok||used+reserve+imageLimit>budget){for(auto &im:j.image)im.release();logf("HAZE GPU: resource/size gate refused frame %u eye %d",selected,eye);return;}
     used+=reserve;j.frame=selected;j.renderFrame=frameCtr();j.number=sequence;j.eye=eye;j.manual=selectedManual;j.at=GetTickCount64();j.color=false;j.compositeValid=false;
     memcpy(j.camera,cam,CAMSZ);memcpy(j.root,root,sizeof j.root);
-    const u8 *general=*(u8 **)(g_base+0x1EBCCE0);j.generalValid=general&&readable(general,sizeof j.general);if(j.generalValid)memcpy(j.general,general,sizeof j.general);
+    const u8 *general=*(u8 **)(g_base+GV_RVA(0x1EBCCE0));j.generalValid=general&&readable(general,sizeof j.general);if(j.generalValid)memcpy(j.general,general,sizeof j.general);
     for(int i=0;i<2;++i){engTrans(ctx,handle[i],D3D12_RESOURCE_STATE_COPY_SOURCE);j.image[i].record(gl,src[i]);engTrans(ctx,handle[i],D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);}
     j.state.store(1,std::memory_order_release);
 }

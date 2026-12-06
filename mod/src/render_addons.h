@@ -1,11 +1,13 @@
-// Process-local integration with the existing Cheeky standalone host; never loads a second proxy.
+// Process-local Cheeky integration; never loads a second proxy.
 // ABI: CheekyFoveatedDLSS shared/runtime_host_api.hpp and standalone/host.cpp.
 #pragma once
 #include "render_config.h"
 #include "cheeky_afw_api.h"
+#include "cheeky_runtime_adapter.h"
 namespace render_addons {
 static render_config::Settings cfg;
 static HMODULE cheeky;
+static cheeky_runtime::Adapter runtimeAdapter;
 static bool (*command)(const char *);
 static bool (*snapshot)(char *, uint32_t);
 static bool sent = false, acknowledged = false;
@@ -35,7 +37,7 @@ struct AfwEvaluationScope {
     uint64_t token=0;
     // nativeEye 0 / 1: a native stereo evaluation of that eye (the projection noted for the eye within 250 ms; no frame / phase match - the projection
     // is the eye's own and both eyes are evaluated in one tick). -1: AFW, as before.
-    AfwEvaluationScope(void *cmd,void *handle,void *params,int phase,uint32_t frame,uint32_t epoch,uint32_t width,uint32_t height,bool enabled,int nativeEye=-1) {
+    AfwEvaluationScope(void *cmd,void *handle,void *params,int phase,uint32_t frame,uint32_t epoch,uint32_t width,uint32_t height,bool enabled,int nativeEye=-1,bool packCenter=false) {
         const bool native=nativeEye==0 || nativeEye==1;
         if((!enabled && !native) || !ready.load(std::memory_order_acquire) || !beginHostAfw || !endHostAfw)return;
         AfwView view; AcquireSRWLockShared(&afwViewLock); view=native && !enabled ? nativeView[nativeEye] : afwView; ReleaseSRWLockShared(&afwViewLock);
@@ -44,7 +46,12 @@ struct AfwEvaluationScope {
         else
         if(!view.valid || view.phase!=phase || view.data.frame!=frame || view.data.epoch!=epoch || now<view.noted || now-view.noted>250)return;
         view.data.command=cmd; view.data.handle=handle; view.data.parameters=params; view.data.width=width; view.data.height=height;
-        token=beginHostAfw(&view.data);
+        bool packed=false;
+        token=cheeky_motion::begin(beginHostAfw,view.data,packCenter && native && !enabled,packed);
+        if(packCenter && token){
+            static std::atomic<bool> noted{false};
+            if(!noted.exchange(true))logf("ADDONS: Cheeky Streamline center-motion request: %s",packed?"accepted; see private SR creates for actual packing":"legacy companion, projection only");
+        }
         if(native && !enabled)(token ? nNativeBegun : nNativeRefused).fetch_add(1,std::memory_order_relaxed);
     }
     ~AfwEvaluationScope() { if(token)endHostAfw(token); }
@@ -55,19 +62,43 @@ static void start(const wchar_t *dir) {
     if (wchar_t *p = wcsrchr(exe, L'\\')) *p = 0;
     wchar_t host[MAX_PATH]; swprintf(host, MAX_PATH, L"%ls\\CheekyFoveatedDLSS\\CheekyFoveatedDLSSHost.dll", exe);
     cheeky = GetModuleHandleW(L"CheekyFoveatedDLSSHost.dll");
-    if (!cheeky && GetFileAttributesW(host) != INVALID_FILE_ATTRIBUTES)
-        cheeky = LoadLibraryExW(host, nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!cheeky) { logf("ADDONS: Cheeky not installed; foveated_dlss=%d unavailable", cfg.foveated); return; }
-    auto start = (bool (*)(uint32_t))GetProcAddress(cheeky, "CheekyHost_Start");
-    command = (bool (*)(const char *))GetProcAddress(cheeky, "CheekyHost_Command");
-    snapshot = (bool (*)(char *, uint32_t))GetProcAddress(cheeky, "CheekyHost_Snapshot");
-    if (!start || !command || !snapshot || !start(1)) { command = nullptr; logf("ADDONS: Cheeky host API unavailable; settings not applied"); }
+    if(g_cfg.xr==4 && !g_playFlat && !cheeky) {
+        // Starting the runtime immediately intercepts NGX and Streamline,
+        // using its own saved Enabled value. The first Present is too late
+        // to switch it off if the device fails while building frame one.
+        if(!cfg.foveated){
+            logf("ADDONS: foveated_dlss=0, skipping Cheeky runtime startup");
+            return;
+        }
+        wchar_t directory[MAX_PATH],path[MAX_PATH];
+        swprintf(directory,MAX_PATH,L"%ls\\CheekyFoveatedDLSS",exe);
+        swprintf(path,MAX_PATH,L"%ls\\CheekyFoveatedDLSSRuntime.dll",directory);
+        if(GetFileAttributesW(path)==INVALID_FILE_ATTRIBUTES){logf("ADDONS: Cheeky not installed; foveated_dlss=%d unavailable",cfg.foveated);return;}
+        HMODULE runtime=LoadLibraryExW(path,nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if(runtime && runtimeAdapter.start(runtime,directory)) {
+            command=[](const char* text){return runtimeAdapter.send(text);};
+            snapshot=[](char* out,uint32_t bytes){return runtimeAdapter.state(out,bytes);};
+            logf("ADDONS: Cheeky runtime adapter attached; waiting for the real game D3D12 device/queue (no standalone graphics probes or F8 overlay)");
+        } else logf("ADDONS: Cheeky runtime API unavailable or already owned; no second host started, settings not applied");
+    } else {
+        // Preserve an externally loaded host's ownership and ordinary flat play.
+        if(!cheeky && GetFileAttributesW(host)!=INVALID_FILE_ATTRIBUTES)
+            cheeky=LoadLibraryExW(host,nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if(!cheeky){logf("ADDONS: Cheeky not installed; foveated_dlss=%d unavailable",cfg.foveated);return;}
+        auto start=(bool (*)(uint32_t))GetProcAddress(cheeky,"CheekyHost_Start");
+        command=(bool (*)(const char*))GetProcAddress(cheeky,"CheekyHost_Command");
+        snapshot=(bool (*)(char*,uint32_t))GetProcAddress(cheeky,"CheekyHost_Snapshot");
+        if(!start || !command || !snapshot || !start(1)){command=nullptr;logf("ADDONS: Cheeky host API unavailable; settings not applied");}
+    }
     if(HMODULE runtime=GetModuleHandleW(L"CheekyFoveatedDLSSRuntime.dll")) {
         beginHostAfw=(CheekyBeginHostAfwV1)GetProcAddress(runtime,"CheekyRuntime_BeginHostAfwV1");
         endHostAfw=(CheekyEndHostAfwV1)GetProcAddress(runtime,"CheekyRuntime_EndHostAfwV1");
     }
     logf("ADDONS: exact-evaluation AFW projection extension %s",beginHostAfw && endHostAfw ? "available" : "not installed");
     ready.store(command != nullptr, std::memory_order_release);
+}
+static void graphicsFrame(void* device,void* queue) {
+    if(ready.load(std::memory_order_acquire))runtimeAdapter.frame(device,queue);
 }
 static void tick() {
     if (!ready.load(std::memory_order_acquire)) return;
@@ -76,9 +107,12 @@ static void tick() {
     // later interception/AFW mismatch. Never resend an acknowledged setting.
     const uint64_t now = GetTickCount64(); if (now - attemptAt < (acknowledged ? 10000u : 1000u)) return; attemptAt = now;
     if (!sent) {
-        char message[160]; snprintf(message, sizeof message, "1\n190022201\nset\nEnabled=%s\nFgEnabled=false", cfg.foveated ? "true" : "false");
+        char message[200]; snprintf(message, sizeof message, "1\n190022201\nset\nEnabled=%s\nFgEnabled=false%s", cfg.foveated ? "true" : "false",
+            cfg.border < 0 ? "" : cfg.border ? "\nAlignmentBorder=true" : "\nAlignmentBorder=false");
         sent = command(message);
-        logf("ADDONS: Cheeky foveated DLSS %s (all render modes), its separate FG off: request %s", cfg.foveated ? "on" : "off", sent ? "accepted" : "not ready");
+        logf("ADDONS: Cheeky foveated DLSS %s (all render modes), its separate FG off%s: request %s", cfg.foveated ? "on" : "off",
+            cfg.border < 0 ? ", red alignment border as Cheeky has it (foveated_dlss_border -1)" : cfg.border ? ", red alignment border ON (foveated_dlss_border 1)" : ", red alignment border off (foveated_dlss_border 0)",
+            sent ? "accepted" : "not ready");
     } else {
         char state[32768] = {};
         if (snapshot(state, sizeof state)) {
@@ -87,7 +121,13 @@ static void tick() {
             if (FILE *f = _wfopen(path, L"wb")) { fwrite(state, 1, strlen(state), f); fclose(f); }
             const char *applied = strstr(state, "\"applied_request\"");
             if (!acknowledged && applied && (applied = strchr(applied, ':')) && strtoull(applied + 1, nullptr, 10) == 190022201) {
-                acknowledged = true; logf("ADDONS: Cheeky settings applied; interception details in cheeky-status.json");
+                acknowledged = true;
+                // What Cheeky actually runs with (its snapshot's settings), so a border / box test can be read from gotvr.log alone.
+                auto val = [&](const char *key, char *out, size_t n) { out[0] = 0; char pat[64]; snprintf(pat, sizeof pat, "\"%s\":", key); const char *p = strstr(state, pat); if (!p) return;
+                    p += strlen(pat); size_t i = 0; while (*p && *p != ',' && *p != '}' && i + 1 < n) out[i++] = *p++; out[i] = 0; };
+                char en[16], ab[16], w[24], h[24], ps[24]; val("Enabled", en, sizeof en); val("AlignmentBorder", ab, sizeof ab); val("Width", w, sizeof w); val("Height", h, sizeof h); val("PeripheralDlaaScale", ps, sizeof ps);
+                logf("ADDONS: Cheeky settings applied; interception details in cheeky-status.json | Cheeky runs with: Enabled %s, red alignment border %s, sharp box %s x %s of the image, edge resolution %s",
+                    en[0] ? en : "?", ab[0] ? ab : "?", w[0] ? w : "?", h[0] ? h : "?", ps[0] ? ps : "?");
             }
             const uint64_t nb = nNativeBegun.exchange(0), nr = nNativeRefused.exchange(0), nv = nNativeNoView.exchange(0);
             if (nb | nr | nv) logf("ADDONS/10s: native stereo / alternate-eye fovea placement - evaluations given their eye and projection %llu, refused by the companion (a runtime older than afw2: nothing changes) %llu, no projection noted for the eye %llu",

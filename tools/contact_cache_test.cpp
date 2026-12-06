@@ -22,11 +22,46 @@ static float face(const std::shared_ptr<const Scene> &scene){
     check(contact_scene::query(&q,&ray,1,&hit)&&hit.touching&&hit.surface==10,"cached real scene produces box contact");
     return hit.point.x;
 }
+static void testRecroppedGround(){
+    auto batch=sample();auto &shape=batch.shapes.back();
+    const auto tile=[](float x,float z){return Triangle{{x,0,z},{x+1,0,z},{x,1,z}};};
+    shape.terrain={tile(0,0),tile(2,0)};
+    batch.shapes.erase(batch.shapes.begin(),batch.shapes.end()-1);
+    Cache cache;uint64_t t=1000000000;
+    auto first=cache.prepare(batch,1,t);check(bool(first),"initial terrain");
+    batch.shapes[0].terrain={tile(4,0),tile(2,0),tile(0,.25f)};
+    auto next=cache.prepare(batch,1,t+16000000);check(bool(next),"recropped terrain");
+    const auto sampleFace=[&](const Scene &scene,float x){
+        QueryContext ctx{&scene,scene.epoch,scene.time,true,true};
+        Sweep probe{{x+.15f,.2f,1},{x+.15f,.2f,-1},.02f,Part::Hand};Hit hit;
+        check(contact_scene::query(&ctx,&probe,1,&hit)&&hit.touching,"terrain face was found");return hit;
+    };
+    const auto sameFace=sampleFace(*next,2);
+    check(sameFace.motionKnown&&length(sameFace.surfaceVelocity)==0,"recrop preserves measured rest on the same material face");
+    check(!sampleFace(*next,4).motionKnown,"newly exposed terrain does not invent a speed");
+    check(!sampleFace(*next,0).motionKnown,"terrain with changed height does not inherit earlier rest");
+    check(!sampleFace(*first,2).motionKnown,"the old snapshot retains its own motion evidence");
+    batch.shapes[0].owner=99;
+    auto reassigned=cache.prepare(batch,1,t+32000000);
+    check(reassigned&&!sampleFace(*reassigned,2).motionKnown,"changing terrain owner clears all motion evidence");
+}
 int main(){
+    testRecroppedGround();
     Batch b=sample();Cache cache;uint64_t t=1000000000;
     auto first=cache.prepare(b,1,t);check(first&&cache.stats.built==3&&cache.stats.reused==0,"initial mesh preparation");
     check(first->motion.size()==3&&!first->motion[0].known,"newly acquired collider has unknown motion");
     check(std::fabs(face(first)+1)<1e-5,"original cube face");
+    {
+        auto partial=b;
+        Shape bad=partial.shapes[0];bad.id=99;bad.solid.collider=99;
+        bad.solid.nodes.clear();bad.solid.world[12]=6;partial.shapes.push_back(bad);
+        Cache nearby;const auto scene=nearby.prepare(partial,1,t);
+        check(scene&&scene->unavailable.size()==1&&nearby.stats.unavailable==1,"invalid bounded neighbour is identified");
+        check(std::fabs(face(scene)+1)<1e-5,"valid wall stays solid beside an unavailable collider");
+        QueryContext query{scene.get(),scene->epoch,scene->time,true,true};
+        Sweep sweep{{6,0,2},{6,0,-2},.05f,Part::Hand};Hit hit{};
+        check(!contact_scene::query(&query,&sweep,1,&hit),"crossing the incomplete area cannot grant clearance");
+    }
     b.maximumNative.x=9;auto second=cache.prepare(b,1,t+=10000000);
     check(second&&cache.stats.built==0&&cache.stats.reused==3&&first->surfaces[0]==second->surfaces[0],"unchanged surfaces reuse actual BVH ownership");
     check(second->time==t&&second->maximum.x==9&&first->maximum.x==10,"fresh coverage and time without mutating published scene");

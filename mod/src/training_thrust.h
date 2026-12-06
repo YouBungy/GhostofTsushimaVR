@@ -1,4 +1,5 @@
 #pragma once
+#include "game_layout.h"
 #include <cstdint>
 #include <cstring>
 // Input/action ownership for a physical thrust in the child tutorial. The hit
@@ -44,7 +45,7 @@ struct Tap {
     }
 };
 struct Request {
-    Context owner{}; uint64_t at=0, inputAt=0, launched=0, inputSerial=0;
+    Context owner{}; uint64_t at=0, inputAt=0, launched=0, inputSerial=0, stroke=0;
     bool prepared=false;
     bool current(Context c,uint64_t now) const {
         return c.training && c.hero && c.epoch && c.hero==owner.hero &&
@@ -53,9 +54,20 @@ struct Request {
     bool holding(Context c,uint64_t now) const {
         return current(c,now) && now<inputAt+holdMs;
     }
+    // The 1.8 s lifetime guards the same input's duplicate native events.
+    // A replaced input cannot still own the button. If no native action
+    // launched, a later physical stroke can retry once Jin is free again.
+    bool retireInactive(Context c,uint64_t now,uint64_t serial,uint64_t nextStroke,bool nativeBusy) {
+        if(!current(c,now) || !inputSerial)return false;
+        const bool superseded=serial!=inputSerial;
+        const bool missed=!launched && stroke && nextStroke && stroke!=nextStroke &&
+            !nativeBusy && !holding(c,now);
+        if(!superseded && !missed)return false;
+        *this={};return true;
+    }
     bool begin(Context c,uint64_t now,unsigned releaseGap=0) {
         if(!c.training || !c.hero || !c.epoch || !now || current(c,now))return false;
-        owner=c;at=now;inputAt=now+releaseGap;launched=inputSerial=0;prepared=false;return true;
+        owner=c;at=now;inputAt=now+releaseGap;launched=inputSerial=stroke=0;prepared=false;return true;
     }
     bool launch(Context c,uint64_t now,uint64_t id) {
         if(!current(c,now)||id!=piercingAction||now<inputAt||launched)return false;
@@ -90,15 +102,15 @@ bool prepare(Request &r,Context c,uint64_t now,uint64_t serial,
     if(!r.holding(c,now) || now<r.inputAt || r.launched || r.prepared ||
        !r.inputSerial || serial!=r.inputSerial || !action || !base)return false;
     uintptr_t vtable=0,actor=0,definition=0;uint64_t id=0;float rate=0;
-    constexpr uint8_t signature[]={0x0f,0x57,0xc0,0x0f,0x2f,0xc8,0x73,0x08,
-        0xf3,0x0f,0x10,0x0d,0x80,0xdf,0x9a,0x00};
+    const uint8_t signature[]={0x0f,0x57,0xc0,0x0f,0x2f,0xc8,0x73,0x08,
+        0xf3,0x0f,0x10,0x0d,game_layout::guardByte(0x80, 0x90),game_layout::guardByte(0xdf, 0x24),game_layout::guardByte(0x9a, 0x9c),0x00};
     uint8_t actual[sizeof signature]{};
-    if(!read(action,&vtable,sizeof vtable) || vtable!=base+0x1215428 ||
+    if(!read(action,&vtable,sizeof vtable) || vtable!=base+GV_RVA(0x1215428) ||
        !read(action+0x38,&actor,sizeof actor) || actor!=c.hero ||
        !read(action+0x28,&definition,sizeof definition) || !definition ||
        !read(definition+0x18,&id,sizeof id) || id!=Tap::startAction ||
        !read(action+0x138,&rate,sizeof rate) || rate!=1.f ||
-       !read(base+0x9ee6e0,actual,sizeof actual) ||
+       !read(base+GV_RVA(0x9ee6e0),actual,sizeof actual) ||
        std::memcmp(actual,signature,sizeof actual))return false;
     r.prepared=true;return true;
 }

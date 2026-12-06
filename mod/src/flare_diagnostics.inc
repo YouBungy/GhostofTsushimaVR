@@ -21,7 +21,7 @@ static bool hEvaluate(signed char index,u8 *view,float *out,float *direction,flo
         logf("FLARE SCAN eval: frame %u eye %d index %d accepted %d flags %x camera %p intensity %.6f uv-size %.6f %.6f %.6f rgb %.6f %.6f %.6f direction %.6f %.6f %.6f",
             *(u32 *)(g_base+RVA_FRAMECTR),eye,(int)index,(int)result,
             view&&readable(view+8,4)?*(u32 *)(view+8):0,(const void *)cam,
-            index<2?*(float *)(g_base+0x348C7A8+index*8):-1.0f,
+            index<2?*(float *)(g_base+GV_RVA(0x348C7A8)+index*8):-1.0f,
             result&&out?out[0]:0,result&&out?out[1]:0,result&&out?out[2]:0,
             result&&out?out[3]:0,result&&out?out[4]:0,result&&out?out[5]:0,
             result&&direction?direction[0]:0,result&&direction?direction[1]:0,result&&direction?direction[2]:0);
@@ -58,14 +58,14 @@ static void queryGpu(u8 *ctx,u8 *array,int eye) {
         if(eye==0 && armed==3)pair=nativeFrame;
         if((eye==0 && armed==3)||(eye==1 && armed==2 && pair==nativeFrame)){
             const int count=std::max(0,std::min(16,*(int *)(array+8)));
-            u8 *records[2]={*(u8 **)(g_base+0x34B6430),*(u8 **)(g_base+0x34B6450)};
+            u8 *records[2]={*(u8 **)(g_base+GV_RVA(0x34B6430)),*(u8 **)(g_base+GV_RVA(0x34B6450))};
             ID3D12Resource *src[2]={};bool valid=count>0;
             for(int k=0;k<2&&valid;++k){valid=records[k]&&readable(records[k],40);if(valid){src[k]=*(ID3D12Resource **)records[k];valid=src[k]&&readable(src[k],8)&&!*(u64 *)(records[k]+0x20);if(valid){auto d=src[k]->GetDesc();valid=d.Dimension==D3D12_RESOURCE_DIMENSION_BUFFER&&d.Width>=(k?64u:256u);}}}
             auto *gl=taa::listOf(ctx);
             if(valid&&gl){
                 ID3D12Device *dv=nullptr;valid=SUCCEEDED(src[0]->GetDevice(IID_PPV_ARGS(&dv)))&&dv;
                 if(valid){for(int k=0;k<2&&valid;++k){ID3D12Resource *&dst=k?c.reduced:c.raw;if(!dst){D3D12_HEAP_PROPERTIES hp{};hp.Type=D3D12_HEAP_TYPE_READBACK;D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;d.Width=k?64:256;d.Height=1;d.DepthOrArraySize=1;d.MipLevels=1;d.SampleDesc.Count=1;d.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;valid=SUCCEEDED(dv->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&dst)));}}dv->Release();}
-                if(valid){for(int k=0;k<2;++k){auto transition=(void(*)(u8 *,u8 *,int))(g_base+0x4FDB50);transition(ctx,records[k],D3D12_RESOURCE_STATE_COPY_SOURCE);((void(*)(u8 *))(g_base+RVA_CTX_FLUSHBARRIERS))(ctx);gl->CopyBufferRegion(k?c.reduced:c.raw,0,src[k],0,k?64:256);transition(ctx,records[k],D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);((void(*)(u8 *))(g_base+RVA_CTX_FLUSHBARRIERS))(ctx);}c.frame=frameCtr();c.pair=nativeFrame;c.count=count;c.pending=true;armed&=~(1u<<eye);logf("FLARE GPU: queued pair %u eye %d render %u",nativeFrame,eye,c.frame);}
+                if(valid){for(int k=0;k<2;++k){auto transition=(void(*)(u8 *,u8 *,int))(g_base+GV_RVA(0x4FDB50));transition(ctx,records[k],D3D12_RESOURCE_STATE_COPY_SOURCE);((void(*)(u8 *))(g_base+RVA_CTX_FLUSHBARRIERS))(ctx);gl->CopyBufferRegion(k?c.reduced:c.raw,0,src[k],0,k?64:256);transition(ctx,records[k],D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);((void(*)(u8 *))(g_base+RVA_CTX_FLUSHBARRIERS))(ctx);}c.frame=frameCtr();c.pair=nativeFrame;c.count=count;c.pending=true;armed&=~(1u<<eye);logf("FLARE GPU: queued pair %u eye %d render %u",nativeFrame,eye,c.frame);}
             }
             if(!valid){armed=0;logf("FLARE GPU: unsupported buffer layout; capture disabled");}
         }else if(eye==1&&armed==2){armed=0;logf("FLARE GPU: pair changed; incomplete capture");}
@@ -81,7 +81,7 @@ static u64 hSubmit(u8 *self,u8 *ctx,u8 *cam,u8 *array,u64 extra) {
         const int count=*(int *)(array+8);const float *items=*(const float **)array;
         logf("FLARE SCAN submit: frame %u eye %d count %d camera %p query %p results %p reduced %p",
             *(u32 *)(g_base+RVA_FRAMECTR),eye,count,(void *)cam,
-            *(void **)(g_base+0x34B6428),*(void **)(g_base+0x34B6430),*(void **)(g_base+0x34B6450));
+            *(void **)(g_base+GV_RVA(0x34B6428)),*(void **)(g_base+GV_RVA(0x34B6430)),*(void **)(g_base+GV_RVA(0x34B6450)));
         if(count>0&&count<=64&&items&&readable(items,(size_t)count*24))for(int i=0;i<count&&i<3;++i)
             logf("FLARE SCAN item: eye %d item %d uv-size %.6f %.6f %.6f rgb %.6f %.6f %.6f",eye,i,
                 items[i*6],items[i*6+1],items[i*6+2],items[i*6+3],items[i*6+4],items[i*6+5]);
@@ -89,8 +89,8 @@ static u64 hSubmit(u8 *self,u8 *ctx,u8 *cam,u8 *array,u64 extra) {
     return submit(self,ctx,cam,array,extra);
 }
 static void install() {
-    const Sig e={"celestial flare evaluation",0x7E90A0,"48 8B C4 53 55 56 57 41 56 48 81 EC 70 01 00 00"};
-    const Sig s={"flare sprite submission",0x7E6340,"48 8B C4 53 57 48 81 EC A8 00 00 00"};
+    const Sig e={"celestial flare evaluation",GV_RVA(0x7E90A0),"48 8B C4 53 55 56 57 41 56 48 81 EC 70 01 00 00"};
+    const Sig s={"flare sprite submission",GV_RVA(0x7E6340),"48 8B C4 53 57 48 81 EC A8 00 00 00"};
     const auto er=checkSig(e)?MH_CreateHook(g_base+e.rva,(void *)hEvaluate,(void **)&evaluate):MH_ERROR_NOT_EXECUTABLE;
     const auto sr=checkSig(s)?MH_CreateHook(g_base+s.rva,(void *)hSubmit,(void **)&submit):MH_ERROR_NOT_EXECUTABLE;
     logf("FLARE SCAN: evaluation %s submission %s; inactive until near.txt flarescan seconds (max 30)",MH_StatusToString(er),MH_StatusToString(sr));

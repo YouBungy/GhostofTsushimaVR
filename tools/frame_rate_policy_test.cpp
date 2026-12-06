@@ -1,7 +1,29 @@
 #include "../mod/src/render_policy.h"
+#include <initializer_list>
 #include <cassert>
 #include <cstdio>
 int main(){
+ render_policy::HudStamp lastHud{88,3,4,20,1,2,false,true,{12,25,330,155}};
+ auto checkHud=[&](auto change){auto next=lastHud;change(next);assert(!next.matches(lastHud));};
+ assert(lastHud.matches(lastHud));
+ checkHud([](auto& h){++h.fence;});checkHud([](auto& h){++h.generation;});
+ checkHud([](auto& h){++h.epoch;});checkHud([](auto& h){++h.frame;});
+ checkHud([](auto& h){++h.tex;});checkHud([](auto& h){h.flags|=32;});
+ checkHud([](auto& h){h.hurt=true;});checkHud([](auto& h){h.cut=false;});
+ checkHud([](auto& h){++h.wrist[2];});
+ assert(!render_policy::HudStamp{}.matches({}));
+ // 6 Dec intro log. Carry resources only, with guide output off.
+ for(auto ms:{1625u,1688u,2047u,2704u,4984u,5016u,7078u,8672u,23516u,25719u,37422u,109172u}){
+    uint64_t since=0;
+    const auto hold=render_policy::nativeHoldMs(-1,true);
+    assert(render_policy::fgKeepOn(since,false,true,true,100,hold));
+    assert(render_policy::fgKeepOn(since,false,true,true,100+ms,hold)==(ms<10000));
+    assert(!render_policy::nativeFg(true,false,false,true,true));
+    assert(render_policy::fgKeepOn(since,true,true,true,101+ms,hold)&&since==0);
+ }
+ assert(render_policy::nativeHoldMs(-1,false)==1500);
+ for(bool quad:{false,true})for(int ms:{0,500,1500,7500,10000})
+    assert(render_policy::nativeHoldMs(ms,quad)==unsigned(ms));
  assert(render_policy::guidedPaceMode(true,true,false)==2);
  assert(render_policy::guidedPaceMode(true,true,true)==1); // no 2x assumption for 3x
  assert(!render_policy::guidedPaceMode(false,true,false));
@@ -16,6 +38,13 @@ int main(){
  assert(!clock.early(31000,2,72000)); // resume without old debt
  // Actual rejected-run candidate set: previous2875, expected2877 absent,
  // BOTH2879 and2881 GPU-complete. Do not throw away2879 as well.
+ const uint64_t priorPair=(uint64_t(7)<<32)|100;
+ assert(render_policy::nativePairAcknowledged(true,7,100,100,false,priorPair)==priorPair); // no newer XR image was acquired
+ assert(render_policy::nativePairAcknowledged(true,7,102,102,true,priorPair)==priorPair+2);
+ assert(!render_policy::nativePairAcknowledged(true,8,100,100,false,priorPair)); // new scene
+ assert(!render_policy::nativePairAcknowledged(true,7,102,100,false,priorPair)); // one new eye cannot acknowledge the pair
+ assert(!render_policy::nativePairAcknowledged(true,7,0,0,false,priorPair)); // guides retired
+ assert(!render_policy::nativePairAcknowledged(false,7,100,100,true,priorPair)); // theatre, stale or inactive
  assert(render_policy::preferGuidedPair(2879,2881,2875,2875));
  assert(!render_policy::preferGuidedPair(2881,2879,2875,2875));
  assert(render_policy::preferGuidedPair(2877,2879,2875,2875));

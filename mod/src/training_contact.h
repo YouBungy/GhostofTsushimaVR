@@ -1,4 +1,6 @@
 #pragma once
+#include "game_layout.h"
+#include "training_attack.h"
 #include "training_thrust.h"
 #include <cstring>
 
@@ -19,6 +21,38 @@ inline Route route(int rig,bool eligible,bool kill,const char *source){
     return physical&&eligible&&!kill?Route::Native:Route::Refuse;
 }
 inline bool same(Context a,Context b){return a.training&&b.training&&a.hero&&a.epoch&&a.hero==b.hero&&a.epoch==b.epoch;}
+// The physical swing can touch up to eight targets in one tick. Remember which
+// contacts actually published a controller pulse before their native receiver.
+struct PhysicalCues {
+    struct Cue {Context owner{};uintptr_t target=0;uint64_t stroke=0,at=0;int kind=-1;};
+    Cue recent[8]{};unsigned next=0;
+    void remember(Context c,uintptr_t target,uint64_t stroke,int kind,uint64_t at){
+        if(c.training&&target&&stroke&&at&&kind>=0&&kind<=2)
+            recent[next++%8]={c,target,stroke,at,kind};
+    }
+    bool covered(Context c,uintptr_t target,uint64_t stroke,int kind,uint64_t now)const{
+        for(const auto &cue:recent)
+            if(same(c,cue.owner)&&target==cue.target&&stroke==cue.stroke&&kind==cue.kind&&
+               cue.at&&now>=cue.at&&now-cue.at<=1200)return true;
+        return false;
+    }
+};
+// Lights can share a damage definition with a different native attack. These
+// exact style/tag combinations identify the action in the full wooden-sword
+// lesson. An unrecognised variant does not contradict its live native owner.
+template<class Read> int recordKind(uintptr_t record,Read read){
+    constexpr uint64_t light[]={0x2aa56e558ull,0xf2874a9522ull,0x10b270f67787a36bull,
+                                0x2aa56e558ull,0x2a4612bdcull};
+    uint32_t style=0,count=0;uintptr_t tags=0;
+    if(!record||!read(record+0x30,&style,sizeof style)||
+       !read(record+0xf8,&count,sizeof count))return -1;
+    const int kind=style==0x505f&&count==5?0:style==0x545f&&count==6?1:style==0x545f&&count==7?2:-1;
+    if(kind<0||!read(record+0xf0,&tags,sizeof tags)||!tags||(tags&7))return -1;
+    uint64_t values[7];
+    const uint64_t *expected=kind==0?light:kind==1?training_attack::heavyTags:training_attack::thrustTags;
+    const size_t bytes=count*sizeof values[0];
+    return read(tags,values,bytes)&&std::memcmp(values,expected,bytes)==0?kind:-1;
+}
 inline bool attack(int kind,uint64_t id){
     if(id==0x522baf4ff6ced206ull)return true; // native guarded contact
     // Complete native wooden-sword lesson capture (29 hits, no dropped events):
@@ -49,7 +83,7 @@ bool nativeSword(uintptr_t record,Context c,uintptr_t base,Read read,
     if(!c.training||!c.hero||!c.epoch||!record||!base)return fail(1);
     uintptr_t vt=0,attacker=0,component=0,callbacks=0,object=0,currentObject=0,ownerLink=0,ownerActor=0,componentVtable=0;
     uint64_t id=0;
-    if(!read(record,&vt,sizeof vt)||vt!=base+0x11f3b40||
+    if(!read(record,&vt,sizeof vt)||vt!=base+GV_RVA(0x11f3b40)||
        !read(record+0x58,&attacker,sizeof attacker)||attacker!=c.hero)return fail(2);
     if(!read(record+0x60,&component,sizeof component)||!component||(component&7)||
        !read(record+0x78,&callbacks,sizeof callbacks)||callbacks!=component)return fail(3);

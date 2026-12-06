@@ -8,5 +8,6 @@ static void created(uintptr_t manager,const prologue_targeting::Creation &before
 static void unlink(uintptr_t manager,uintptr_t node);
 static void reset(uintptr_t manager);
 static void tick();
-static uint64_t generation();
+static uint64_t generation();    // the targeting lesson, or any frozen scene (29 Nov): the body and the katana follow tracking
+static uint64_t exactLesson();   // the targeting lesson's own script only: its reach and raw-stroke rule
 }

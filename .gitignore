@@ -36,7 +36,7 @@ HANDOFF*/
 GPTHANDOFF*/
 
 # Keep product assets, icons and fonts. Diagnostic previews remain local.
-!ui-kit/**
+!launcher/ui/assets/castle-shimura.jpg
 !launcher/res/**
 ui-kit/launcher/previews/
 ui-kit/launcher/*HANDOFF.md
@@ -59,3 +59,6 @@ tools/install_grip_candidate.py
 # Approved historical agent handoffs stay local.
 docs/*HANDOFF*.md
 ui-kit/HANDOFF_PROMPT.md
+
+/contact-settings-*/
+/release-backup*/

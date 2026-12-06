@@ -19,7 +19,7 @@ gate = re.search(r'const bool skipTheatreHud = [^;]+;', src).group()
 # The other two chains inherit uiAcq; final submitted layers exclude theatre.
 assert 'const bool wrAcq = uiAcq &&' in src
 assert 'if (uiAcq && S->wuiOn' in src
-assert 'if (!theatre && uiAcq &&' in src
+assert 'if (!theatre && (hudReleased || reuseHud) &&' in src
 assert 'wuiSc.everReleased && !theatre && layerOk' in src
 assert re.search(r'if \([^\n]*!theatre[^\n]*wr', src)
 assert re.search(r'if \([^\n]*!theatre[^\n]*ga', src)
@@ -38,15 +38,15 @@ bool acquire(decltype(gauge::sc)&,u32&){++calls;return true;}
 ''' + helper + r'''
 int main(){
  unsigned cases=0;
- for(unsigned bits=0;bits<1024;++bits){
+ for(unsigned bits=0;bits<4096;++bits){
   bool useGame=bits&1,gameFresh=bits&2,uiFresh=bits&64;
-  const bool presentationHold=bits&512;
+  const bool presentationHold=bits&512,hiddenAtlas=bits&1024,reuseHud=bits&2048;
   Image pick[2]={{bool(bits&4),bits&8?GV_SLOT_THEATER:0}},shown[2]={{bool(bits&16),bits&32?GV_SLOT_THEATER:0}};
   wrist::shownNow=bits&128;gauge::sc.broken=bits&256;int ovNow=0;calls=0;
 ''' + gate + '\n' + ui + '\n' + ga + r'''
   bool safe=useGame&&gameFresh&&pick[0].valid&&(pick[0].flags&GV_SLOT_THEATER)&&(!shown[0].valid||(shown[0].flags&GV_SLOT_THEATER));
   assert(skipTheatreHud==safe);
-  assert(uiAcq==(!presentationHold&&!safe&&uiFresh));
+  assert(uiAcq==(!presentationHold&&!safe&&!hiddenAtlas&&!reuseHud&&uiFresh));
   assert(gaAcq==(!presentationHold&&!safe&&useGame&&wrist::shownNow&&!gauge::sc.broken));
   assert(calls==int(uiAcq)+int(gaAcq));
   // Failed incoming theatre copy must leave the previous stereo HUD available.

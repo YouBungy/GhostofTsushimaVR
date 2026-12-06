@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  // Winds of Tsushima launcher UI, wired to GoTVRLauncher.exe through native.js.
+  // GoTVR launcher UI, wired to GoTVRLauncher.exe through native.js.
   // Every value shown comes from the live files it belongs to (gotvr.ini, Cheeky's and OFXR's INIs); the owner profile only when
   // gotvr.ini does not exist. Nothing is written except by Save, and Save sends only the values the player changed.
   const $ = (s, el=document) => el.querySelector(s);
@@ -11,12 +11,15 @@
   const owner=window.GOTVR_OWNER_DEFAULTS.values;
   const MODE_KEYS=['xr','vr_same_frame','vr_afw'];
   const SETTING_FILES=['gotvr','cheeky','ofxr','ofxr-profile','ofxr-host','game'];
+  const UPSCALING_KEYS=['vr_aa','dlss_quality','fsr_quality'];
+  const {ok:customSizeOk,on:customSizeOn}=window.GOTVR_CUSTOM_SIZE;
   const FILE_LABEL={gotvr:'gotvr.ini',cheeky:'CheekyFoveatedDLSS.ini',ofxr:'OFXR ofxr_bridge.ini','ofxr-profile':'OFXR profile','ofxr-host':'OFXR GoTVRHost profile',game:'the game\'s graphics settings'};
 
   let inst=null, bootError='', booting=true, busy='';
   let saved={}, draft={}, inherited=new Set(), page='play', renderedPage='', category='Picture', query='', toastTimer;
   // Detected by the launcher (never assumed): companions, OpenXR runtimes, headset, the INI files.
   let comps=null, rtScan=null, probeRes=null, probing=false, rel={}, relBusy={}, prog=null, det=null, detRaw=null;
+  let probeKey="", probePending=null, probeAgainAt=0, launchingUntil=0;
   let iniList=null, iniId='gotvr', iniData={}, rawDraft={};
   let settingsReading=false,settingsEpoch=0;const externalChanges=new Set();
   // The launcher's own release on GitHub (update.h) and the two notices at the top of every page.
@@ -30,7 +33,9 @@
   const headsetChoice=()=>pref('headset','auto');
   const headsetId=()=>{const c=headsetChoice();return c!=='auto'&&HS[c]?c:(det?.id||'');};
   const headset=()=>HS[headsetId()]||null;
-  const scheme=()=>SCHEMES[(headset()||HS.quest3).scheme];
+  const beyondLayout=()=>window.GOTVR_BEYOND_SCHEME(pref('beyondControllers','auto'),detRaw?.lastSession);
+  const scheme=()=>SCHEMES[headsetId()==='beyond2'?beyondLayout():(headset()||HS.quest3).scheme];
+  const isBank=id=>Boolean(HS[id])||/^beyond2_(index|vive|touch)$/.test(id);
 
   // ---------------------------------------------------------------- values from the live files
   const installed=()=>!!inst?.installation?.modInstalled;
@@ -46,6 +51,10 @@
   function readSetting(def){
     if(def.composite==='ofxr_triple'){const t=ofxrTargets()[0];return t?(val(t.file,t.section,t.key)??'0'):undefined;}
     let v=val(def.file,def.section,def.key);
+    if(v===undefined&&def.id==='environment_collisions'&&fileOk(def.file)){
+      const legacy=['hand_collisions','weapon_collisions'].map(key=>val(def.file,def.section,key)).filter(x=>x!==undefined);
+      if(legacy.length)v=legacy.some(x=>Number.parseInt(x,10)>0)?'1':'0';
+    }
     if(v===undefined&&def.file==='gotvr'&&!fileOk('gotvr'))v=owner[def.key];
     if(v===undefined&&fileOk(def.file)){inherited.add(def.id);v=def.fallback;}
     // INI enum values are case-insensitive to the mod. Match the UI's option
@@ -53,12 +62,47 @@
     if(v!==undefined&&def.options){const option=def.options.find(([x])=>lc(x)===lc(v));if(option)v=option[0];}
     return v;
   }
+  function gameUpscaling(s){
+    const method=s.g_UpscaleMethod,aa=s.g_AA,q=s.g_UpscaleQuality;
+    if(method===''||method==null||aa===''||aa==null)return {};
+    const quality=q===''||q==null?undefined:['ultra_performance','performance','balanced','quality','game','game'][+q];
+    if(method==='1'&&quality)return {vr_aa:'DLSS',dlss_quality:quality};
+    if(method==='2'&&quality)return {vr_aa:'FSR',fsr_quality:quality};
+    if(method==='0'&&aa==='4')return {vr_aa:'DLSS',dlss_quality:'dlaa'};
+    if(method==='0'&&aa==='5')return {vr_aa:'FSR',fsr_quality:'native'};
+    if(method==='0'&&['0','1','2','3'].includes(aa))return {vr_aa:'TAA'};
+    return {}; // Do not mislabel unsupported or incomplete native settings.
+  }
+  function restoredDesktopGraphics(s){
+    // A native frame generator plus the desktop lighting settings cannot be
+    // the result of this mod's VR Apply. Keep the explicit headset preset if
+    // a desktop profile also changed the upscaler on exit.
+    if(s.xr!=='4'||s.play_mode==='flat'||!fileOk('gotvr')||!(+s.g_FrameGen>0)||
+       !(+s.g_AmbientOcclusionQuality>0||+s.g_ScreenSpaceReflections>0))return false;
+    const native=gameUpscaling(s),up=val('gotvr','gotvr','vr_aa');
+    if(!up||!native.vr_aa)return false;
+    const key=lc(up)==='fsr'?'fsr_quality':'dlss_quality';
+    const q=val('gotvr','gotvr',key);
+    if(lc(up)===lc(native.vr_aa))
+      return (native[key]==='dlaa'||native[key]==='native')&&q&&lc(q)!=='game'&&lc(q)!==native[key];
+    return ['dlss','fsr','taa'].includes(lc(up));
+  }
+  function desktopUpscalingNote(){
+    if(!restoredDesktopGraphics(saved))return '';
+    const choice=gameUpscaling(saved),quality=choice.dlss_quality||choice.fsr_quality;
+    const native=quality==='dlaa'?'DLAA':choice.vr_aa+(quality?' '+quality.replaceAll('_',' '):'');
+    return 'The desktop profile has native frame generation enabled and uses '+native+'. Your saved VR preset is selected here.';
+  }
   function buildSaved(){
     inherited=new Set();const s={};
     for(const def of schema)s[def.id]=readSetting(def)??'';
     const g=k=>{const v=val('gotvr','gotvr',k);return v!==undefined?v:fileOk('gotvr')?'':(owner[k]??'');};
     for(const k of ['play_mode',...MODE_KEYS])s[k]=g(k);
     s.mode=Object.keys(modes).find(m=>Object.entries(modes[m].keys).every(([k,v])=>s[k]===v))||'custom';
+    // The original launcher and the game own these same graphics choices.
+    // Show their current saved choice in BOTH graphics and Picture/Play controls.
+    // Mirroring to the VR INI waits for an explicit Save or Save & play.
+    if(!restoredDesktopGraphics(s))Object.assign(s,gameUpscaling(s));
     return s;
   }
   function applyConfig(){saved=buildSaved();draft={...saved};externalChanges.clear();}
@@ -74,7 +118,8 @@
       const current=await N.call('settingsSnapshot');
       if(busy||epoch!==settingsEpoch||folder!==inst?.installation?.dir||!current.files)return;
       const edits=Object.fromEntries(Object.entries(draft).filter(([k,v])=>!same(saved[k],v)));
-      const protectedFiles=dirtyFiles();for(const f of Object.keys(rawDraft))if(rawChanges(f).length)protectedFiles.add(f);
+      const protectedFiles=new Set(patchList().filter(p=>Object.hasOwn(edits,p.id)).map(p=>p.file));
+      for(const f of Object.keys(rawDraft))if(rawChanges(f).length)protectedFiles.add(f);
       const profileChanged=inst.installation.profile&&current.profile!==inst.installation.profile;
       let changed=inst.gameRunning!==current.gameRunning;
       inst.gameRunning=current.gameRunning;
@@ -86,16 +131,27 @@
         if(protectedFiles.has(f)){externalChanges.add(f);changed=true;continue;}
         iniData[f]=fresh;externalChanges.delete(f);changed=true;
       }
-      if(changed){saved=buildSaved();draft={...saved,...edits};render();}
+      if(changed){
+        // A quality edit also protects its upscaler selection from an external
+        // change while the user is editing. Neither half may be silently lost.
+        if(UPSCALING_KEYS.some(k=>Object.hasOwn(edits,k)))for(const k of UPSCALING_KEYS)edits[k]=draft[k];
+        saved=buildSaved();draft={...saved,...edits};render();
+      }
     }catch{/* A transient read error must not replace live values with defaults. */}
     finally{settingsReading=false;}
   }
   // The edits Save would write: [{file, section, key, value, id}]
-  function patchList(){
-    const out=[];
+  function patchList(reconcileNative=false){
+    const out=[],linked=gameUpscaling(saved);
+    const editUpscaler=UPSCALING_KEYS.some(k=>!same(saved[k],draft[k]));
+    const adoptNative=reconcileNative&&!restoredDesktopGraphics(saved);
     for(const def of schema){
       const a=saved[def.id],b=draft[def.id];
-      if(b===undefined||b===''||same(a,b))continue;
+      const stored=Object.hasOwn(linked,def.id)?readSetting(def):undefined;
+      // Save only explicitly edited settings. On Play we can also reconcile
+      // an external native edit without pinning "Use game setting" to one quality.
+      const sync=stored!==undefined&&!same(stored,b)&&(editUpscaler||(adoptNative&&lc(stored)!=='game'));
+      if(b===undefined||b===''||(same(a,b)&&!sync))continue;
       if(def.composite==='ofxr_triple'){for(const t of ofxrTargets())if(val(t.file,t.section,t.key)!==b)out.push({...t,value:b,id:def.id});continue;}
       if(!fileOk(def.file))continue;
       out.push({file:def.file,section:def.section,key:def.key,value:b,id:def.id});
@@ -112,11 +168,16 @@
   // ---------------------------------------------------------------- headset-dependent choices
   function resolutionOptions(cur){
     const h=headset(),o=[['0','Use the game\'s size']];
-    if(h?.panel){const base=Math.max(...h.panel),seen=new Set();
+    // Steps are a percentage of the size that is 1:1 with the panel through the lens (h.lens) where it is known; otherwise of the panel.
+    const basis=h?.lens||h?.panel;
+    if(basis){const base=Math.max(...basis),seen=new Set();
       for(const pct of [50,60,70,80,90,100,110,120,130,140,150,175,200]){let v=Math.round(base*pct/100/32)*32;if(v>4096)v=4096;if(v<512||seen.has(v))continue;seen.add(v);
-        o.push([String(v),`${v} × ${v} · ${Math.round(v*100/base)}%${pct===100?' · '+h.name+' panel':''}${v===4096&&pct>100?' · the mod\'s maximum':''}`]);}}
+        o.push([String(v),`${v} × ${v} · ${Math.round(v*100/base)}%${pct===100?' · '+h.name+(h.lens?' native through the lens':' panel'):''}${v===4096&&pct>100?' · the mod\'s maximum':''}`]);}}
     else for(const v of [1536,2048,2304,2560,2816,3072,3584,4096])o.push([String(v),`${v} × ${v}`]);
-    if(cur&&!o.some(([v])=>v===cur)){const base=h?.panel?Math.max(...h.panel):0;o.push([cur,`${cur} × ${cur}${base&&+cur?` · ${Math.round(+cur*100/base)}%`:''} · from your INI`]);o.sort((a,b)=>+a[0]-+b[0]);}
+    if(cur&&!o.some(([v])=>v===cur)){const base=basis?Math.max(...basis):0;o.push([cur,`${cur} × ${cur}${base&&+cur?` · ${Math.round(+cur*100/base)}%`:''} · from your INI`]);o.sort((a,b)=>+a[0]-+b[0]);}
+    // Custom: any width and height, entered in a box (customSizeBox). While one is in use it is the selected entry, with a second entry to change it.
+    if(customSizeOn(draft)){o.push(['custom',`Custom · ${+draft.render_width} × ${+draft.render_height}`]);o.push(['custom-edit','Change the custom size…']);}
+    else o.push(['custom','Custom · any width and height…']);
     return o;
   }
   function refreshOptions(cur){
@@ -146,15 +207,22 @@
     const cur=draft.fp_hand_headset||'', now=handParse(HAND_KEYS.map(k=>draft[k]).join(' '));
     // A headset you chose, or one that is proven (the runtime's own name, a device ID, GoTVR's last session), switches the hand values. A guess (a device
     // name, a streamer running, SteamVR's log) never does: the values stay with the headset they belong to.
-    let id=headsetId()||'quest3'; if(headsetChoice()==='auto'&&!det?.strong)id=cur&&HS[cur]?cur:'quest3';
-    if(!now||!HS[id])return '';
+    let id=headsetId()||'quest3';
+    if(headsetChoice()==='auto'&&!det?.strong)id=isBank(cur)?cur:'quest3';
+    if(id==='beyond2'){
+      const layout=beyondLayout();
+      if(layout==='steamvr')return '';  // No controller identity yet. Keep the current live calibration.
+      id='beyond2_'+layout;
+    }
+    if(!now||!isBank(id))return '';
     if(cur===id){if(draft['fp_hand_set_'+id]!==handFmt(now))draft['fp_hand_set_'+id]=handFmt(now);return '';}   // this headset's set follows the live values (the in-headset keys change them)
     const ownerSet=handParse(HAND_KEYS.map(k=>owner[k]).join(' '))||now;
     // the first time: untouched defaults are the Quest 3 calibration; values you have changed are taken as this headset's own and kept
-    const from=cur&&HS[cur]?cur:(handFmt(now)===handFmt(ownerSet)?'quest3':id);
+    const from=isBank(cur)?cur:(handFmt(now)===handFmt(ownerSet)?'quest3':id);
     draft['fp_hand_set_'+from]=handFmt(now);
     let next=handParse(draft['fp_hand_set_'+id]),how='saved';
-    if(!next){const base=handParse(draft.fp_hand_set_quest3)||ownerSet,d=HAND_DELTA[HS[id].scheme]||[0,0,0,0,0,0];next=base.map((v,i)=>v+d[i]);how='start';}
+    if(!next&&id==='beyond2_index')next=handParse(draft.fp_hand_set_index);
+    if(!next){const base=handParse(draft.fp_hand_set_quest3)||ownerSet,layout=HS[id]?.scheme||id.slice('beyond2_'.length),d=HAND_DELTA[layout]||[0,0,0,0,0,0];next=base.map((v,i)=>v+d[i]);how='start';}
     HAND_KEYS.forEach((k,i)=>{draft[k]=String(+next[i].toFixed(2));});
     draft['fp_hand_set_'+id]=handFmt(next);draft.fp_hand_headset=id;
     return from===id?'':how;
@@ -164,22 +232,26 @@
   function sel(id,items,value,disabled=false){return `<select id="f-${id}" data-key="${id}" ${disabled?'disabled':''}>${opts(items,value)}</select>`;}
   function field(id,label,items,value,help='',disabled=false){return `<div class="field"><label for="f-${id}">${label}</label>${sel(id,items,value,disabled)}${help?`<small>${help}</small>`:''}</div>`;}
   function input(def,extraDisabled=false){
-    const lock=lockOf(def),shown=lock&&def.showsWhenLocked?def.showsWhenLocked(ctx()):null,v=shown??draft[def.id]??'',dis=!!busy||!!lock||extraDisabled||(def.file&&!fileOk(def.file)&&!def.composite)||(def.composite&&!ofxrTargets().length);
+    const lock=lockOf(def),shown=lock&&def.showsWhenLocked?def.showsWhenLocked(ctx()):null,v=def.id==='render_size'&&customSizeOn(draft)?'custom':shown??draft[def.id]??'',dis=!!busy||!!lock||extraDisabled||(def.file&&!fileOk(def.file)&&!def.composite)||(def.composite&&!ofxrTargets().length);
     if(def.type==='select')return sel(def.id,optionsOf(def),v,dis);
     if(def.type==='display')return `<span class="num"><input type="text" id="f-${def.id}" value="${esc(shownValue(def,v))}" disabled></span>`;   // shown only, never written
     if(def.type==='toggle')return `<input type="checkbox" id="f-${def.id}" data-key="${def.id}" ${v==='1'?'checked':''} ${dis?'disabled':''}>`;
+    if(def.type==='range') {
+      const value=v===''?def.min:v, caption=v===''?'Unavailable':esc(Number((+value/(def.displayDivisor||1)).toFixed(3)))+esc(def.unit||'');
+      return `<span class="setting-range"><input id="f-${def.id}" type="range" data-key="${def.id}" min="${def.min}" max="${def.max}" step="${def.step}" value="${esc(value)}" aria-valuetext="${caption}" ${dis?'disabled':''}><output for="f-${def.id}">${caption}</output></span>`;
+    }
     if(def.type==='number')return `<span class="num"><input type="number" id="f-${def.id}" data-key="${def.id}" value="${esc(v)}" ${def.min!==undefined?`min="${def.min}"`:''} ${def.max!==undefined?`max="${def.max}"`:''} step="${def.step||'any'}" ${dis?'disabled':''}>${def.unit?`<em>${esc(def.unit)}</em>`:''}</span>`;
     return `<input type="text" id="f-${def.id}" data-key="${def.id}" value="${esc(v)}" ${dis?'disabled':''} spellcheck="false">`;
   }
   const def=id=>schema.find(s=>s.id===id);
-  // the game keeps some settings as a float's bits in a REG_DWORD (motion blur, film grain): shown as a percentage
-  function shownValue(d,v){if(v===''||v===undefined)return 'not set';const n=+v>>>0;if(n===0)return 'Off (0%)';const dv=new DataView(new ArrayBuffer(4));dv.setUint32(0,n);const f=dv.getFloat32(0);return Number.isFinite(f)&&f>0&&f<=10?`${Math.round(f*100)}%`:String(v);}
+  // Native float sliders are saved as integer thousandths, not float bit patterns.
+  function shownValue(d,v){if(v===''||v===undefined)return 'not set';const n=Number(v);if(n===0)return 'Off (0%)';return Number.isInteger(n)&&n>=0&&n<=1000?`${n/10}%`:String(v);}
   function notify(text){$('#toast').textContent=text;$('#toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),5000);}
   function modal(title,body,confirmLabel,action){$('#dialog-body').innerHTML=`<h2 id="dialog-title">${title}</h2>${body}`;const b=$('#dialog-confirm');b.hidden=!confirmLabel;b.textContent=confirmLabel||'';b.onclick=()=>{$('#dialog').close();action?.();};$('#dialog').showModal();}
   function failModal(title,e){modal(esc(title),`<p>${esc(e?.message||String(e))}</p>`);}
   $('#dialog-close').onclick=()=>$('#dialog').close();
-  $('#appearance').onclick=()=>{const mono=document.body.classList.toggle('mono');$('#appearance').textContent=mono?'◐   Restore color':'◐   Ink cinema';};
-  const header=(kicker,title,desc)=>`<div class="page-header"><div class="eyebrow">${kicker}</div><h1>${title}</h1><p>${desc}</p></div>`;
+  $('#appearance').onclick=()=>{const mono=document.body.classList.toggle('mono');$('#appearance').textContent=mono?'◐   Color':'◐   Black and white';};
+  const header=(kicker,title,desc)=>`<div class="page-header">${kicker?`<div class="eyebrow">${kicker}</div>`:''}<h1>${title}</h1><p>${desc}</p></div>`;
   const shortPath=p=>{p=String(p||'');return p.length>46?'…'+p.slice(-45):p;};
   const kb=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
   const modeItems=()=>{const m=Object.entries(modes).map(([k,v])=>[k,v.label]);if(saved.mode==='custom')m.push(['custom',`Custom · xr=${saved.xr||'?'} same_frame=${saved.vr_same_frame||'?'} afw=${saved.vr_afw||'?'}`]);return m;};
@@ -188,55 +260,96 @@
   // ---------------------------------------------------------------- services
   async function refresh(){inst=await N.call('inspect');if(installed())await loadSettingsFiles();}
   async function loadDetections(){
-    if(!installed())return;
-    try{comps=await N.call('companions');}catch{}
+    if(!inst?.installation?.dir)return;
+    if(installed()){try{comps=await N.call('companions');}catch{}}
     try{rtScan=await N.call('scanRuntime');}catch{}
     await detectNow(false);
     render();
   }
-  const PROFILES={'/interaction_profiles/oculus/touch_controller':['Touch controllers','quest3'],'/interaction_profiles/meta/touch_controller_plus':['Touch Plus controllers','quest3'],'/interaction_profiles/facebook/touch_controller_pro':['Touch Pro controllers','quest3'],'/interaction_profiles/valve/index_controller':['Index controllers','index'],'/interaction_profiles/valve/frame_controller_valve':['Steam Frame controllers','frame'],'/interaction_profiles/htc/vive_controller':['Vive wands',''],'/interaction_profiles/microsoft/motion_controller':['Windows Mixed Reality controllers',''],'/interaction_profiles/khr/simple_controller':['Simple controller',''],'/interaction_profiles/bytedance/pico4_controller':['Pico 4 controllers',''],'/interaction_profiles/hp/mixed_reality_controller':['HP Reverb G2 controllers','']};
-  const profileName=p=>p?(PROFILES[p]?.[0]||p):'controllers not reported';
+  const PROFILES={
+    '/interaction_profiles/oculus/touch_controller':'Touch controllers',
+    '/interaction_profiles/meta/touch_controller_quest_2':'Quest 2 Touch controllers',
+    '/interaction_profiles/meta/touch_plus_controller':'Touch Plus controllers',
+    '/interaction_profiles/meta/touch_pro_controller':'Touch Pro controllers',
+    '/interaction_profiles/meta/touch_controller_plus':'Touch Plus controllers',
+    '/interaction_profiles/facebook/touch_controller_pro':'Touch Pro controllers',
+    '/interaction_profiles/valve/index_controller':'Index controllers',
+    '/interaction_profiles/valve/frame_controller_valve':'Steam Frame controllers',
+    '/interaction_profiles/htc/vive_controller':'Vive wands',
+    '/interaction_profiles/microsoft/motion_controller':'Windows Mixed Reality controllers',
+    '/interaction_profiles/khr/simple_controller':'Simple controller',
+    '/interaction_profiles/bytedance/pico4_controller':'Pico 4 controllers',
+    '/interaction_profiles/hp/mixed_reality_controller':'HP Reverb G2 controllers'
+  };
+  const profileName=p=>p && p!=='(none)'?(PROFILES[p]||p):'controllers not reported';
   const nameToId=window.GOTVR_HEADSET_FROM_NAME;
-  // Which headset is this? Proof outranks a name, and a name outranks a guess:
-  //  1. the explicit headset check (the runtime itself names the system);
-  //  2. a connected device whose vendor ID proves the maker (Meta 2833 / Valve 28DE / Sony 054C + a PS VR2 name);
-  //  3. what GoTVRHost reported last session (the runtime's own system name, or the controller profile);
-  //  4. a connected device known by name only;
-  //  5. Virtual Desktop's streamer running (it streams Meta headsets; a Quest 3 over Wi-Fi shows no USB device at all);
-  //  6. SteamVR running and its log naming a headset recently.
-  // A PS VR2 is never concluded from a name alone (its USB name shares Sony's vendor ID with the DualSense, and "vr2" matched other
-  // peripherals): it needs the Sony vendor ID with the PS VR2 name, the runtime's own word, or GoTVRHost's last session.
-  const VENDOR_OF={quest3:'meta',quest3s:'meta',index:'valve',frame:'valve',psvr2:'sony'};
+  // Some runtimes emulate Touch or Index for unrelated controllers. Only a
+  // named headset changes its saved hand placement automatically.
+  const VENDOR_OF={quest3:'meta',quest3s:'meta',quest2:'meta',index:'valve',frame:'valve',psvr2:'sony'};
+  const runtimeChoice=()=>draft.vr_runtime||'auto';
+  const selectedRuntime=()=>rtScan?.runtime?.choices?.[runtimeChoice()];
+  function headsetCheckKey(raw){
+    const runtime=selectedRuntime();
+    return JSON.stringify([inst?.installation?.dir||'',runtimeChoice(),runtime?.manifest||'',
+      runtime?.vdxr ? raw?.lastVirtualDesktop?.connection||'' : '']);
+  }
   function decide(raw){
-    if(probeRes?.headset){const id=nameToId(probeRes.headset);if(id)return {id,strong:true,evidence:`headset check: ${probeRes.headset}`};}
+    if(probeKey===headsetCheckKey(raw)&&probeRes?.headset){const id=nameToId(probeRes.headset);if(id)return {id,strong:true,evidence:`headset check: ${probeRes.headset}`};}
     const devs=raw?.devices||[];
-    for(const d of devs){const id=nameToId(d.name);if(id&&d.vendor&&VENDOR_OF[id]===d.vendor)return {id,strong:true,evidence:`connected: ${d.name}`};}
-    if(devs.some(d=>d.vendor==='meta'||/vid_2833/i.test(d.hardwareId)))return {id:'quest3',strong:true,evidence:'a Meta headset is connected (model not reported; Quest 3 assumed)'};
+    for(const d of devs){const id=nameToId(d.name);if(id&&((d.vendor&&VENDOR_OF[id]===d.vendor)||id==='beyond2'))return {id,strong:true,evidence:`connected: ${d.name}`};}
+    const remembered=raw?.lastVirtualDesktop;
+    if(selectedRuntime()?.vdxr&&remembered?.model){
+      const id=nameToId(remembered.model);
+      if(id)return {id,remembered:true,evidence:'Last headset connected to Virtual Desktop: '+HS[id].name};
+    }
     const ls=raw?.lastSession;
     if(ls?.found&&ls.system){const id=nameToId(ls.system);if(id)return {id,strong:true,evidence:`last GoTVR session: ${ls.system}`};}
-    if(ls?.found&&PROFILES[ls.leftProfile]?.[1])return {id:PROFILES[ls.leftProfile][1],strong:true,evidence:`last GoTVR session: ${profileName(ls.leftProfile)}`};
     for(const d of devs){const id=nameToId(d.name);if(id&&id!=='psvr2')return {id,evidence:`connected (by name): ${d.name}`};}
-    if((raw?.services||[]).includes('virtualdesktop'))return {id:'quest3',evidence:'Virtual Desktop streamer running (a Meta headset over Wi-Fi; Quest 3 assumed)'};
     if((raw?.services||[]).includes('steamvr')&&raw?.steamvrLog?.model&&(raw.steamvrLog.ageSec==null||raw.steamvrLog.ageSec<3600)){const id=nameToId(raw.steamvrLog.model);if(id)return {id,evidence:`SteamVR (running) reports ${raw.steamvrLog.model}`};}
     return null;
   }
   async function detectNow(announce){
     try{detRaw=await N.call('detectHeadset');}catch{return;}
-    const d=decide(detRaw),changed=(d?.id||'')!==(det?.id||'');det=d;
+    const key=headsetCheckKey(detRaw);
+    if(key!==probeKey){probeRes=null;probeAgainAt=0;}
+    updateHeadset(announce);
+    // VDXR can identify a wireless HMD before the first game session. Only its
+    // selected manifest is eligible for an automatic check; other runtimes may start a compositor.
+    if(installed()&&!probePending&&selectedRuntime()?.vdxr&&headsetChoice()==='auto'&&
+       detRaw?.services?.includes('virtualdesktop')&&!detRaw.services.includes('steamvr')&&!inst?.gameRunning&&!document.hidden&&
+       Date.now()>=Math.max(probeAgainAt,launchingUntil)){
+      void probeHeadset(true);
+    }
+  }
+  function updateHeadset(announce){
+    const d=decide(detRaw),modelChanged=(d?.id||'')!==(det?.id||'');
+    const changed=modelChanged||d?.evidence!==det?.evidence;
+    det=d;
     if(changed&&announce&&headsetChoice()==='auto'){
-      notify(d?`${HS[d.id].name} detected: controls and resolution steps now follow it.`:'No headset detected.');
+      if(modelChanged&&!d?.remembered)notify(d?HS[d.id].name+' detected: controls and resolution steps now follow it.':'No headset detected.');
       if(!(page==='settings'&&category===RAW)&&!$('#dialog').open)render();
     }
   }
   function runtimeLabel(){const c=rtScan?.runtime?.choices?.[draft.vr_runtime||'auto'];return !rtScan?'checking…':c?.present?(c.name||'found'):'not installed';}
-  function headsetLabel(){const h=headset();if(!h)return detRaw?'not detected':'checking…';return h.name+(headsetChoice()==='auto'?' (detected)':' (chosen)');}
+  function headsetLabel(){const h=headset();if(!h)return detRaw?'not detected':'checking…';return h.name+(headsetChoice()==='auto'?(det?.remembered?' (last connected)':' (detected)'):' (chosen)');}
   async function rescan(){try{rtScan=await N.call('scanRuntime');comps=await N.call('companions');await detectNow(false);render();notify('Runtimes, headset and companions checked again.');}catch(e){failModal('Scan failed',e);}}
-  async function probeHeadset(){
-    probing=true;render();
-    try{probeRes=await N.call('probeHeadset',{runtime:draft.vr_runtime||'auto'});}
-    catch(e){probeRes={error:e.message};}
-    probing=false;det=decide(detRaw);render();
-    notify(probeRes.headset?`Headset found: ${probeRes.headset}.`:'No headset reported: '+(probeRes.error||'unknown reason'));
+  async function probeHeadset(wireless=false){
+    if(probePending)return probePending;
+    const key=headsetCheckKey(detRaw),runtime=runtimeChoice();
+    probeKey=key;probing=true;
+    if(!wireless)render();
+    probePending=(async()=>{
+      let result;
+      try{result=await N.call('probeHeadset',{runtime,wireless});}
+      catch(e){result={error:e.message};}
+      if(key!==headsetCheckKey(detRaw))return;
+      probeRes=result;
+      probeAgainAt=Date.now()+(result?.headset?90000:30000);
+      updateHeadset(wireless);
+      if(!wireless)notify(result?.headset?'Headset found: '+result.headset+'.':'No headset reported: '+(result?.error||'unknown reason'));
+    })();
+    try{await probePending;}
+    finally{probing=false;probePending=null;if(!wireless||page==='system')render();}
   }
   function headsetPanel(){
     const devs=detRaw?.devices||[],svc=detRaw?.services||[];
@@ -263,36 +376,128 @@
   // ---------------------------------------------------------------- companions from their GitHub releases
   window.addEventListener('gotvr-progress',e=>{prog=e.detail;const el=$('#companion-progress-'+prog.package);if(el)el.innerHTML=progressHtml();});
   function progressHtml(){if(!prog)return '';const pct=prog.total?Math.min(100,Math.round(prog.got*100/prog.total)):0;const label={download:'Downloading',verify:'Checking the SHA-256 checksum',unpack:'Unpacking',install:'Installing'}[prog.phase]||prog.phase;return `<p class="busy-line">${label}${prog.phase==='download'&&prog.total?` · ${kb(prog.got)} of ${kb(prog.total)}`:''}</p><div class="progress-track"><span style="width:${prog.phase==='download'?pct:100}%"></span></div>`;}
-  const COMP={ofxr:{name:'OFXR Bridge',what:'Frame generation inside GoTVRHost (vr_frame_generation). Works only in native same-frame stereo.',ini:'ofxr'},cheeky:{name:'Cheeky Foveated DLSS',what:'Foveated DLSS super resolution in the game (foveated_dlss). Needs DLSS.',ini:'cheeky',pin:'v0.6.3',pinWhy:'Pinned to v0.6.3, the version the patch for GoT is built on. Newer Cheeky releases are not offered until GoTVR is updated for them.'}};
-  function companionState(id){const c=comps?.[id];if(!comps)return 'CHECKING';if(!c?.installed)return 'NOT INSTALLED';return 'INSTALLED'+(c.version?' · '+c.version:'');}
-  function companionCard(id){
-    const c=comps?.[id],m=COMP[id],r=rel[id];
-    const facts=!c?'':id==='ofxr'?`${c.filesPresent} of ${c.filesExpected} runtime files in GoTVR\\OFXR${c.settings?' · ofxr_bridge.ini present':''}`:c.installed?`${c.gotvrNativeBuild?'GoTVR build: the sharp region follows each eye in AFW, native stereo and alternate-eye. ':c.gotvrAfwBuild?'Older GoTVR build: foveated DLSS does not run with it (every frame falls back to full DLSS) and it knows AFW only - update the patch. ':''}${c.loader?'Loader in the game folder: '+c.loader+'. ':'Started by GoTVR (no loader). '}${c.version?'Version '+c.version+' '+c.versionSource+'.':''}`:'';
-    const list=!r?'':r.releases.length?r.releases.map((x,i)=>`<div class="release-row"><div><b>${esc(x.title||x.tag)}</b> <span class="badge">${esc(x.tag)}</span>${x.prerelease?' <span class="badge">PRE-RELEASE</span>':''}${id==='ofxr'&&x.tag==='0.3.3-nightly-v994'?' <span class="badge">GOTVR CHECKED</span>':''}<small>${esc((x.published||'').slice(0,10))} · ${esc(x.asset.name)} · ${kb(x.asset.size)}${x.asset.sha256?'':' · no checksum published, cannot install'}</small>${x.notes?`<details><summary>Release notes</summary><pre class="notes">${esc(x.notes)}</pre></details>`:''}</div><button ${i===0?'class="primary"':''} data-action="comp-install" data-id="${id}" data-tag="${esc(x.tag)}" ${prog||!x.asset.sha256||inst?.gameRunning?'disabled':''}>${c?.installed?'Install this version':'Install'}</button></div>`).join(''):`<p class="report-help">${r.pinned?`The pinned release ${esc(r.pinned)} on github.com/${esc(r.repo)} has no Standalone ZIP.`:`No Windows archive for GoTVR was found in the latest releases of github.com/${esc(r.repo)}.`}</p>`;
-    return `<section class="update-card companion"><span class="badge">${esc(companionState(id))}</span><h2>${m.name}</h2><p>${m.what}</p>${m.pinWhy?`<p class="report-help">${esc(m.pinWhy)}</p>`:''}${facts?`<p class="report-help">${esc(facts)}</p>`:''}
-      <div class="update-actions"><button data-action="comp-check" data-id="${id}" ${relBusy[id]?'disabled':''}>${relBusy[id]?'Asking GitHub…':m.pin?`Get ${m.pin} from GitHub`:'Check GitHub releases'}</button><button data-action="comp-restore" data-id="${id}" ${prog?'disabled':''}>Restore previous files</button>${id==='cheeky'?`<button data-action="cheeky-patch" ${!c?.installed||c?.gotvrNativeBuild||prog||inst?.gameRunning?'disabled':''} ${c?.gotvrNativeBuild?'title="Already patched for GoT: the sharp region follows each eye in every rendering mode."':''}>${c?.gotvrNativeBuild?'Patched for GoT':c?.gotvrAfwBuild?'Update the patch for GoT':'Patch for GoT'}</button><button data-action="cheeky-setup">Run Cheeky OpenXR setup</button>`:''}<button data-action="ini-open" data-file="${m.ini}" ${c?.installed?'':'disabled'}>Edit its INI</button></div>
-      <div id="companion-progress-${id}">${prog?.package===id?progressHtml():''}</div>${list}</section>`;
+  const COMP = {
+    ofxr: {name:'OFXR Bridge', what:'Frame generation for native stereo.', ini:'ofxr'},
+    cheeky: {name:'Cheeky Foveated DLSS', what:'Higher detail in the center of each eye when using DLSS.', ini:'cheeky'}
+  };
+  const releaseErrors = {};
+
+  function companionState(id) {
+    const c = comps?.[id];
+    if (!c) return 'Checking installation';
+    if (c.installed) return c.version ? 'Installed · '+c.version : 'Installed';
+    if (id === 'ofxr' && c.manualRegistered)
+      return c.manualReady ? 'Manual install found' : 'Incomplete manual install';
+    return 'Not installed';
   }
-  async function compCheck(id){relBusy[id]=true;render();try{rel[id]=await N.call('companionReleases',{id});}catch(e){failModal('GitHub not reached',e);}relBusy[id]=false;render();}
+
+  function sameRelease(id, c, release) {
+    if (!c?.installed) return false;
+    if (id === 'cheeky') return c.installedTag === release.tag;
+    const version = String(c.version || '').replace(/^v/i,'');
+    return Boolean(version && ((release.build && version === release.build) ||
+      version === String(release.tag).replace(/^v/i,'')));
+  }
+
+  function versionRow(id, c, release) {
+    const current = sameRelease(id, c, release);
+    const reason = !release.asset.sha256 ? 'Checksum unavailable' : inst?.gameRunning ? 'Close the game to install' : '';
+    const label = current ? 'Installed' : reason || (c?.installed ? 'Switch to this version' : 'Install');
+    const roles = [release.approved && 'GoTVR approved', release.latest && 'Latest upstream'].filter(Boolean);
+    return `<div class="release-row${current?' release-installed':''}"><div>
+      <strong>${esc(release.title || release.tag)}</strong>
+      <small>${esc(roles.join(' · '))}${release.prerelease?' · Prerelease':''}</small>
+      <small>${esc(release.tag)} · ${kb(release.asset.size)}</small>
+      ${release.notes?`<details><summary>Release notes</summary><pre class="notes">${esc(release.notes)}</pre></details>`:''}
+      </div><button class="${current?'install-done':release.approved?'primary':''}" data-action="comp-install" data-id="${id}" data-tag="${esc(release.tag)}" ${current || prog || reason ? 'disabled' : ''}>${esc(label)}</button></div>`;
+  }
+
+  function companionCard(id) {
+    const c = comps?.[id], info = COMP[id], result = rel[id];
+    const installed = Boolean(c?.installed), running = Boolean(inst?.gameRunning), pending = Boolean(prog);
+    const rows = result?.releases.map(r => versionRow(id,c,r)).join('') || '';
+    const lookup = `<button data-action="comp-check" data-id="${id}" ${relBusy[id] || pending ? 'disabled':''}>${relBusy[id]?'Checking versions…':result?'Refresh versions':installed?'Choose another version':'Find download'}</button>`;
+    const patch = id === 'cheeky' && installed;
+    const listedCurrent = result?.releases.some(r => sameRelease(id,c,r));
+    return `<section class="update-card companion" id="companion-${id}" tabindex="-1" aria-labelledby="heading-${id}">
+      <div class="companion-heading"><h2 id="heading-${id}">${info.name}</h2><span class="status">${esc(companionState(id))}</span></div>
+      <p>${info.what}</p>
+      <div class="update-actions">${installed && !listedCurrent?'<button class="install-done" disabled>Installed</button>':''}
+        ${id==='ofxr' && c?.manualReady && !installed ? `<button class="primary" data-action="ofxr-manual" ${running||pending?'disabled':''}>Use my installed OFXR</button>` : ''}
+        ${!result || installed || result.warning || releaseErrors[id] ? lookup : ''}
+        ${patch ? (c.currentPatch ? '<span class="companion-patch-state">GoTVR patch applied</span>' : `<button data-action="cheeky-patch" ${running||pending?'disabled':''}>Apply GoTVR patch</button>`) : ''}
+      </div>
+      ${result?.warning ? `<p class="note">${esc(result.warning)}</p>` : ''}
+      ${releaseErrors[id] ? `<p role="status" class="note">Couldn’t check versions. ${esc(releaseErrors[id])}</p>` : ''}
+      <div id="companion-progress-${id}" role="status">${prog?.package===id?progressHtml():''}</div>
+      ${rows}
+      ${c?.manualRegistered && !c.manualReady && !installed && c.manualReason ? `<p class="report-help">${esc(c.manualReason)}</p>` : ''}
+      ${id==='cheeky'&&!installed?'<p class="report-help">The download includes the compatible v0.6.3 runtime. The launcher applies the GoTVR patch during installation.</p>':''}
+      ${installed ? `<details class="companion-tools"><summary>Setup and files</summary><div class="update-actions">
+        ${id==='cheeky'?'<button data-action="cheeky-setup">Set up the Cheeky OpenXR layer</button>':''}
+        <button data-action="ini-open" data-file="${info.ini}">Edit settings file</button>
+        <button data-action="comp-restore" data-id="${id}" ${pending||running?'disabled':''}>Restore previous files</button></div></details>` : ''}
+      </section>`;
+  }
+
+  async function compCheck(id) {
+    if (!COMP[id] || relBusy[id]) return;
+    relBusy[id] = true;
+    delete releaseErrors[id];
+    render();
+    try { rel[id] = await N.call('companionReleases',{id}); }
+    catch (e) { releaseErrors[id] = e?.message || String(e); }
+    finally { relBusy[id] = false; render(); }
+  }
+
+  function companionLink(id, label, controlId) {
+    return `<button type="button" ${controlId?`id="f-${controlId}"`:''} class="companion-link" aria-label="${esc(label)}" data-action="companions" data-id="${id}">${esc(label)} <span aria-hidden="true">→</span></button>`;
+  }
+
+  async function refreshCompanionSettings() {
+    const edits = Object.fromEntries(Object.entries(draft).filter(([k,v]) => !same(saved[k],v)));
+    comps = await N.call('companions');
+    iniList = null;
+    await loadSettingsFiles();
+    Object.assign(draft, edits);
+  }
+
   async function compInstall(id,tag,confirmed){
     const r=rel[id]?.releases.find(x=>x.tag===tag),c=comps?.[id];if(!r)return;
-    if(!confirmed){
-      const warn=id==='cheeky'&&c?.gotvrAfwBuild?'<p class="note">Your installed Cheeky runtime is the GoTVR build. It lets GoTVR tell Cheeky each eye\'s projection, in AFW and in native stereo; the GitHub release does not include it. GoTVR keeps working without it, but Cheeky\'s sharp region then sits on the image centre instead of where each eye looks straight ahead. <b>Restore previous files</b> puts the current build back.</p>':'';
-      const where=id==='ofxr'?'The runtime DLLs from the release\'s ofxr folder go into GoTVR\\OFXR, and GoTVR\'s private layer manifest is updated to this version. ofxr_bridge.ini and the profiles are kept. Nothing is registered system-wide and the OFXR tray is not installed.':'The CheekyFoveatedDLSS folder in the game folder is updated. CheekyFoveatedDLSS.ini and its Vulkan folder are kept. An existing Cheeky loader (dxgi.dll) is updated; no loader is added and another mod\'s loader is never touched.';
-      modal(`Install ${esc(r.title||tag)}?`,`<dl class="facts"><dt>Source</dt><dd>github.com/${esc(rel[id].repo)} · ${esc(tag)}</dd><dt>File</dt><dd>${esc(r.asset.name)} · ${kb(r.asset.size)}</dd><dt>SHA-256</dt><dd>${esc(r.asset.sha256)}</dd></dl><p>${where}</p><p>The download must match GitHub's published SHA-256. Every file it replaces is copied to GoTVR\\backups first. Your gotvr.ini is not changed. OFXR v994 has passed the native-stereo integration check for this build. Cheeky stays pinned to 0.6.3. Other OFXR versions remain available; headset results can differ.</p>${warn}`,'Download and install',()=>compInstall(id,tag,true));
+    if (sameRelease(id,c,r) || prog || inst?.gameRunning || !r.asset.sha256) return;
+    if (!confirmed) {
+      const text = id === 'cheeky'
+        ? 'The launcher installs v0.6.3 and applies the GoTVR patch. Your foveation settings are kept.'
+        : 'The launcher installs the bridge for GoTVR. Your OFXR profiles and settings are kept.';
+      const button = c?.installed ? 'Switch version' : 'Download and install';
+      modal(button+' '+esc(COMP[id].name)+'?',`<p><b>${esc(r.title||tag)}</b> · ${kb(r.asset.size)}</p>
+        <p>${text}</p><details><summary>Download details</summary><p>${esc(rel[id].repo)}<br>${esc(r.asset.name)}</p>
+        <p class="path">SHA-256 ${esc(r.asset.sha256)}</p></details>`,button,()=>compInstall(id,tag,true));
       return;
     }
     prog={package:id,phase:'download',got:0,total:r.asset.size};render();
     try{
       const res=await N.call('installCompanion',{id,tag,confirmReplaceGotvrBuild:!!c?.gotvrAfwBuild});
-      prog=null;comps=await N.call('companions');iniList=null;await loadSettingsFiles();render();
-      modal(`${esc(r.title||tag)} installed`,`<dl class="facts"><dt>Written</dt><dd>${res.written.length} file${res.written.length===1?'':'s'}</dd><dt>Already identical</dt><dd>${res.unchanged.length}</dd>${res.backupDir?`<dt>Backups</dt><dd>${esc(res.backupDir)}</dd>`:''}</dl>${res.notes.length?`<ul class="plain">${res.notes.map(n=>`<li>${esc(n)}</li>`).join('')}</ul>`:''}${res.cheekySetupReady?'<p>Cheeky needs its OpenXR layer for stereo alignment. Use <b>Run Cheeky OpenXR setup</b> on its card (Windows asks for permission).</p>':''}`);
+      prog=null;await refreshCompanionSettings();render();
+      const needsPatch=id==='cheeky' && !comps?.cheeky?.currentPatch;
+      const message=needsPatch?'Cheeky was installed. Its GoTVR patch still needs attention.':
+        id==='cheeky'?'Cheeky is installed with the GoTVR patch.':'OFXR is ready. Select a frame-generation mode on Play.';
+      const details=(res.notes||[]).filter(Boolean).map(n=>`<li>${esc(n)}</li>`).join('');
+      modal(needsPatch?'Cheeky patch needs attention':esc(COMP[id].name)+' installed',
+        `<p>${message}</p>${details?`<details><summary>Installation details</summary><ul class="plain">${details}</ul></details>`:''}`,
+        needsPatch?'Apply GoTVR patch':res.cheekySetupReady?'Set up OpenXR':'Return to Play',
+        needsPatch?cheekyPatch:res.cheekySetupReady?cheekySetup:()=>{location.hash='play';});
     }catch(e){prog=null;render();failModal('Not installed',e);}
   }
   function compRestore(id){modal('Restore previous files?',`<p>Puts back the ${esc(COMP[id].name)} files from the most recent launcher backup in GoTVR\\backups. The files being replaced are backed up again first. Settings files are not touched.</p>`,'Restore',async()=>{try{const r=await N.call('restoreCompanion',{id});comps=await N.call('companions');render();modal('Restored',`<p>${r.written.length} file${r.written.length===1?'':'s'} restored from</p><p class="path">${esc(r.restoredFrom)}</p>`);}catch(e){failModal('Not restored',e);}});}
   // Patches the installed Cheeky v0.6.3 (or an older GoTVR build of it) with GoTVR's extension for AFW and native stereo.
   function cheekyPatch(){modal('Patch Cheeky for GoT?','<p>Patches the installed Cheeky Foveated DLSS v0.6.3 with GoTVR\'s extension, so Cheeky\'s sharp region sits where each eye looks straight ahead - in AFW and in native stereo. An older GoTVR build of it (AFW only) is updated the same way. Files it replaces are copied to GoTVR\\backups first; <b>Restore previous files</b> puts them back.</p>','Patch Cheeky',async()=>{try{const r=await N.call('patchCheeky');if(r?.state)comps={...comps,cheeky:r.state};render();notify('Cheeky patched for GoT.');}catch(e){failModal('Cheeky not patched',e);}});}
-  function cheekySetup(){modal('Run Cheeky OpenXR setup?','<p>Runs CheekyOpenXRSetup.exe from the Cheeky release this launcher downloaded and verified. It installs Cheeky\'s shared OpenXR layer for all OpenXR games, which Cheeky needs for stereo alignment and eye calibration. Windows will ask for permission.</p>','Run setup',async()=>{try{await N.call('runCheekySetup');notify('Cheeky\'s OpenXR setup was started.');}catch(e){failModal('Setup not started',e);}});}
+  function cheekySetup(){
+    modal('Set up the Cheeky OpenXR layer?','<p>The launcher verifies the official v0.6.3 installer and downloads it if needed. Windows may ask for permission to register the shared VR layer.</p>','Run setup',async()=>{
+      try{await withBusy('Preparing Cheeky OpenXR setup...',()=>N.call('runCheekySetup'));notify('Cheeky OpenXR setup started.');}
+      catch(e){failModal('Setup could not start',e);}
+    });
+  }
 
   // ---------------------------------------------------------------- every INI file, every key
   const CAL=/^(grip_base_|fp_hand_|cbt_rec_)/i;
@@ -331,13 +536,14 @@
       render();notify(`Saved ${ch.length} value${ch.length>1?'s':''}. The previous file was kept as a backup beside it.`);
     }catch(e){if(e.code==='changed')modal('File changed',`<p>${esc(e.message)}</p><p>Reloading discards the unsaved values for this file.</p>`,'Reload the file',async()=>{await loadIni(iniId);render();});else failModal('Not saved',e);}
   }
-  async function save(){
+  async function save(reconcileNative=false){
     if(!fileOk('gotvr')){modal('No settings file','<p>GoTVR\\gotvr.ini was not found, so there is nothing to save into. It is created when GoTVR is installed.</p>');return false;}
     if(draft.vr_runtime==='custom'&&!String(draft.xr_runtime_json||'').trim()){modal('Choose a runtime manifest','<p>Custom runtime needs a JSON manifest path. Add it under Settings → System, or choose System default.</p>');return false;}
-    const bad=patchList().find(p=>/[^\x20-\x7e]/.test(p.value)||/^\s|\s$/.test(p.value));
+    const edits=patchList(reconcileNative);
+    const bad=edits.find(p=>/[^\x20-\x7e]/.test(p.value)||/^\s|\s$/.test(p.value));
     if(bad){modal('Value not accepted',`<p>${esc(bad.key)}: values must be plain text without spaces at the start or end.</p>`);return false;}
-    for(const p of patchList()){const d=def(p.id);if(d?.type==='number'&&(isNaN(+p.value)||(d.min!==undefined&&+p.value<d.min)||(d.max!==undefined&&+p.value>d.max))){modal('Value out of range',`<p>${esc(d.label)} must be a number from ${d.min} to ${d.max}.</p>`);return false;}}
-    const byFile={};for(const p of patchList())(byFile[p.file]??=[]).push({section:p.section,key:p.key,value:p.value});
+    for(const p of edits){const d=def(p.id);if((d?.type==='number'||d?.type==='range')&&(isNaN(+p.value)||(d.min!==undefined&&+p.value<d.min)||(d.max!==undefined&&+p.value>d.max))){modal('Value out of range',`<p>${esc(d.label)} must be a number from ${d.min} to ${d.max}.</p>`);return false;}}
+    const byFile={};for(const p of edits)(byFile[p.file]??=[]).push({section:p.section,key:p.key,value:p.value});
     const blocked=Object.keys(byFile).find(f=>rawChanges(f).length);
     if(blocked){modal('Unsaved edits in All INI files',`<p>${esc(FILE_LABEL[blocked])} also has unsaved edits under Settings → All INI files. Save or discard those first.</p>`);return false;}
     const done=[];
@@ -345,7 +551,8 @@
       // A saved DLSS/FSR choice also updates its native startup values. Save
       // ordinary game graphics first so their revision is not made stale by it.
       await withBusy('Saving…',async()=>{for(const f of Object.keys(byFile).sort((a,b)=>a==='game'?-1:b==='game'?1:0)){
-        await N.call('saveIni',{id:f,changes:byFile[f],revision:iniData[f].revision});done.push(f);
+        const r=await N.call('saveIni',{id:f,changes:byFile[f],revision:iniData[f].revision,graphicsRevision:iniData.game?.revision});
+        if(r?.file)iniData[f]=r.file;done.push(f);
       }await loadSettingsFiles();});render();
       const n=Object.values(byFile).reduce((a,c)=>a+c.length,0);
       notify(`Saved ${n} value${n>1?'s':''} to ${done.map(f=>FILE_LABEL[f]).join(', ')}. ${done.includes('game')?'The previous game graphics values were backed up in %LOCALAPPDATA%\\GoTVR\\Launcher\\backups. ':''}${done.some(f=>f!=='game')?'Each previous INI was kept as a backup beside it.':''}`);
@@ -371,10 +578,14 @@
   function sswWarning(then){modal('Turn off SSW / ASW / Motion Smoothing',SSW_BODY,then?'They are off · launch':'',()=>{sswAcked=true;then?.();});}
   async function launch(){
     if(afwOn()&&!sswAcked){sswWarning(launch);return;}
+    // An early Play click can coincide with wireless discovery. Let the bounded
+    // query release its runtime instance before GoTVRHost takes ownership.
+    launchingUntil=Date.now()+30000;
+    if(probePending)await probePending;
     syncHandSet();   // the hand values of the headset in use (a detected headset can differ from last time)
-    if(dirty()&&!(await save()))return;
+    if(patchList(true).length&&!(await save(true)))return;
     try{const sv=(draft.vr_runtime||'')==='steamvr';const r=await withBusy(sv?'Starting SteamVR if it is not running, then asking Steam…':'Asking Steam…',()=>N.call('launch'));
-      notify((r&&r.steamvr==='started'?'SteamVR was started first. ':r&&r.steamvr==='timeout'?'SteamVR was asked to start but was not seen running yet. ':r&&r.steamvr==='failed'?'SteamVR could not be started from here. ':'')+'Launch requested through Steam. GoTVR starts with the game.');}
+      notify((r&&r.steamvr==='requested'?'SteamVR was asked to start. ':r&&r.steamvr==='failed'?'SteamVR could not be started from here. ':'')+'Launch requested through Steam. GoTVR starts with the game.');}
     catch(e){failModal('Could not launch',e);}
   }
 
@@ -442,7 +653,7 @@
     if(p&&!p.complete)reasons.push('This launcher package has no mod files (payload folder), so it cannot install.');
     if(i&&!i.ini?.present&&p&&!p.ownerDefaults)reasons.push('The owner settings profile is missing from this package.');
     const canInstall=!reasons.length&&!busy;
-    return header('BEGIN THE JOURNEY','Where does your Tsushima lie?','Choose the folder where Ghost of Tsushima DIRECTOR’S CUT is installed. GoTVR places its files beside the game.')+`<div class="page-body"><div class="report-layout"><section>${status}
+    return header('','Choose your game folder','The folder where Ghost of Tsushima DIRECTOR’S CUT is installed. GoTVR puts its files beside the game.')+`<div class="page-body"><div class="report-layout"><section>${status}
       <div class="setup-actions">${i&&!i.modInstalled?`<button class="primary" data-action="install" ${canInstall?'':'disabled'}>${busy?esc(busy):'Install GoTVR here'} <span aria-hidden="true">↗</span></button>`:''}${i?.modInstalled&&modBehind()?`<button class="primary" data-action="install" ${canInstall?'':'disabled'}>${busy?esc(busy):'Install this launcher’s mod'} <span aria-hidden="true">↗</span></button>`:''}${i?.modInstalled?`<button ${modBehind()?'':'class="primary"'} data-action="continue">Continue to Play ↗</button>`:''}<button ${i?'':'class="primary"'} data-action="pick" ${busy||bootError?'disabled':''}>${i?'Choose a different folder…':'Choose game folder…'}</button></div>
       ${testBuild()?`<p class="report-help">A test build of the mod is in this game folder. It reads <span class="path">${esc(profileDir())}</span>, and this launcher saves there. Installing this launcher's files replaces it with the release build, which reads <span class="path">GoTVR</span> (its own gotvr.ini and OFXR profile); the files replaced go to ${esc(profileDir())}\\backups.</p>`:modBehind()?'<p class="report-help">The mod files in this game folder are not the ones in this launcher. Installing replaces them (the old ones go to GoTVR\\backups) and keeps your settings.</p>':''}
       ${reasons.length&&i&&(!i.modInstalled||modBehind())?`<p class="report-help">${reasons.map(esc).join(' ')}</p>`:''}
@@ -450,8 +661,8 @@
       <section class="report-files"><div class="section-heading"><h3>${i?.modInstalled?'Reinstall would place':'What will be installed'}</h3><span class="badge">${p?.complete?'FROM THIS LAUNCHER':'NO MOD FILES IN PACKAGE'}</span></div>${files||'<div class="report-file"><span>Mod files<small>None packaged with this launcher</small></span><span class="file-state">Missing</span></div>'}
       <div class="report-file"><span>Your settings<small>GoTVR\\gotvr.ini · settings, grips and calibration</small></span><span class="file-state">${iniState}</span></div></section>
 </section>
-      <aside><section class="paper-panel report-paper"><div class="eyebrow" style="color:#8b3427">BEFORE YOU BEGIN</div><h3>Close the game.<br>Keep a way back.</h3><p>Any file the installer replaces is copied to GoTVR\\backups first. An existing gotvr.ini is never overwritten.</p></section>
-      <section class="report-guide"><h3>Three steps</h3><ol><li>Choose the folder that contains GhostOfTsushima.exe.</li><li>Install GoTVR.</li><li>Enter Tsushima from the Play page.</li></ol><p>Steam usually keeps it in steamapps\\common\\Ghost of Tsushima DIRECTOR’S CUT.</p></section></aside></div></div>`;
+      <aside><section class="paper-panel report-paper"><div class="eyebrow" style="color:#8b3427">BEFORE INSTALLING</div><h3>Close the game.<br>Keep a way back.</h3><p>Any file the installer replaces is copied to GoTVR\\backups first. An existing gotvr.ini is never overwritten.</p></section>
+      <section class="report-guide"><h3>Three steps</h3><ol><li>Choose the folder that contains GhostOfTsushima.exe.</li><li>Install GoTVR.</li><li>Start the game from the Play page.</li></ol><p>Steam usually keeps it in steamapps\\common\\Ghost of Tsushima DIRECTOR’S CUT.</p></section></aside></div></div>`;
   }
   async function pick(){
     try{
@@ -484,25 +695,46 @@
   }
   function headsetItems(){return [['auto',`Auto-detect · ${det?HS[det.id].name:'nothing detected yet'}`],...HS_ORDER.map(k=>[k,HS[k].name])];}
   function headsetField(help){return field('headset','Headset',headsetItems(),headsetChoice(),help);}
-  function play(){const flat=draft.play_mode==='flat',d=draft;return `
-    <section class="hero" aria-label="Tsushima at dusk"><div class="hero-copy"><div class="eyebrow">A NEW WAY TO WALK THE ISLAND</div><h1><span>GHOST OF</span>TSUSHIMA</h1><p class="subhead">Step beyond the screen.</p><p class="description">The wind in the grass. Steel in your hands.<br>Tsushima, from where you stand.</p><button class="primary play-button" data-action="launch" ${busy||inst?.gameRunning?'disabled':''}>${busy?esc(busy):inst?.gameRunning?'Game is running':dirty()?'Save & play':flat?'Play on flat screen':'Enter Tsushima'} <span>↗</span></button><span class="play-caption">${flat?'Flat screen':'Virtual reality'} &nbsp; / &nbsp; ${flat?'Original game controls':esc(saved.mode==='custom'&&d.mode==='custom'?'Custom rendering':modes[d.mode].label)}${headset()&&!flat?' &nbsp; / &nbsp; '+esc(headset().name):''}</span></div><div class="hero-tag">WIND • STEEL • STILLNESS</div></section>
-    <div class="body-content"><div class="section-heading"><div><h2>Prepare for the journey</h2><p>Your essentials, before you step inside.</p></div><button class="link-button" data-action="settings">All settings ↗</button></div>
-    <div class="setup-grid"><div class="field"><label>Play experience</label><div class="segmented" role="group" aria-label="Play experience"><button data-experience="vr" aria-pressed="${!flat}">Virtual reality</button><button data-experience="flat" aria-pressed="${flat}">Flat screen</button></div><small>${flat?'VR choices are kept for your next VR session.':'Motion controls and headset tracking.'}</small></div>
+  function play(){
+    const d=draft, experience=String(d.play_mode||'vr').toLowerCase();
+    const flat=experience==='flat', third=experience==='vr_third';
+    return `
+    <section class="hero" aria-label="Castle Shimura. Ghost of Tsushima concept art by Ian Jun Wei Chiew."><div class="hero-copy"><div class="eyebrow">VR MOD · DIRECTOR’S CUT</div><h1><span>GHOST OF</span>TSUSHIMA</h1><p class="subhead">${flat?'Play on your monitor.':third?'Third person, in VR.':'First person, in VR.'}</p><button class="primary play-button" data-action="launch" ${busy||inst?.gameRunning?'disabled':''}>${busy?esc(busy):inst?.gameRunning?'Game is running':dirty()?'Save & play':flat?'Play on flat screen':'Play in VR'} <span>↗</span></button><span class="play-caption">${flat?'Flat':third?'Virtual Reality (Third Person)':'Virtual Reality'} &nbsp; / &nbsp; ${flat?'Original game controls':esc(saved.mode==='custom'&&d.mode==='custom'?'Custom rendering':modes[d.mode].label)}${headset()&&!flat?' &nbsp; / &nbsp; '+esc(headset().name):''}</span></div></section>
+    <div class="body-content"><div class="section-heading"><div><h2>Quick settings</h2></div><button class="link-button" data-action="settings">All settings ↗</button></div>
+    <div class="setup-grid"><div class="field play-mode"><label>Play mode</label>
+      <div class="segmented" role="group" aria-label="Play mode">
+        <button data-experience="vr" aria-pressed="${!flat&&!third}">Virtual Reality</button>
+        <button data-experience="vr_third" aria-pressed="${third}">Virtual Reality (Third Person)</button>
+        <button data-experience="flat" aria-pressed="${flat}">Flat</button>
+      </div>
+      <small>${flat?'VR choices are kept for your next VR session.':third?'Start behind Jin. Use your VR controllers or a gamepad.':'Motion controls and headset tracking.'}</small>
+    </div>
     ${field('mode','VR rendering',modeItems(),d.mode,d.mode==='afw'?'Experimental · visual artifacts may occur.':d.mode==='custom'?'Your INI uses a combination outside these presets. It is kept unless you pick one.':'How the two eye images are drawn.',flat)}
     ${headsetField(det&&headsetChoice()==='auto'?esc(det.evidence):'Controls and resolution steps follow it.')}
     <div class="field"><label for="f-render_size">Resolution · per eye</label>${input(def('render_size'),flat)}<small>${headset()?.panel?`Steps of the ${esc(headset().name)} panel (${headset().panel.join(' × ')} per eye).`:'Choose your headset for its own steps.'}</small></div>
-    ${field('quick_dlss','Upscaling',[['off','Off · use TAA'],...def('dlss_quality').options.map(([v,l])=>['dlss:'+v,'DLSS · '+l]),...def('fsr_quality').options.map(([v,l])=>['fsr:'+v,'FSR · '+l])],d.vr_aa==='FSR'?'fsr:'+(d.fsr_quality||'quality'):d.vr_aa==='TAA'?'off':'dlss:'+d.dlss_quality,'DLSS needs an NVIDIA RTX card; FSR runs on every card.',flat)}
+    ${field('quick_dlss','Upscaling',[['off','Off · use TAA'],...def('dlss_quality').options.map(([v,l])=>['dlss:'+v,'DLSS · '+l]),...def('fsr_quality').options.map(([v,l])=>['fsr:'+v,'FSR · '+l])],d.vr_aa==='FSR'?'fsr:'+(d.fsr_quality||'quality'):d.vr_aa==='TAA'?'off':'dlss:'+d.dlss_quality,desktopUpscalingNote()||'DLSS needs an NVIDIA RTX card; FSR runs on every card.',flat)}
     <div class="field"><label for="f-vr_runtime">OpenXR runtime</label>${input(def('vr_runtime'),flat)}<small>For this game only.</small></div>
     </div>
     ${d.vr_runtime==='custom'&&!flat?'<p class="note">Custom runtime selected. Add its manifest under <a class="inline-link" href="#settings" data-system>Settings → System</a>.</p>':''}
     <details class="addons"><summary>Frame generation and foveated DLSS <small>OFXR &amp; CheekyDLSS · optional</small></summary><div class="addon-grid">
-    <section class="addon-card"><h3>OFXR <span class="status">${esc(companionState('ofxr'))}</span></h3><p>Generated frames in the VR host. Native same-frame stereo only.${!ofxrOn()&&comps?` Not installed: your INI value <b>vr_frame_generation=${esc(d.vr_frame_generation)}</b> is kept.`:''}</p><label class="eyebrow" for="f-vr_frame_generation">FRAME GENERATION</label>${input(def('vr_frame_generation'),flat)}<label class="eyebrow" for="f-ofxr_multiplier">MULTIPLIER</label>${input(def('ofxr_multiplier'),flat)}${ofxrOn()&&d.mode!=='native'&&!flat?'<small>Choose Native stereo to use frame generation.</small>':''}<button data-action="companions">${ofxrOn()?'Updates and files':'Install from GitHub'}</button></section>
-    <section class="addon-card"><h3>CheekyDLSS <span class="status">${esc(companionState('cheeky'))}</span></h3><p>Full DLSS where you look, lighter at the edges. GoTVR keeps Cheeky's own frame generator off.${!cheekyOn()&&comps?` Not installed: your INI value <b>foveated_dlss=${esc(d.foveated_dlss)}</b> is kept.`:''}</p><label class="checkline">${input(def('foveated_dlss'),flat)} Enable foveated DLSS</label><button data-action="settings-picture">Fovea size and more</button> <button data-action="companions">${cheekyOn()?'Updates and files':'Install from GitHub'}</button></section></div></details>
+    <section class="addon-card"><h3>OFXR <span class="status">${esc(companionState('ofxr'))}</span></h3>
+      <p>Frame generation for native stereo.</p><label class="eyebrow" for="f-vr_frame_generation">Frame generation</label>
+      ${comps&&!ofxrOn()?companionLink('ofxr',comps.ofxr?.manualReady?'Set up detected OFXR':'Get OFXR Bridge','vr_frame_generation'):
+        input(def('vr_frame_generation'),flat||!comps)}
+      ${ofxrOn()?`<label class="eyebrow" for="f-ofxr_multiplier">Multiplier</label>${input(def('ofxr_multiplier'),flat)}
+        ${d.mode!=='native'&&!flat?'<small>Choose Native stereo to use frame generation.</small>':''}
+        ${companionLink('ofxr','Manage OFXR')}`:''}</section>
+    <section class="addon-card"><h3>CheekyDLSS <span class="status">${esc(companionState('cheeky'))}</span></h3>
+      <p>Foveated rendering for DLSS.</p>
+      ${comps&&!cheekyOn()?companionLink('cheeky','Get Cheeky Foveated DLSS','foveated_dlss'):
+        `<label class="checkline">${input(def('foveated_dlss'),flat||!comps)} Enable foveated DLSS</label>`}
+      ${cheekyOn()?`<button data-action="settings-picture">Fovea size and more</button> ${companionLink('cheeky','Manage CheekyDLSS')}`:''}</section></div></details>
     ${statusStrip()}${dirty()?savebar():''}</div>`;}
   function settingRow(s){
     const lock=lockOf(s),warn=s.warn?s.warn(ctx()):'',missing=s.composite?!ofxrTargets().length:(s.file&&!fileOk(s.file));
     const where=s.composite?'triple_frame_gen · OFXR settings':`${s.key} · ${FILE_LABEL[s.file]}${s.file!=='gotvr'?' ['+s.section+']':''}`;
     const notes=[];
+    if(s.id==='vr_aa'&&desktopUpscalingNote())notes.push(desktopUpscalingNote());
     if(s.pending)notes.push('saved for a coming build: the mod does not read it yet');
     if(s.calibration)notes.push('your calibration · change with care');
     if(inherited.has(s.id)&&!s.pending&&s.file==='game')notes.push('not in your game settings yet');
@@ -530,7 +762,7 @@
     const dups=Object.entries(iniData).flatMap(([f,d])=>(d?.entries||[]).filter(e=>e.count>1).map(e=>`${e.key} (${FILE_LABEL[f]||f})`));
     const dup=dups.length?`<p class="note">These are listed more than once in their file and cannot be saved here until the extra lines are removed: ${dups.slice(0,8).map(esc).join(', ')}${dups.length>8?'…':''}.</p>`:'';
     const src=g?.exists?`<p class="note">Showing your live settings from gotvr.ini, Cheeky's and OFXR's settings files. Saving changes only the values you edit; everything else in each file stays exactly as it is.</p>`:'<p class="note">No gotvr.ini was found, so these are the owner profile values. Install GoTVR to create the file.</p>';
-    return header('MAKE IT YOUR OWN','Your way through Tsushima.','Player settings, with room to breathe. Search by name or INI key; every key of every settings file is under All INI files.')+`<div class="page-body">${src}${dup}<div class="toolbar"><input class="search" id="search" aria-label="Search settings" placeholder="${category===RAW?'Search keys, values and comments…':'Search settings or INI keys…'}" value="${esc(query)}"><span class="badge">NEXT-LAUNCH SETTINGS</span></div><div class="tabs" aria-label="Setting categories">${[...window.GOTVR_CATEGORIES,RAW].map(c=>`<button data-category="${c}" aria-pressed="${c===category&&(!query||c===RAW)}">${c}</button>`).join('')}</div><div id="setting-rows">${settingRows()}</div>${category===RAW?'':savebar()}</div>`;}
+    return header('','Settings','Search by name or INI key. Every key of every settings file is under All INI files.')+`<div class="page-body">${src}${dup}<div class="toolbar"><input class="search" id="search" aria-label="Search settings" placeholder="${category===RAW?'Search keys, values and comments…':'Search settings or INI keys…'}" value="${esc(query)}"><span class="badge">NEXT-LAUNCH SETTINGS</span></div><div class="tabs" aria-label="Setting categories">${[...window.GOTVR_CATEGORIES,RAW].map(c=>`<button data-category="${c}" aria-pressed="${c===category&&(!query||c===RAW)}">${c}</button>`).join('')}</div><div id="setting-rows">${settingRows()}</div>${category===RAW?'':savebar()}</div>`;}
 
   // ---------------------------------------------------------------- controls
   const DIAGRAM_JOBS={LX:'Heal · item wheel',LY:'Chain assassinate',LM:'Pause menu',RA:'Jump',RB:'Dodge',LT:'Focus · standoff',RT:'Interact · heavy attack',LG:'Grab (bow, sheath)',RG:'Grab (katana, arrows)',LS:'Move · click: sprint',RS:'Turn · click: crouch'};
@@ -548,16 +780,28 @@
   function controls(){
     const h=headset(),sc=scheme(),hostOld=sc.needsNewHost&&inst?.installation&&!inst.installation.hostFrameLayout;
     const jobs=Object.entries(window.GOTVR_BUTTON_JOBS).map(([k,j])=>`<div class="control-row"><p><kbd>${esc(sc.labels[k])}</kbd></p><p>${esc(j)}</p></div>`).join('')+`<div class="control-row"><p><kbd>${esc(sc.labels.LSC)}</kbd> + <kbd>${esc(sc.labels.RSC)}</kbd></p><p>Ghost Stance (when the meter is full)</p></div>`;
+    const beyond=headsetId()==='beyond2';
+    const selector=beyond?field('beyondControllers','Paired SteamVR controllers',[['auto','Automatic (last Beyond session)'],['index','Valve Index controllers'],['vive','HTC Vive wands']],pref('beyondControllers','auto')):'';
     const sections=window.GOTVR_CONTROLS.map(sec=>`<details class="addons guide" ${sec.id==='basics'?'open':''}><summary>${esc(sec.title)} <small>${sec.items.length} ${sec.items.length===1?'move':'moves'}</small></summary>${sec.intro?`<p class="guide-intro">${esc(sec.intro)}</p>`:''}${sec.items.map(([t,d])=>{const st=/^Pause menu by button hold/.test(t)?` <span class="badge">${(draft.menu_gesture||'0')==='1'?'ON IN YOUR INI':'OFF'}</span>`:'';return `<div class="control-row guide-row"><p><b>${esc(t)}</b>${st}</p><p>${fill(d,sc)}</p></div>`;}).join('')}</details>`).join('');
-    return header('LEARN THE WAY','Let instinct become movement.','Every control in GoTVR, shown with the buttons of your own headset.')+`<div class="page-body"><div class="toolbar">${headsetField('')}<span class="badge">${esc(sc.name.toUpperCase())}</span>${headsetChoice()==='auto'&&det?`<span class="badge" title="${esc(det.evidence)}">DETECTED</span>`:''}</div>
+    return header('','Controls','Every control, shown with the buttons of your headset.')+`<div class="page-body"><div class="toolbar">${headsetField('')}${selector}<span class="badge">${esc(sc.name.toUpperCase())}</span>${headsetChoice()==='auto'&&det?`<span class="badge" title="${esc(det.evidence)}">DETECTED</span>`:''}</div>
       ${h?'':'<p class="note">No headset detected yet. Showing the Meta Touch layout; choose your headset above.</p>'}
       <p class="note">${esc(sc.note)}</p>${hostOld?'<p class="note warn">Your installed GoTVRHost predates this layout. Until the next mod build is installed, SteamVR\'s own mapping applies: the Index trackpad press does not open the menu yet, and the Steam Frame controller works through SteamVR\'s Touch emulation.</p>':''}
-      <div class="controller-layout single"><div class="controller-art"><span class="eyebrow">${esc(h?h.name.toUpperCase():'META TOUCH')}</span>${controllerDiagram(sc)}</div></div>
+      ${beyond?'':`<div class="controller-layout single"><div class="controller-art"><span class="eyebrow">${esc(h?h.name.toUpperCase():'META TOUCH')}</span>${controllerDiagram(sc)}</div></div>`}
       <section class="paper-panel"><div class="eyebrow" style="color:#8b3427">EVERY BUTTON</div><h3>What each control does</h3><div class="jobs">${jobs}</div></section>
       ${sections}</div>`;
   }
-  function updates(){const i=inst?.installation;const f=x=>x?.present?`modified ${esc(x.modified)} · ${kb(x.size)}${x.sha256?' · sha256 '+esc(x.sha256.slice(0,12)):''}`:'not found';return header('KEEP YOUR JOURNEY MOVING','News from the island.','Review new releases, manage optional companions, and keep a way back.')+`<div class="page-body"><div class="updates-grid"><div class="companion-stack">${selfCard()}${companionCard('ofxr')}${companionCard('cheeky')}</div><aside class="support-grid"><section><h3>Your installation</h3><dl class="facts"><dt>Game folder</dt><dd>${esc(i?.dir||'not found')}</dd><dt>Mod (xinput1_4.dll)</dt><dd>${f(i?.dll)}</dd><dt>VR host</dt><dd>${f(i?.host)}</dd></dl><button data-action="details">Installation details</button> <button data-action="open-mod" ${installed()?'':'disabled'}>Open GoTVR folder</button></section><section><h3>A way back</h3><p>Every file the launcher replaces is kept in GoTVR\\backups, and every saved INI keeps a .bak beside it. Companions have <b>Restore previous files</b> on their cards.</p><button data-action="open-mod" ${installed()?'':'disabled'}>Open GoTVR folder</button></section></aside></div></div>`;}
-  function loading(){return header('THE ISLAND AWAITS','Finding your way…','Looking for Ghost of Tsushima and GoTVR on this PC.')+'<div class="page-body"><p class="busy-line">Checking your Steam libraries…</p></div>';}
+  function updates(){const i=inst?.installation;const f=x=>x?.present?`modified ${esc(x.modified)} · ${kb(x.size)}${x.sha256?' · sha256 '+esc(x.sha256.slice(0,12)):''}`:'not found';return header('','Updates','New releases, the optional add-ons (OFXR, CheekyDLSS), your installed files and uninstall.')+`<div class="page-body"><div class="updates-grid"><div class="companion-stack">${selfCard()}${companionCard('ofxr')}${companionCard('cheeky')}</div><aside class="support-grid"><section><h3>Your installation</h3><dl class="facts"><dt>Game folder</dt><dd>${esc(i?.dir||'not found')}</dd><dt>Mod (xinput1_4.dll)</dt><dd>${f(i?.dll)}</dd><dt>VR host</dt><dd>${f(i?.host)}</dd></dl><button data-action="details">Installation details</button> <button data-action="open-mod" ${installed()?'':'disabled'}>Open GoTVR folder</button></section>${uninstallCard()}<section><h3>A way back</h3><p>Every file the launcher replaces is kept in GoTVR\\backups, and every saved INI keeps a .bak beside it. Companions have <b>Restore previous files</b> on their cards.</p><button data-action="open-mod" ${installed()?'':'disabled'}>Open GoTVR folder</button></section></aside></div></div>`;}
+  function uninstallCard(){return `<section><h3>Uninstall GoTVR</h3><p>Remove the mod and this launcher. Keep your game, saves and other mods.</p><button data-action="uninstall" ${inst?.gameRunning?'disabled':''}>Uninstall mod &amp; launcher</button></section>`;}
+  async function reviewUninstall(){
+    try{
+      const plan=await withBusy('Preparing uninstall…',()=>N.call('previewUninstall'));
+      modal('Uninstall GoTVR and its launcher?',`<p>GoTVR will be removed from your game folder and this launcher will close and remove itself.</p><p>Your game, saves, other mods, VR runtimes and WebView2 stay installed. Your GoTVR settings, captures, logs and backups will be preserved here:</p><p class="note">${esc(plan.backupDir)}</p><details><summary>Files and folders to remove</summary><ul>${plan.paths.map(p=>`<li>${esc(p)}</li>`).join('')}</ul></details>`,'Uninstall GoTVR',async()=>{
+        try{await withBusy('Closing and uninstalling…',()=>N.call('uninstall',{revision:plan.revision}));}
+        catch(e){notify(e.message,true);}
+      });
+    }catch(e){notify(e.message,true);}
+  }
+  function loading(){return header('','Starting…','Looking for Ghost of Tsushima and GoTVR on this PC.')+'<div class="page-body"><p class="busy-line">Checking your Steam libraries…</p></div>';}
   function detailsModal(){
     const i=inst?.installation;
     if(!i){modal('Installation details','<p>No Ghost of Tsushima folder has been found or chosen yet.</p>','Choose game folder',()=>{location.hash='setup';});return;}
@@ -578,10 +822,18 @@
     $$('[data-key]').forEach(el=>{if($('#help-'+el.dataset.key))el.setAttribute('aria-describedby','help-'+el.dataset.key);});
   }
   function go(){
-    const next=location.hash.slice(1);
+    const [next,addon]=location.hash.slice(1).split('/');
     page=['play','settings','controls','updates','crash','setup'].includes(next)?next:'play';
     if(!booting&&!installed()&&['play','settings','updates'].includes(page))page='setup';
     clearTimeout(toastTimer);$('#toast').classList.remove('visible');render();
+    if(page==='updates' && Object.hasOwn(COMP,addon)){
+      const id=addon;
+      requestAnimationFrame(()=>{
+        const card=document.getElementById('companion-'+id);
+        if(card){card.focus({preventScroll:true});card.scrollIntoView({block:'start'});}
+      });
+      if(!rel[id] && !relBusy[id])compCheck(id);
+    }
     if(page==='crash')loadReport();   // fresh every time the page is opened: the logs change with every session
     syncSettings();
   }
@@ -605,6 +857,7 @@
   window.addEventListener('gotvr-crash',()=>{R.result=null;if(location.hash==='#crash'){go();}else location.hash='crash';});
   window.addEventListener('hashchange',go);
   function applyChange(key,value){
+    if(key==='beyondControllers'){setPref(key,value);syncHandSet();render();return;}
     if(key==='headset'){setPref('headset',value);const how=syncHandSet();render();const hn=(headset()||HS.quest3).name;
       const hand=how==='saved'?` Hand placement: your saved values for ${hn} are loaded.`:how==='start'?` Hand placement: starting values for ${hn} are set (from the Quest 3 calibration${(HAND_DELTA[(headset()||HS.quest3).scheme]||[]).some(x=>x)?', adjusted for these controllers':''}); adjust them in the headset with F1–F3 / Ctrl+F1–F3 and they are kept for this headset.`:'';
       if(value!=='auto'||hand)notify(`${hn}: controls and resolution steps follow it.${hand}${hand?' Saved when you press Play or Save.':''}`);return;}
@@ -616,14 +869,49 @@
     if(key==='mode'&&value==='afw')sswWarning();
   }
   const leavesDlss=(key,value)=>(key==='quick_dlss'&&!value.startsWith('dlss:'))||(key==='vr_aa'&&value!=='DLSS');   // Cheeky's foveated DLSS needs DLSS
+  const EVEN_PACING_BODY=`<p><b>Use this if frames feel uneven.</b></p><p>With it on, the game runs at your headset's refresh rate while it can keep up, and at exactly half that rate while it cannot, instead of an uneven rate in between.</p>
+    <p><b>Turn on your headset's motion smoothing with it</b> (SteamVR Motion Smoothing, Pimax Smart Smoothing, Virtual Desktop SSW, Meta ASW), so the half-rate moments are filled in.</p>
+    <p>Off by default. Not used with frame generation. Nothing is written until you save; it applies at the next launch.</p>`;
+  // Custom resolution per eye (owner, 29 Nov: "have it be a drop down in resolution per eye, and then when the user selects that, a pop-up opens to
+  // input width and height"). Nothing is written until Save.
+  function customSizeBox(note='',w0,h0){
+    const basis=headset()?.lens||headset()?.panel,side=Math.min(4096,Math.max(512,+draft.render_size||2304)),r16=x=>Math.round(x/16)*16;
+    const w=w0??(customSizeOk(draft.render_width)?+draft.render_width:basis?r16(side*basis[0]/Math.max(...basis)):side);
+    const h=h0??(customSizeOk(draft.render_height)?+draft.render_height:basis?r16(side*basis[1]/Math.max(...basis)):side);
+    modal('Custom resolution per eye',`<p>The width and height of each eye's image, in pixels. Each from 512 to 8192.</p>${note?`<p class="lock-note">${esc(note)}</p>`:''}
+      <p style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label>Width <span class="num"><input type="number" id="cs-w" min="512" max="8192" step="16" value="${esc(String(w))}" style="width:7em"></span></label><span aria-hidden="true">×</span><label>Height <span class="num"><input type="number" id="cs-h" min="512" max="8192" step="16" value="${esc(String(h))}" style="width:7em"></span></label></p>
+      <p class="note">Higher is sharper and costs more GPU time. Sizes above 4096 are untested. Adaptive resolution is not used with a custom size. To go back, choose any listed size. Nothing is written until you save; it applies at the next launch.</p>`,
+      'Use this size',()=>{
+        const nw=Math.round(+$('#cs-w').value),nh=Math.round(+$('#cs-h').value);
+        if(!customSizeOk(nw)||!customSizeOk(nh)){customSizeBox('Both must be numbers from 512 to 8192.',$('#cs-w').value,$('#cs-h').value);return;}
+        draft.render_width=String(nw);draft.render_height=String(nh);
+        if(!(+draft.render_size>=512))draft.render_size=String(Math.min(4096,Math.max(512,Math.round(Math.max(nw,nh)/32)*32)));   // the mod uses a custom size only with a headset size chosen
+        render();notify(`Custom resolution ${nw} × ${nh} per eye. Saved when you press Play or Save.`);
+      });
+  }
   function change(key,value){
     const disablesFG=((key==='mode'&&value!=='native')||(key==='play_mode'&&value==='flat'))&&draft.vr_frame_generation!=='0'&&ofxrOn();
     const disablesCheeky=leavesDlss(key,value)&&draft.foveated_dlss!=='0'&&cheekyOn();
+    if(key==='render_size'&&(value==='custom'||value==='custom-edit')){render();customSizeBox();return;}   // the list goes back to what is set; the box decides
+    if(key==='render_size'&&(+draft.render_width||+draft.render_height)){draft.render_width='0';draft.render_height='0';}   // a listed size: the custom one is off
+    if(key==='xr_even_pacing'&&value==='1'&&draft.xr_even_pacing!=='1'){applyChange(key,value);modal('Even pacing',EVEN_PACING_BODY);return;}
     if(disablesFG||disablesCheeky){render();modal('Review related setting change','<p>This selection also turns off '+(disablesFG?'OFXR frame generation (vr_frame_generation=0)':'Cheeky foveated DLSS (foveated_dlss=0)')+'. Nothing is written until you save. Apply both changes?</p>','Apply both changes',()=>applyChange(key,value));return;}
     applyChange(key,value);
   }
-  document.addEventListener('change',e=>{const el=e.target;if(el.dataset.key)change(el.dataset.key,el.type==='checkbox'?(el.checked?'1':'0'):el.value.trim());});
+  document.addEventListener('change',e=>{
+    const el=e.target;
+    if(!el.dataset.key)return;
+    const keepFocus=el.type==='range'&&document.activeElement===el;
+    change(el.dataset.key,el.type==='checkbox'?(el.checked?'1':'0'):el.value.trim());
+    if(keepFocus)document.getElementById(el.id)?.focus({preventScroll:true});
+  });
   document.addEventListener('input',e=>{
+    if(e.target.type==='range'&&e.target.dataset.key){
+      const setting=def(e.target.dataset.key);
+      const caption=String(Number((+e.target.value/(setting.displayDivisor||1)).toFixed(3)))+(setting.unit||'');
+      e.target.nextElementSibling.value=caption;
+      e.target.setAttribute('aria-valuetext',caption);
+    }
     const k=e.target.dataset?.iniKey;
     if(k!==undefined){(rawDraft[iniId]??={})[k]=e.target.value;const orig=iniData[iniId]?.entries.find(x=>rawKey(x)===k)?.value;e.target.closest('.ini-row')?.classList.toggle('changed',e.target.value!==orig);const sb=$('#ini-savebar');if(sb)sb.outerHTML=iniSavebar();return;}
     if(e.target.id==='search'){query=e.target.value;$('#setting-rows').innerHTML=settingRows();$$('[data-category]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.category===category&&(!query||category===RAW))));}});
@@ -644,9 +932,16 @@
     if(action==='gpu-taa'||action==='gpu-fsr'){const fg=draft.vr_frame_generation==='2',to=action==='gpu-fsr'?'FSR':'TAA';applyChange('vr_aa',to);if(fg)draft.vr_frame_generation='0';render();notify('Anti-aliasing set to '+(to==='FSR'?'AMD FSR 3 ('+(draft.fsr_quality||'quality')+')':'TAA')+(fg?', DLSS frame generation off':'')+'. Saved when you press Play or Save.');return;}
     if(action==='rescan'){rescan();return;}
     if(action==='probe'){probeHeadset();return;}
-    if(action==='companions'){location.hash='updates';return;}
+    if(action==='uninstall'){reviewUninstall();return;}
+    if(action==='companions'){location.hash=Object.hasOwn(COMP,el.dataset.id)?'updates/'+el.dataset.id:'updates';return;}
     if(action==='settings-picture'){category='Picture';query='';location.hash='settings';return;}
     if(action==='comp-check'){compCheck(el.dataset.id);return;}
+    if(action==='ofxr-manual'){
+      modal('Use your OFXR installation?', '<p>Prepare the detected 64-bit runtime in the game folder. You can then choose a frame-generation mode.</p>', 'Prepare for GoTVR',async()=>{
+        try{await N.call('useManualOfxr');await refreshCompanionSettings();render();notify('OFXR is ready. Choose a frame-generation mode in Picture.');}
+        catch(e){failModal('OFXR setup failed',e);}
+      });return;
+    }
     if(action==='comp-install'){compInstall(el.dataset.id,el.dataset.tag,false);return;}
     if(action==='comp-restore'){compRestore(el.dataset.id);return;}
     if(action==='cheeky-setup'){cheekySetup();return;}
@@ -679,9 +974,11 @@
   (async()=>{
     try{await refresh();}catch(e){bootError=e.message;}
     booting=false;go();
+    // First start of this launcher build (a new install or an update): the three-page walkthrough (guide.js). Keyed by the mod files it carries.
+    window.GOTVR_GUIDE?.maybeShow((inst?.payload?.files||[]).map(f=>f.path+':'+f.size).join('|'));
     checkUpdate(false);   // one request to GitHub for the newest release's description; nothing is downloaded until you ask
     await loadDetections();
     // Watch for a headset being plugged in / switched (read-only, every 5 s while the window is visible).
-    setInterval(()=>{syncSettings();if(installed()&&!document.hidden&&!probing)detectNow(true);},5000);
+    setInterval(()=>{syncSettings();if(inst?.installation?.dir&&!document.hidden&&!probing)detectNow(true);},5000);
   })();
 })();

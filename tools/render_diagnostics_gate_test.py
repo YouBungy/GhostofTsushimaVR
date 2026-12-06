@@ -14,7 +14,10 @@ marker=s.index('// 0.22.30 SNAPTRACE (diagnostic;');start=s.rfind('\n',0,marker)
 # Only the diagnostic body is replaced. Its original outer production condition
 # must skip all timer/matrix/snapshot/log work when not requested.
 snap=s[start:opening]+'{ ++snapReads; }'
-assert 'contacts::apply(nd,pose,cnt,poseEpoch,exitHave)' in s[s.rfind('static ',0,start):start]
+pose_work=s[s.rfind('static ',0,start):start]
+tracked_contact='contacts::applyForView(nd,pose,cnt,poseEpoch,exitHave,reacting&&now>=travUntil.load(),false)'
+assert tracked_contact in pose_work
+assert pose_work.index(tracked_contact)<pose_work.index('defense_view::apply(')<pose_work.rindex('worldFromPose(')
 assert 'worldFromPose(nd, pose, cnt' in s[start-1300:start]
 cpp=r'''
 #include <atomic>
@@ -22,6 +25,7 @@ cpp=r'''
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include "game_layout.h"
 using u8=unsigned char;using u32=uint32_t;using u64=uint64_t;
 static struct{int xr=4,census=0;}g_cfg;static std::atomic<int>g_zPhase{0},g_afw{0},g_flatRender{0};
 static unsigned probeReads=0,snapReads=0,readChecks=0,logs=0,calls=0,captures=0;
@@ -57,5 +61,6 @@ int main(){*reinterpret_cast<u8**>(base)=camData;expected[0]=camData;expected[1]
 '''.replace('@PROBE@',probe).replace('@CALL@',fn('static void callFogObserved(')).replace('@SNAP@',snap)
 a.output.mkdir(parents=True,exist_ok=True);src=a.output/'actual.cpp';exe=a.output/'actual.exe';src.write_text(cpp)
 compiler=a.compiler/'clang++.exe' if a.compiler.is_dir() else a.compiler
-subprocess.run([str(compiler),'-std=c++17','-O2','-static','-DGOTVR_ISOLATED_VR_TEST',str(src),'-o',str(exe)],check=True)
+subprocess.run([str(compiler),'-std=c++17','-O2','-static','-DGOTVR_ISOLATED_VR_TEST',
+                '-I'+str(root/'mod/src'),str(src),'-o',str(exe)],check=True)
 r=subprocess.run([str(exe)],capture_output=True,text=True);(a.output/'result.txt').write_text(r.stdout+r.stderr);print(r.stdout+r.stderr,end='');raise SystemExit(r.returncode)

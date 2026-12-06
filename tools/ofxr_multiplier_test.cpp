@@ -15,6 +15,12 @@ static void profileFiles(){
     };
     auto read=[&](){return ofxr_profile::read(app,global);};
     assert(!read().available && !read().startup.known);
+    // First launch: the shipped global file uses embedded enum names. The
+    // autonomous layer ignores these strings and creates its numeric app profile.
+    write(global,"[ofxr]\nbackend=fidelityfx\nframe_generation=dlss\ntriple_frame_gen=0\n");
+    { const auto first=read();assert(!first.app&&first.generator==0&&first.backend==2&&knownTwo(first.startup,1,0)); }
+    write(global,"[ofxr]\nbackend=fidelityfx\nframe_generation=fsr3\ntriple_frame_gen=1\n");
+    { const auto raw=read();assert(raw.generator==0&&raw.backend==2&&requested(raw.startup,1,0)==3); }
     write(global,"[ofxr]\nframe_generation=1\nbackend=0\ntriple_frame_gen=1\n");
     auto r=read();assert(r.available && !r.app && requested(r.startup,1,0)==3);
     write(app,"[ofxr]\nframe_generation=0\nbackend=0\ntriple_frame_gen=0\n[route.ofxr_fidelityfx]\ntriple_frame_gen=0\n");

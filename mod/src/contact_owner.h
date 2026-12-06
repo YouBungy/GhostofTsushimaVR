@@ -15,6 +15,7 @@ struct Source {
     Read read=nullptr;void *context=nullptr;
     uintptr_t image=0;size_t imageBytes=0;
     uintptr_t player=0;
+    uintptr_t carriedGadgetVtable=0;
     bool inImage(uintptr_t p,size_t size)const {
         return image&&imageBytes&&p>=image&&size<=imageBytes&&p-image<=imageBytes-size;
     }
@@ -67,7 +68,11 @@ inline Status resolve(const Source &s,uintptr_t owner,Result &out) {
         // Their missing character parent must not turn them into world geometry
         // for optional hand/weapon constraints or contact haptics. No inferred
         // contiguous type range: 30 and 31 have not been established here.
-        if(n.type==29||n.type==32||n.type==33){found.kind=Kind::ActorAttachment;terminal=true;break;}
+        // A carried sword or scabbard can keep its dedicated gadget owner
+        // while the general entity parent is empty. Its measured visual
+        // mesh is already produced by the hand/weapon adapter.
+        const bool carriedGadget=n.type==24 && n.vtable==s.carriedGadgetVtable;
+        if(carriedGadget||n.type==29||n.type==32||n.type==33){found.kind=Kind::ActorAttachment;terminal=true;break;}
         if(current==s.player){found.kind=Kind::Player;found.actor=current;terminal=true;break;}
         if(n.hasHealth){
             // Other actors' attached weapons are owned by the character, too.

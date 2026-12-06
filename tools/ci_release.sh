@@ -14,7 +14,7 @@ OXR_VER=1.1.49
 OXR_ZIP_SHA=21f0d7f24a993e68570def689afef65632df257c16b77fbe5f30596dafa4e4c4
 OXR_DLL_SHA=a78dd17c2e6d723cb02b2a44a751b52b2050fdcc7f8e3fc203a7b9e5e3952622
 CHEEKY_COMMIT=39bfc96214498e5e21cf861f0eb21f875697b428
-CHEEKY_SHA=29e3a9e733cde730290d3056bc05fd6fe21e53965cd75e81476ec2c9dcc9d39c
+CHEEKY_SHA=2a6a84ba82054d49d172b496f81fc47d39e079768ca225d8f1b8b477fe196c22
 
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 need() { [ "$(sha "$1")" = "$2" ] || { echo "::error::$1 does not match its pinned SHA-256"; exit 1; }; }
@@ -29,13 +29,12 @@ if [ ! -x "$TC/bin/x86_64-w64-mingw32-clang++" ]; then
     tar -xJf "$WORK/tc.tar.xz" -C "$WORK" && rm "$WORK/tc.tar.xz"
 fi
 
-# 2 the mod and its host, with the distribution's MinGW-w64 GCC (win32 threads): the compiler the played builds are made with.
-#   The llvm-mingw toolchain above builds the launcher and the Cheeky patch.
+# 2 Build the mod, early loader and host with the pinned toolchain.
 echo "== mod"
 rm -rf "$WORK/mod" "$WORK/payload"
-CC=x86_64-w64-mingw32-gcc-win32 CXX=x86_64-w64-mingw32-g++-win32 python3 "$ROOT/tools/build.py" --output "$WORK/mod"
+python3 "$ROOT/tools/build.py" --compiler "$TC/bin" --output "$WORK/mod"
 mkdir -p "$WORK/payload/GoTVR"
-cp "$WORK/mod/xinput1_4.dll" "$WORK/payload/"
+cp "$WORK/mod/xinput1_4.dll" "$WORK/mod/HID.DLL" "$WORK/payload/"
 cp "$WORK/mod/GoTVRHost.exe" "$WORK/payload/GoTVR/"
 cp -r "$ROOT/mod/install/GoTVR/fonts" "$WORK/payload/GoTVR/"
 
@@ -89,6 +88,8 @@ echo "== launcher"
 rm -rf "$WORK/package"
 python3 "$ROOT/tools/build_launcher.py" --compiler "$TC/bin" --output "$WORK/package" --payload "$WORK/payload" \
     --cheeky-runtime "$WORK/CheekyFoveatedDLSSRuntime.dll" --release-tag "$TAG" --release-commit "$COMMIT" --single-exe "$OUT/GoTVRLauncher.exe"
+
+python3 "$ROOT/tools/package_manual.py" "$WORK/package" "$OUT"
 
 # 6 what the launchers already out there read
 python3 - "$OUT" "$TAG" "$COMMIT" "$TITLE" <<'PYEOF'

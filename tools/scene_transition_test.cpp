@@ -37,6 +37,39 @@ int main(){
  assert(!modes.step(2,false,21400)); // bounded bridge cannot trap ownership
  assert(!modes.step(11,false,21430));
  scene_transition::CinematicYaw yaw;
+ scene_transition::TrainingShotEntry entry;
+ assert(!entry.step(true,4,false,1000)); // first frame has the bars but the body is being restored
+ assert(entry.step(true,4,true,1200));
+ assert(!entry.step(true,4,true,1240));
+ assert(!entry.step(true,4,false,1300));
+ assert(!entry.step(true,4,true,1400)); // same shot, even if the player looks away
+ assert(!entry.step(false,0,false,2000));
+ assert(!entry.step(true,4,false,2010));
+ assert(!entry.step(true,5,true,2050)); // changed rig before body readiness
+ assert(!entry.step(true,4,true,2060));
+ assert(!entry.step(false,0,false,3000));
+ assert(!entry.step(true,0,false,3010)); // mode-6 native camera owns this shot
+ assert(!entry.step(true,4,true,3060));
+ assert(!entry.step(false,0,false,4000));
+ assert(!entry.step(true,4,false,4010));
+ assert(!entry.step(true,4,true,4940)); // lost tracking is not a late instruction to turn
+ assert(!entry.step(false,0,false,5000));
+ assert(entry.step(true,4,true,5020)); // subsequent real conversation starts normally
+ scene_transition::TrainingLetterboxFacing training;
+ float adjustment=0;
+ const auto cue=[&](uint64_t rig,float head,float actor){
+  const float a=head*.01745329252f;
+  return training.take(rig,cosf(a),sinf(a),actor,25.f,adjustment);
+ };
+ // The third-person camera was 96/179 degrees off in these training takes.
+ // Young Jin himself was facing -133.7/-14.1 degrees respectively.
+ training.owner=4;assert(!cue(4,-124.9f,-133.7f)&&!training.owner);
+ training.owner=5;assert(!cue(4,-61.7f,-14.1f)&&training.owner==5);
+ assert(!training.take(5,.01f,.01f,-14.1f,25.f,adjustment)&&training.owner==5);
+ assert(cue(5,-61.7f,-14.1f)&&fabsf(adjustment-47.6f)<.001f);
+ assert(!cue(5,10.f,-14.1f)); // looking around afterwards never recentres a second time
+ training.owner=6;assert(cue(6,165.f,-155.f)&&fabsf(adjustment-40.f)<.001f);
+ training.owner=0;assert(!cue(6,90.f,0.f)); // exit before an eligible render
  assert(yaw.step(false,true,30,90)==90);
  assert(yaw.step(true,true,30,90)==-30); // native shot, not the gameplay snap turn
  assert(yaw.step(true,true,45,-80)==-30); // free head motion, stable entry reference
@@ -77,6 +110,31 @@ int main(){
  reverse.request=UINT32_MAX;
  assert(reverse.step(false,0,1050,true));assert(reverse.request==1);
  assert(!reverse.step(false,1,1060,true));
+ // A manual camera can be selected during a partially applied blackout.
+ scene_transition::Game camera;
+ scene_transition::Host headset;
+ scene_transition::Requests publication;
+ uint32_t cutSeen=0,mountSeen=0,crawlSeen=0;
+ camera.step(false,0,0,true);
+ assert(!camera.step(true,0,100,true));
+ publication.observe(camera.request,cutSeen,true);
+ const auto stale=publication.active;assert(stale);
+ headset.step(stale,0,100);assert(headset.step(stale,0,150)>0);
+ assert(camera.step(true,0,160,true,false));
+ publication.observe(camera.request,cutSeen,false);
+ publication.observe(7,mountSeen,false);
+ publication.observe(9,crawlSeen,false);
+ assert(publication.active==0 && headset.step(publication.active,stale,160)==0);
+ assert(!camera.step(false,0,180,true,false));
+ assert(camera.step(true,0,220,true,false));
+ assert(!camera.step(false,0,260,true,false));
+ assert(!camera.step(false,stale,300,true));
+ publication.observe(camera.request,cutSeen,true);publication.observe(7,mountSeen,true);
+ publication.observe(9,crawlSeen,true);assert(publication.active==0);
+ assert(!camera.step(true,0,400,true));publication.observe(camera.request,cutSeen,true);
+ assert(publication.active && publication.active!=stale);
+ assert(!camera.step(true,0,420,true));assert(camera.step(true,camera.request,430,true));
+ publication.serial=UINT32_MAX;publication.observe(10,crawlSeen,true);assert(publication.active==1);
  scene_transition::Game absent;assert(!absent.step(false,0,1000,false));
  assert(absent.step(true,0,1010,false));
  puts("PASS scene fade: matching black receipt, stale/reversed receipt refusal, sequence wrap, settling, timeout and absent host");}

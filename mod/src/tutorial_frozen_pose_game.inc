@@ -92,7 +92,7 @@ static bool applyHero(u8 *nd,uint64_t generation,const char *where,bool early){
 }
 // The palette-registration path: kept for the case that the game registers Jin's palette on the tick thread.
 static void refresh(u8 *binding){
-    if(g_playFlat||g_cfg.xr!=4||g_freezeNow.load()||g_zPhase.load()>0||
+    if(vrin::manualThird()||g_playFlat||g_cfg.xr!=4||g_freezeNow.load()||g_zPhase.load()>0||
        g_flatRender.load()||!activeNow||activityBody()||!binding||!readable(binding,0x70))return;
     const uint64_t generation=prologue_targeting_game::generation();if(!generation)return;
     // A later pass can revisit a binding after an earlier call already queued
@@ -132,14 +132,23 @@ static void registered(u8 *scene,u8 *binding,u8 *mesh,unsigned char moving){
 }
 // Every tick: where the katana gadget is (and the mod's own hanging of it on the hand joint). In the frozen lesson: the
 // body first, then the katana's place from the pose just written (the same tick, no one-tick lag).
-static void tickStart(){katanaTick();const bool applied=refreshTick();lessonBlade(applied);}
+static void tickStart(){
+    if(vrin::manualThird()){
+        if(casePolicy.overridden || casePolicy.presentation || beltHandoff.pending())katanaTick(true);
+        swd::drainCosmeticBladeGesture();
+        return;
+    }
+    katanaTick();
+    swd::drainCosmeticBladeGesture();
+    const bool applied=refreshTick();lessonBlade(applied);
+}
 static void install(){
     if(g_playFlat||g_cfg.xr!=4)return;
     installBladeSetter();
     // 59F720 begins 40 53 (push rbx with a redundant REX prefix): the 22 Nov build left the 40 out and the hook was refused.
     const u8 sig[]={0x40,0x53,0x56,0x57,0x48,0x83,0xec,0x30,0x41,0x0f,0xb6,0xf9,0x48,0x8b,0xda,0x48,0x8b,0xf1};
-    if(memcmp(g_base+0x59f720,sig,sizeof sig)){logf("TARGETING VRIK: palette registration signature mismatch; unchanged");return;}
-    const auto status=MH_CreateHook(g_base+0x59f720,(void*)registered,(void**)&original);
+    if(memcmp(g_base+GV_RVA(0x59f720),sig,sizeof sig)){logf("TARGETING VRIK: palette registration signature mismatch; unchanged");return;}
+    const auto status=MH_CreateHook(g_base+GV_RVA(0x59f720),(void*)registered,(void**)&original);
     logf("TARGETING VRIK: frozen lesson palette hook %s, native attachment setter %s",MH_StatusToString(status),bladeSetLocal?"found":"NOT found");
 }
 }

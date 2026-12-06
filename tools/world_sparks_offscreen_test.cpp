@@ -1,0 +1,223 @@
+// Offscreen regression: real world_sparks_host::init/record, no OpenXR runtime.
+#define NOMINMAX
+#define WIDL_EXPLICIT_AGGREGATE_RETURNS
+#include <windows.h>
+#include <d3d12.h>
+#include <dxgi1_4.h>
+#include <d3dcompiler.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cassert>
+#include <cstring>
+#include <cmath>
+#include <vector>
+#include <openxr/openxr.h>
+#include "../mod/src/gotvr_shared.h"
+using u32=uint32_t;using u64=uint64_t;
+static ID3D12Device *dev;
+static GvShared shared{},*S=&shared;
+static void logf(const char *s,...){printf("%s\n",s);}
+static void ok(HRESULT h){if(FAILED(h)){fprintf(stderr,"D3D12 error %08lx\n",h);abort();}}
+struct Chain {XrSwapchain sc=XR_NULL_HANDLE;u32 w=0,h=0;ID3D12Resource *img[1]{};ID3D12DescriptorHeap *rtv=nullptr;u32 step=0;DXGI_FORMAT fmt=DXGI_FORMAT_UNKNOWN;bool broken=false;};
+struct Shown {bool valid=false;u32 epoch=0,localOrigin=0,flags=0,ancOk=0,frame=0,imgFrame=0,ticket=0;GvPose pose{},raw{},imgPose{};float fov[4]{},ancO[3]{},ancL[9]{};};
+static D3D12_RESOURCE_BARRIER barrier(ID3D12Resource *r,D3D12_RESOURCE_STATES a,D3D12_RESOURCE_STATES b){D3D12_RESOURCE_BARRIER v{};v.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;v.Transition={r,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,a,b};return v;}
+static ID3D12Resource *resource(D3D12_RESOURCE_DESC d,D3D12_HEAP_TYPE type,D3D12_RESOURCE_STATES state){
+ D3D12_HEAP_PROPERTIES h{};h.Type=type;ID3D12Resource *r=nullptr;ok(dev->CreateCommittedResource(&h,D3D12_HEAP_FLAG_NONE,&d,state,nullptr,IID_PPV_ARGS(&r)));return r;
+}
+static int failChainAt=0,chainCalls=0;
+static bool makeChain(Chain &c,u32 w,u32 h,DXGI_FORMAT format){
+ c.w=w;c.h=h;c.fmt=format;c.sc=(XrSwapchain)(uintptr_t)1;
+ D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=w;d.Height=h;d.DepthOrArraySize=d.MipLevels=d.SampleDesc.Count=1;d.Format=format;d.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+ c.img[0]=resource(d,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_RENDER_TARGET);
+ D3D12_DESCRIPTOR_HEAP_DESC hd{};hd.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;hd.NumDescriptors=1;
+ ok(dev->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&c.rtv)));c.step=dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);dev->CreateRenderTargetView(c.img[0],nullptr,c.rtv->GetCPUDescriptorHandleForHeapStart());return ++chainCalls!=failChainAt;
+}
+static void killChain(Chain &c){if(c.img[0])c.img[0]->Release();if(c.rtv)c.rtv->Release();c={};}
+static bool acquire(Chain &,u32 &index){index=0;return true;}
+static void release(Chain &){}
+// A runtime compiler/library lookup reintroduced into the actual header must
+// fail this fixture's compilation, even if an event path has not run yet.
+#define LoadLibraryW SPARK_RUNTIME_SHADER_COMPILER_IS_FORBIDDEN
+#define GetProcAddress SPARK_RUNTIME_SHADER_COMPILER_LOOKUP_IS_FORBIDDEN
+#define D3DCompile SPARK_RUNTIME_SHADER_COMPILATION_IS_FORBIDDEN
+#include "../mod/src/xrworldsparks.h"
+#undef D3DCompile
+#undef GetProcAddress
+#undef LoadLibraryW
+
+struct Measure {bool recorded=false;u64 colored=0,alpha=0,energy=0,red=0;double cx=0,cy=0;};
+int main(){ setvbuf(stdout,nullptr,_IONBF,0); setvbuf(stderr,nullptr,_IONBF,0); puts("starting WARP fixture");
+ IDXGIFactory4 *factory=nullptr;ok(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
+ IDXGIAdapter *warp=nullptr;ok(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)));
+ ok(D3D12CreateDevice(warp,D3D_FEATURE_LEVEL_11_0,IID_PPV_ARGS(&dev)));
+ DXGI_ADAPTER_DESC ad{};warp->GetDesc(&ad);wprintf(L"adapter: %ls\n",ad.Description);warp->Release();factory->Release();
+ ID3D12CommandQueue *queue=nullptr;D3D12_COMMAND_QUEUE_DESC qd{};ok(dev->CreateCommandQueue(&qd,IID_PPV_ARGS(&queue)));
+ ID3D12CommandAllocator *allocator=nullptr;ok(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&allocator)));
+ ID3D12GraphicsCommandList *cmd=nullptr;ok(dev->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,allocator,nullptr,IID_PPV_ARGS(&cmd)));
+ ID3D12Fence *fence=nullptr;ok(dev->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)));HANDLE finished=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+ puts("device and queue ready; spark resources remain unallocated");
+ constexpr UINT n=world_sparks_host::size;
+ D3D12_RESOURCE_DESC image{};image.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;image.Width=image.Height=n;image.DepthOrArraySize=image.MipLevels=image.SampleDesc.Count=1;image.Format=DXGI_FORMAT_R32_FLOAT;image.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+ auto depth=resource(image,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_RENDER_TARGET);
+ ID3D12DescriptorHeap *depthRtv=nullptr;D3D12_DESCRIPTOR_HEAP_DESC hd{};hd.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;hd.NumDescriptors=1;ok(dev->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&depthRtv)));dev->CreateRenderTargetView(depth,nullptr,depthRtv->GetCPUDescriptorHandleForHeapStart());
+ D3D12_RESOURCE_DESC buffer{};buffer.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;buffer.Width=UINT64(n)*n*4;buffer.Height=buffer.DepthOrArraySize=buffer.MipLevels=buffer.SampleDesc.Count=1;buffer.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+ ID3D12Resource *readback[2]={resource(buffer,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST),resource(buffer,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST)};
+ Shown eyes[2]{};
+ for(int e=0;e<2;++e){auto &s=eyes[e];s.valid=true;s.ancOk=1;s.epoch=4;s.localOrigin=2;s.pose.q[3]=1;s.pose.p[0]=e?.032f:-.032f;s.pose.p[1]=1.3f;s.raw=s.imgPose=s.pose;
+ s.ancL[0]=100;s.ancL[5]=-100;s.ancL[7]=100;
+ const float f[2][4]={{-.75f,.95f,.85f,-.65f},{-.9f,.7f,.72f,-.78f}};memcpy(s.fov,f[e],16);}
+ auto inactive=[&](const char *label,bool eligible,u64 now){
+  world_sparks_host::Depth depths[2]{};
+  auto f=world_sparks_host::record(cmd,eyes,depths,eligible,4,2,now,0);
+  assert(!f.recorded&&!f.acquired[0]&&!f.acquired[1]);
+  assert(!world_sparks_host::tried&&!world_sparks_host::ready&&!world_sparks_host::root&&!world_sparks_host::pipeline&&!world_sparks_host::heap);
+  assert(chainCalls==0);
+  for(auto &c:world_sparks_host::chains)assert(!c.sc&&!c.img[0]&&!c.rtv);
+  printf("%s: no output, no initialization, zero spark GPU allocations PASS\n",label);
+ };
+ inactive("absent-before-first-event",true,1035);
+ shared.worldSparkSeq=2;
+ shared.worldSpark={};shared.worldSpark.id=19;shared.worldSpark.issuedMs=1000;shared.worldSpark.epoch=4;shared.worldSpark.localOrigin=2;shared.worldSpark.units=100;shared.worldSpark.power=.8f;shared.worldSpark.point[1]=.75f;shared.worldSpark.point[2]=1.3f;shared.worldSpark.normal[1]=-1;
+ inactive("disabled-before-first-event",false,1035);
+ inactive("expired-before-first-event",true,1300);
+ eyes[1].valid=false;inactive("invalid-eye-before-first-event",true,1035);eyes[1].valid=true;
+ u64 serial=0;int slot=0;
+ auto run=[&](const char *label,float depthValue,bool depthOn,u64 now,bool eligible,int depthEye=-1){
+   const float clear[4]{};
+   for(auto &s:world_sparks_host::chains)if(s.rtv)cmd->ClearRenderTargetView(s.rtv->GetCPUDescriptorHandleForHeapStart(),clear,0,nullptr);
+   float zclear[4]={depthValue,0,0,0};cmd->ClearRenderTargetView(depthRtv->GetCPUDescriptorHandleForHeapStart(),zclear,0,nullptr);
+   auto db=barrier(depth,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COMMON);cmd->ResourceBarrier(1,&db);
+   world_sparks_host::Depth depths[2]{};
+   if(depthOn)for(int eye=0;eye<2;++eye)if(depthEye<0||eye==depthEye)depths[eye]={depth,D3D12_RESOURCE_STATE_COMMON,n,n,.1f};
+   auto frame=world_sparks_host::record(cmd,eyes,depths,eligible,4,2,now,slot++%3);
+   for(int e=0;e<2;++e){auto *src=world_sparks_host::chains[e].img[0];auto b=barrier(src,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_SOURCE);cmd->ResourceBarrier(1,&b);
+    D3D12_TEXTURE_COPY_LOCATION input{src,D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,{}};D3D12_TEXTURE_COPY_LOCATION output{readback[e],D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,{}};
+    output.PlacedFootprint.Footprint={world_sparks_host::chains[e].fmt,n,n,1,n*4};cmd->CopyTextureRegion(&output,0,0,0,&input,nullptr);
+    std::swap(b.Transition.StateBefore,b.Transition.StateAfter);cmd->ResourceBarrier(1,&b);}
+   std::swap(db.Transition.StateBefore,db.Transition.StateAfter);cmd->ResourceBarrier(1,&db);
+   ok(cmd->Close());ID3D12CommandList *lists[]={cmd};queue->ExecuteCommandLists(1,lists);ok(queue->Signal(fence,++serial));ok(fence->SetEventOnCompletion(serial,finished));
+   assert(WaitForSingleObject(finished,10000)==WAIT_OBJECT_0);
+   Measure result[2]{};
+   for(int e=0;e<2;++e){unsigned char *p=nullptr;ok(readback[e]->Map(0,nullptr,(void**)&p));
+    for(UINT y=0;y<n;++y)for(UINT x=0;x<n;++x){const auto i=(size_t(y)*n+x)*4;const u32 energy=p[i]+p[i+1]+p[i+2];
+     if(p[i]>35&&p[i]>3u*p[i+1]&&p[i]>3u*p[i+2])++result[e].red;
+     if(energy){result[e].colored++;result[e].energy+=energy;result[e].cx+=double(x)*energy;result[e].cy+=double(y)*energy;}if(p[i+3])result[e].alpha++;}
+    readback[e]->Unmap(0,nullptr);if(result[e].energy){result[e].cx/=result[e].energy;result[e].cy/=result[e].energy;}
+    result[e].recorded=frame.recorded;
+    printf("%s eye=%d recorded=%d rgbPixels=%llu alphaPixels=%llu energy=%llu centroid=(%.3f,%.3f)\n",label,e,int(frame.recorded),(unsigned long long)result[e].colored,(unsigned long long)result[e].alpha,(unsigned long long)result[e].energy,result[e].cx,result[e].cy);
+   }
+   world_sparks_host::release(frame);ok(allocator->Reset());ok(cmd->Reset(allocator,nullptr));return std::vector<Measure>{result[0],result[1]};
+ };
+ // Before lazy initialization the missing frozen eye used to reject a blood
+ // event even though the simulated eye retained the exact shared AER anchor.
+ shared.wipeDropletSeq=2;shared.wipeDroplet=shared.worldSpark;shared.worldSparkSeq=0;
+ for(auto &eye:eyes){eye.frame=eye.imgFrame=7959;eye.ticket=237;}
+ eyes[1].ancOk=0;memset(eyes[1].ancL,0,sizeof eyes[1].ancL);
+ inactive("frozen-eye-anchor-absent",true,1035);
+ assert(!world_spark_event::restoreFrozenAnchor(eyes,false,4,2));
+ eyes[1].ticket++;assert(!world_spark_event::restoreFrozenAnchor(eyes,true,4,2));eyes[1].ticket--;
+ eyes[1].localOrigin++;assert(!world_spark_event::restoreFrozenAnchor(eyes,true,4,2));eyes[1].localOrigin--;
+ eyes[1].frame--;assert(!world_spark_event::restoreFrozenAnchor(eyes,true,4,2));eyes[1].frame++;
+ assert(!world_spark_event::restoreFrozenAnchor(eyes,true,5,2));
+ assert(world_spark_event::restoreFrozenAnchor(eyes,true,4,2));
+ auto pairedDrop=run("restored-frozen-eye-anchor",0,false,1035,true);
+ for(const auto &m:pairedDrop)assert(m.red>20&&m.recorded);
+ // Compare with both original eye anchors independently present.
+ assert(eyes[0].pose.p[0]<0&&eyes[1].pose.p[0]>0);
+ shared.wipeDroplet={};shared.wipeDropletSeq=0;shared.worldSparkSeq=2;
+ auto visible=run("visible-no-depth",0,false,1035,true);for(auto &m:visible)assert(m.colored>100&&m.alpha>100);assert(fabs(visible[0].cx-visible[1].cx)>10);
+ assert(world_sparks_host::ready&&chainCalls==2);puts("first valid live event lazily initialized the real embedded pipeline PASS");
+ auto leftWall=run("near-wall-left-only",.4f,true,1035,true,0);assert(leftWall[0].colored==0&&leftWall[1].energy==visible[1].energy);
+ auto rightWall=run("near-wall-right-only",.4f,true,1035,true,1);assert(rightWall[1].colored==0&&rightWall[0].energy==visible[0].energy);
+ auto farWall=run("far-wall-5m",.02f,true,1035,true);for(int e=0;e<2;++e)assert(farWall[e].energy==visible[e].energy);
+ auto nearWall=run("near-wall-0.25m",.4f,true,1035,true);for(auto &m:nearWall)assert(m.colored==0&&m.alpha==0);
+ auto expired=run("expired",0,false,1300,true);for(auto &m:expired)assert(m.colored==0&&m.alpha==0);
+ auto unverified=run("unverified-context",0,false,1035,false);for(auto &m:unverified)assert(m.colored==0&&m.alpha==0);
+ auto spray=shared.worldSpark;spray.id=33;spray.point[0]=.20f;spray.normal[0]=1;spray.normal[1]=0;
+ gvPublishWipeDroplets(S,spray);
+ auto both=run("sparks-and-droplets",0,false,1035,true);
+ for(int e=0;e<2;++e)assert(both[e].energy>visible[e].energy && both[e].red>5);
+ const auto contact=shared.worldSpark;
+ shared.worldSpark={};
+ auto drops=run("droplets-without-contact",0,false,1035,true);
+ for(int e=0;e<2;++e){
+    assert(drops[e].red>5 && drops[e].alpha>5);
+    assert(drops[e].energy+visible[e].energy==both[e].energy);
+ }
+ assert(std::fabs(drops[0].cx-drops[1].cx)>10);
+ auto hiddenDrops=run("droplets-behind-left-wall",.4f,true,1035,true,0);
+ assert(hiddenDrops[0].colored==0&&hiddenDrops[1].energy==drops[1].energy);
+ shared.wipeDroplet.epoch++;auto stale=run("droplets-prior-scene",0,false,1035,true);
+ for(auto &m:stale)assert(!m.colored&&!m.alpha);
+ shared.wipeDroplet.epoch--;shared.wipeDroplet.localOrigin++;
+ auto recentered=run("droplets-prior-origin",0,false,1035,true);
+ for(auto &m:recentered)assert(!m.colored&&!m.alpha);
+ shared.wipeDroplet.localOrigin--;auto aged=run("droplets-expired",0,false,1260,true);
+ for(auto &m:aged)assert(!m.colored&&!m.alpha);
+ shared.worldSpark=contact;auto concurrent=run("sparks-with-live-droplets",0,false,1035,true);
+ shared.wipeDroplet={};auto onlySpark=run("sparks-after-droplets",0,false,1035,true);
+ for(int e=0;e<2;++e)assert(onlySpark[e].energy==visible[e].energy && concurrent[e].energy==both[e].energy);
+ shared.worldSpark={};auto absent=run("no-event",0,false,1035,true);for(auto &m:absent)assert(m.colored==0&&m.alpha==0);
+ // Actual both-eye game images of packet 7959, archived capture afwcap_7.bin.
+ // Guard and tip are a controlled blade pose across the right frustum edge.
+ // The old single emitter at 85% produces no pixels in either image, although
+ // part of the blade is clearly visible. Keep the direction along +X in both
+ // controls so choosing the visible physical steel must account for the repair.
+ const float capturedEye[2][3]={{-.0322758332f,1.7000048161f,.0003596973f},
+                                {.0317771770f,1.7000012398f,.0002714479f}};
+ const float capturedFov[4]={-.9948376417f,.9948376417f,.9995500445f,-.9995500445f};
+ world_sparks::Camera tested[2]{};
+ for(int e=0;e<2;++e){auto &v=eyes[e];
+     memcpy(v.pose.p,capturedEye[e],12);v.raw=v.imgPose=v.pose;memcpy(v.fov,capturedFov,16);
+     memcpy(tested[e].basis,v.ancL,36);memcpy(tested[e].p,v.pose.p,12);memcpy(tested[e].fov,v.fov,16);
+     tested[e].units=100;
+ }
+ const float grip[3]={.15f,.34f,1.60f},tip[3]={.85f,.34f,1.60f};
+ auto emitAt=[&](float t){for(int k=0;k<3;++k)spray.point[k]=grip[k]+t*(tip[k]-grip[k]);gvPublishWipeDroplets(S,spray);};
+ emitAt(.85f);auto oldEdge=run("actual-pair-tip-offscreen",0,false,1035,true);
+ for(const auto &m:oldEdge)assert(!m.alpha && !m.recorded);
+ const float section=world_sparks::bladeEmission(grip,tip,tested,.85f);assert(section<.7f && section>=.12f);
+ emitAt(section);auto edge=run("actual-pair-visible-steel",0,false,1035,true);
+ for(const auto &m:edge)assert(m.alpha>20 && m.red>20);
+ const float backTip[3]={.28f,-.45f,1.56f};
+ auto behindEmission=[&](float t){for(int k=0;k<3;++k)spray.point[k]=grip[k]+t*(backTip[k]-grip[k]);gvPublishWipeDroplets(S,spray);};
+ behindEmission(.85f);auto oldBehind=run("actual-pair-tip-behind-eye",0,false,1035,true);
+ for(const auto &m:oldBehind)assert(!m.alpha&&!m.recorded);
+ const float visibleSection=world_sparks::bladeEmission(grip,backTip,tested,.85f);
+ behindEmission(visibleSection);auto front=run("actual-pair-steel-crosses-near-plane",0,false,1035,true);
+ for(const auto &m:front)assert(m.red>20 && m.recorded);
+ const float visibleTip[3]={.12f,.80f,1.55f};
+ assert(std::fabs(world_sparks::bladeEmission(grip,visibleTip,tested,.85f)-.85f)<1e-5f);
+ puts("PASS real spark VS/PS + real init/record on D3D12 WARP: paired asymmetric views, depth occlusion, expiry and attribution controls");
+ world_sparks_host::stop();
+ for(int failure:{1,2}){
+  world_sparks_host::tried=false;chainCalls=0;failChainAt=failure;
+  assert(!world_sparks_host::init());
+  assert(!world_sparks_host::ready&&!world_sparks_host::root&&!world_sparks_host::pipeline&&!world_sparks_host::heap);
+  for(auto &chain:world_sparks_host::chains)assert(!chain.sc&&!chain.img[0]&&!chain.rtv);
+  printf("partial creation failure %d: every owned chain/heap/pipeline released PASS\n",failure);
+ }
+ // The second partial allocation above occurred before any XR work was
+ // submitted to these targets. It may be retried on a distinct visible wet
+ // gesture only. Repeated frames and ordinary sparks cannot allocate again.
+ shared.worldSpark={};shared.wipeDroplet={};
+ world_sparks_host::Depth emptyDepths[2]{};
+ auto idleTick=[&](u64 at){return world_sparks_host::record(cmd,eyes,emptyDepths,true,4,2,at,0);};
+ assert(!idleTick(1035).recorded && chainCalls==2);
+ shared.worldSpark=contact;
+ assert(!idleTick(1035).recorded && chainCalls==2);
+ shared.worldSpark={};
+ spray.id=71;spray.issuedMs=1000;
+ gvPublishWipeDroplets(S,spray);
+ failChainAt=4;
+ assert(!idleTick(1035).recorded && chainCalls==4);
+ for(u64 t=1040;t<1190;t+=10)assert(!idleTick(t).recorded && chainCalls==4);
+ spray.id=72;spray.issuedMs=1300;gvPublishWipeDroplets(S,spray);
+ assert(!idleTick(1335).recorded && chainCalls==4);
+ spray.id=73;spray.issuedMs=8000;gvPublishWipeDroplets(S,spray);
+ auto recoveredDrop=run("wet gesture after transient eye allocation refusal",0,false,8035,true);
+ assert(recoveredDrop[0].red>20 && recoveredDrop[1].red>20 && chainCalls==6);
+ world_sparks_host::stop();
+ for(auto &r:readback)r->Release();depthRtv->Release();depth->Release();cmd->Release();allocator->Release();fence->Release();queue->Release();CloseHandle(finished);dev->Release();
+}
+

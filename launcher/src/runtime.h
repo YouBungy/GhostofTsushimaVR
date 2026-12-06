@@ -9,6 +9,7 @@
 #include "win.h"
 #include "json.h"
 #include "ini.h"
+#include "steamvr_manifest.h"
 
 namespace rt {
 
@@ -19,28 +20,11 @@ inline std::string readJsonName(const std::wstring &manifest, const char *object
     return o ? o->str("name") : "";
 }
 
-// Values of a registry key (names are manifest paths for OpenXR's AvailableRuntimes / ApiLayers keys).
-inline std::vector<std::pair<std::wstring, DWORD>> regValues(HKEY root, const wchar_t *sub) {
-    std::vector<std::pair<std::wstring, DWORD>> out;
-    HKEY k;
-    if (RegOpenKeyExW(root, sub, 0, KEY_READ | KEY_WOW64_64KEY, &k) != ERROR_SUCCESS) return out;
-    for (DWORD i = 0;; ++i) {
-        wchar_t name[2048]; DWORD nl = 2048, type = 0, data = 0, dl = sizeof data;
-        LONG r = RegEnumValueW(k, i, name, &nl, nullptr, &type, (BYTE *)&data, &dl);
-        if (r == ERROR_NO_MORE_ITEMS) break;
-        if (r != ERROR_SUCCESS && r != ERROR_MORE_DATA) continue;
-        out.push_back({std::wstring(name, nl), type == REG_DWORD ? data : 0});
-    }
-    RegCloseKey(k);
-    return out;
-}
+using steamvr_manifest::regValues;
 
 // What GoTVRHost resolves vr_runtime to (mirrors render_bridge::runtime()).
 inline std::wstring hostManifest(const std::string &choice, const std::wstring &modDir, const std::wstring &custom) {
-    if (choice == "steamvr") {
-        std::wstring steam = win::regString(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath");
-        return steam.empty() ? L"" : win::join(steam, L"steamapps\\common\\SteamVR\\steamxr_win64.json");
-    }
+    if (choice == "steamvr") return steamvr_manifest::installed();
     wchar_t pf[MAX_PATH] = {}; GetEnvironmentVariableW(L"ProgramFiles", pf, MAX_PATH);
     if (choice == "oculus") return win::join(pf, L"Oculus\\Support\\oculus-runtime\\oculus_openxr_64.json");
     if (choice == "virtualdesktop") return win::join(pf, L"Virtual Desktop Streamer\\OpenXR\\virtualdesktop-openxr.json");
@@ -57,28 +41,33 @@ inline std::wstring hostManifest(const std::string &choice, const std::wstring &
 inline bool steamvrNeeded(const std::string &choice, bool vrserverRunning) { return choice == "steamvr" && !vrserverRunning; }
 inline bool steamvrRunning() { return win::processRunning(L"vrserver.exe"); }
 inline std::wstring steamvrStartup() {   // SteamVR's own starter, beside the manifest GoTVRHost uses
-    std::wstring steam = win::regString(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath");
-    std::wstring exe = steam.empty() ? L"" : win::join(steam, L"steamapps\\common\\SteamVR\\bin\\win64\\vrstartup.exe");
+    const auto manifest=steamvr_manifest::installed();
+    const auto exe=manifest.empty()?L"":win::join(win::parent(manifest),L"bin\\win64\\vrstartup.exe");
     return !exe.empty() && win::isFile(exe) ? exe : L"";
 }
-// Asks SteamVR to start and waits until its server and compositor run (at most waitMs). Returns "started", "timeout" (asked, not
-// seen running in time - the game is launched anyway) or "failed" (it could not be asked).
-inline std::string startSteamVR(DWORD waitMs) {
+// Request SteamVR before asking Steam for the game. The host waits for the HMD.
+inline std::string startSteamVR() {
     const std::wstring exe = steamvrStartup();
     HINSTANCE h = exe.empty() ? ShellExecuteW(nullptr, L"open", L"steam://rungameid/250820", nullptr, nullptr, SW_SHOWNORMAL)
                               : ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, win::parent(exe).c_str(), SW_SHOWNORMAL);
-    if ((INT_PTR)h <= 32) return "failed";
-    const ULONGLONG t0 = GetTickCount64(); ULONGLONG serverAt = 0;
-    while (GetTickCount64() - t0 < waitMs) {
-        Sleep(250);
-        if (!serverAt && steamvrRunning()) serverAt = GetTickCount64();
-        if (serverAt && (win::processRunning(L"vrcompositor.exe") || GetTickCount64() - serverAt > 15000)) { Sleep(2000); return "started"; }   // the compositor is up: the headset was found
-    }
-    return serverAt ? "started" : "timeout";
+    return (INT_PTR)h<=32 ? "failed" : "requested";
 }
 
 inline std::wstring activeRuntime() {
+    wchar_t overridePath[32768] = {};
+    const DWORD n = GetEnvironmentVariableW(L"XR_RUNTIME_JSON", overridePath, 32768);
+    if (n && n < 32768) return std::wstring(overridePath, n);
     return win::regString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", L"ActiveRuntime");
+}
+
+// Recognize the runtime selected by the loader before making an automatic wireless query.
+inline bool isVdxrManifest(const std::wstring &manifest) {
+    if (manifest.empty() || !win::isFile(manifest)) return false;
+    const std::wstring file = manifest.substr(manifest.find_last_of(L"\\/") + 1);
+    if (!_wcsicmp(file.c_str(), L"virtualdesktop-openxr.json")) return true;
+    const std::string name = readJsonName(manifest, "runtime");
+    return !_stricmp(name.c_str(), "VirtualDesktopXR") || !_stricmp(name.c_str(), "VirtualDesktopXR (Bundled)") ||
+           !_stricmp(name.c_str(), "VDXR");
 }
 
 inline std::string scan(const std::wstring &modDir, const std::string &choice, const std::wstring &custom) {
@@ -94,7 +83,7 @@ inline std::string scan(const std::wstring &modDir, const std::string &choice, c
     w.key("choices").beginObject();
     for (const char *c : {"auto", "steamvr", "virtualdesktop", "oculus", "custom"}) {
         std::wstring m = std::string(c) == "auto" ? active : hostManifest(c, modDir, custom);
-        w.key(c).beginObject().kv("manifest", win::utf8(m)).kv("present", !m.empty() && win::isFile(m))
+        w.key(c).beginObject().kv("vdxr", isVdxrManifest(m)).kv("manifest", win::utf8(m)).kv("present", !m.empty() && win::isFile(m))
             .kv("name", m.empty() ? std::string() : readJsonName(m, "runtime")).endObject();
     }
     w.endObject();

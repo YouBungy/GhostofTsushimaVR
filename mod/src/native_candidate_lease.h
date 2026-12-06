@@ -16,6 +16,37 @@ inline bool same(const Snapshot &a,const Snapshot &b) {
     return a.eye==b.eye && a.buffer==b.buffer && a.seq==b.seq && a.gen==b.gen &&
         a.epoch==b.epoch && a.frame==b.frame && a.tex==b.tex && a.fence==b.fence && a.localOrigin==b.localOrigin;
 }
+// Independent-eye rendering uses the same claim/revalidate contract, without
+// inventing a simultaneous pair or retaining every inspected destination.
+template<class Take,class Owns,class DropUnread>
+bool borrowImage(GvShared *s,uint32_t generation,const Snapshot &p,
+                 Take take,Owns owns,DropUnread dropUnread) {
+    if(!s || !generation || p.gen!=generation || p.tex>=GV_TEXCOUNT)return false;
+    const bool had=owns(p.tex);
+    Snapshot now;
+    const bool ok=take(p.tex) && read(s,p.eye,p.buffer,now) && same(p,now) && owns(p.tex) &&
+        uint32_t(s->texGen)==generation && uint32_t(s->renderEpoch)==p.epoch;
+    if(!ok && !had)dropUnread(p.tex);
+    return ok;
+}
+template<class Image,class Better,class Take,class Owns,class DropUnread>
+void selectIndependent(GvShared *s,uint32_t generation,uint32_t epoch,
+                       Image (&candidates)[3],Image &selected,Better better,
+                       Take take,Owns owns,DropUnread dropUnread) {
+    // Retain an already owned display image for the existing native fallback;
+    // only a newly admitted source must belong to the current scene epoch.
+    if(selected.valid && !owns(selected.tex))selected.valid=false;
+    for(int attempt=0;attempt<3;++attempt) {
+        int best=-1;
+        for(int b=0;b<3;++b)if(candidates[b].valid && candidates[b].epoch==epoch &&
+            (best<0 || better(candidates[b],candidates[best])))best=b;
+        if(best<0 || (selected.valid && !better(candidates[best],selected)))return;
+        if(borrowImage(s,generation,candidates[best].source,take,owns,dropUnread)) {
+            selected=candidates[best];return;
+        }
+        candidates[best].valid=false;
+    }
+}
 // Metadata discovery does not borrow every image. Only the selected pair is
 // claimed, then BOTH snapshots are revalidated under their seqlocks/leases.
 // A racing writer causes bounded refusal; no stale pixels are ever consumed.

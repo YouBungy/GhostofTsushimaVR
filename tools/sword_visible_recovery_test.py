@@ -18,7 +18,10 @@ def block(t,at):
 
 start=s.index('static bool swordApply(');end=s.index('static std::atomic<u64> nArmSolves',start)
 t=s[start:end]
-owner=t[t.index('    SwordPub sp;'):t.index('    const float *N =')]
+pose_input=block(s,s.index('struct SwordPoseInput {'))+';'
+owner=t[t.index('    const auto& sp=jobSword.value;'):t.index('    const float *N =')]
+assert 'solveArms(nd, pose, cnt, jobApplied, poseFrame, &handTime,jobSword)' in s
+assert 'swordApply(nd,pose,cnt,jobSword,wipeSample,' in s
 gate=block(t,t.index('    if (sp.state == sword::S_SHEATHED ||'))
 sheathed=block(t,t.index('    if (gbMode && sp.state == sword::S_SHEATHED)'))
 gap_mark=t.index('static u64 gapSince = 0;')
@@ -32,7 +35,8 @@ activity=next(x for x in t.splitlines() if 'if(activityBody())return false;' in 
 lesson_at=s.index('static katana_gadget::Shared katanaShared;')
 lesson=s[lesson_at:s.index('static bool frozenLessonBlade(')]+block(s,s.index('static bool frozenLessonBlade('))
 chord=next(x.strip() for x in s.splitlines() if 'if (hold && !gd' in x and 'fp::frozenLessonBlade' in x)
-chord=chord[:chord.rfind('{')].replace('fp::','')
+retry=s[s.index('if (hold && !gd && sys.state==sword::S_DRAWN && requestedThisGrip'):s.index('if (hold && !gd && !(fp::homeOk')].replace('fp::','')
+chord=retry+chord[:chord.rfind('{')].replace('fp::','')
 code=r'''
 #include <atomic>
 #include <cassert>
@@ -42,6 +46,7 @@ code=r'''
 #include <cstring>
 #include "avatar_rig.h"
 #include "fingers.h"
+#include "wipe_steel.h"
 #include "katana_gadget.h"
 using u8=uint8_t;using u64=uint64_t;
 static std::atomic<u64>g_simTicks{1};
@@ -52,25 +57,36 @@ static int16_t parents[655];static float pose[655*16];
 static std::atomic<int>parState{1},kChild{592},homeOk{1},gameDrawn{0};
 static bool parkOk=true;static int lastState=0;static bool lastMtOk=true;static unsigned nGap=0,nGameBlade=0,nSwordMoves=0;
 static fing::Aff homeX{{1,0,0,0,1,0,0,0,1},{.25f,.5f,.75f}};
-namespace contact_items{enum{Sword};}static struct{void subtree(int,int,int){}}contactItems;
-struct SwordPub{avatar_rig::Owner owner{};int joint=591,blade=592,gameBlade=637,state=sword::S_DRAWN;};
+static struct{void subtree(int,int,int){}}contactItems;
+static std::atomic<int> g_cineCur{0},g_gameCamView{0};
+struct SwordPub{avatar_rig::Owner owner{};bool carrySheath=false;int32_t sourceRecenter=0;int joint=591,blade=592,gameBlade=637,state=sword::S_DRAWN;};
+// This fixture uses a belt-mounted case; carried palette replay is exercised in scabbard_skin_test.py.
+static void rememberCarriedSteel(u8*,const float*,int,const SwordPub&){}
 static SwordPub publication;static int publicationIndex=0;
 static avatar_rig::Owner current{0x1000,1,655};
 static avatar_rig::Owner rigOwner(u8*,int cnt){auto r=current;r.joints=cnt;return r;}
-static int swordSnapshot(SwordPub&sp){sp=publication;return publicationIndex;}
+struct ArmPub{};
+static int swordSnapshot(SwordPub&sp,ArmPub* =nullptr){sp=publication;return publicationIndex;}
 static u8*node=(u8*)0x1000,*hero=node,*g_base=(u8*)0x140000000ull;static int nJ=655;
-static u8*heroPtr(){return hero;}static std::atomic<int>rigKind{655};
+static u8*heroPtr(){return hero;}static std::atomic<int>rigKind{655};static std::atomic<u64>rigEpoch{71};
 namespace prologue_targeting_game {static u64 lesson=0;static u64 generation(){return lesson;}}
 @LESSON@
 static std::atomic<int>g_mythHoldDraw{0};static std::atomic<u64>g_drawChordAt{0};
-static bool requestsNativeDraw(){const bool hold=true,gd=false,lostDrawn=false;const u64 nw=10000,lastChord=0;const int gameBladeJ=publication.gameBlade;
+namespace vrin{
+static std::atomic<int>gwFreezeView{0};
+}   // 30 Nov: the game aims / selects a ghost weapon - no draw request then
+static u64 sceneChordAt=0;   // 30 Nov: the shorter wait after a scene / load (not part of this check)
+static bool requestsNativeDraw(u64 nw=10000,bool requestedThisGrip=false){const auto& sys=publication;bool hold=true;const bool gd=false,lostDrawn=false;const u64 lastChord=0;const int gameBladeJ=publication.gameBlade;
  @CHORD@ return true;
  return false;
 }
-static bool render(u8*nd,float*pose,int cnt){
+@POSE_INPUT@
+static bool render(u8*nd,float*pose,int cnt,wipe::SteelAnchor* wipeSteel=nullptr){
+ const SwordPoseInput jobSword{};
 @ACTIVITY@
 @OWNER@
  const int j=sp.joint,gb=sp.gameBlade;
+ const bool sheathMoved=false; // This fixture leaves the optional carried scabbard at the hip.
  static uint16_t sub[512];
 @MOVE@
 @NATIVE_MODE@
@@ -153,6 +169,12 @@ int main(){
  // After the lesson: no lesson, the game's pose says "away", the katana gadget hung on the hand joint by the mod.
  setup();attach(&dummy);prologue_targeting_game::lesson=0;seenOn(637,false,true);memcpy(before,pose,sizeof pose);
  check(!frozenLessonBlade(&dummy,655,637)&&requestsNativeDraw(),"outside the lesson the game is still asked to draw");
+ katanaShared.forced=1;
+ check(requestsNativeDraw()&&!requestsNativeDraw(10000,true),"first native draw stays eligible, recovered blade avoids repeated toggles");
+ katanaShared.forced=0;
+ check(requestsNativeDraw(10000,true),"native attachment outside a lesson retains its ordinary readiness path");
+ check(requestsNativeDraw(10050)&&requestsNativeDraw(10151),"disabled VR blade clean never delays normal redraw");
+ vrin::gwFreezeView=1;check(!requestsNativeDraw(),"30 Nov: no draw request while the game aims a ghost weapon (it would switch the game to the bow)");vrin::gwFreezeView=0;check(requestsNativeDraw(),"... and again once the aim is over");
  check(render(&dummy,pose,655)&&pose[637*16+12]==9.5f&&!gameDrawn,"katana on the hand joint: the blade joint goes to the hand, no game state forged");
  for(int i=0;i<655;++i)if(i!=637&&i!=638)check(!memcmp(before+i*16,pose+i*16,64),"the hip joints (the scabbard) are never moved for it");
  // One tick before the mod hangs it there, joint 637 is already placed (armed): never a frame at the parking place.
@@ -177,6 +199,7 @@ int main(){
 }
 '''
 for key,val in {'ACTIVITY':activity,'OWNER':owner,'GATE':gate,'SHEATHED':sheathed,'GAP':gap,'MOVE':move,'BLADE':blade,'NATIVE_MODE':native_mode,'NATIVE_WRITE':native_write,'LESSON':lesson,'CHORD':chord}.items():code=code.replace('@'+key+'@',val)
+code=code.replace('@POSE_INPUT@',pose_input)
 out=a.output;out.mkdir(parents=True,exist_ok=True)
 cpp=out/'test.cpp';exe=out/'test.exe';cpp.write_text(code)
 compiler=a.compiler/'clang++.exe' if a.compiler.is_dir() else a.compiler

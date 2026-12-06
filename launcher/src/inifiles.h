@@ -78,9 +78,13 @@ inline std::string save(const std::wstring &game, const std::string &id, const j
         for (auto &k : r.changed) changed.push_back(sec + "." + k);
         for (auto &k : r.appended) appended.push_back(sec + "." + k);
     }
+    // 29 Nov (owner: "I save DLSS quality in the launcher and it keeps going back to DLAA"): the step that goes with the save (the game's own saved
+    // graphics choice for vr_aa / dlss_quality) runs even when the INI already holds the chosen value. Before, a save that changed nothing in the
+    // INI skipped it: with the game's saved choice at DLAA and gotvr.ini already at quality, choosing Quality wrote nothing anywhere and the
+    // launcher, which shows the game's saved choice, showed DLAA again.
+    if(beforeCommit && !beforeCommit(out,err,code))return "";
     if (out != t) {
-        if(beforeCommit && !beforeCommit(out,err,code))return "";
-        std::wstring backup = p + L".launcher-" + win::stamp() + L".bak";
+        std::wstring backup = p + L".launcher-" + win::backupStamp() + L".bak";
         if (!CopyFileW(p.c_str(), backup.c_str(), TRUE)) { code = "io"; err = "Could not back up the file, so nothing was saved."; return ""; }
         std::wstring e;
         if (!win::writeFileAtomic(p, out, &e)) { code = "io"; err = "Not saved: " + win::utf8(e) + ". The file is unchanged."; return ""; }

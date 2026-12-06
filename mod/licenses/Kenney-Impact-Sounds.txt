@@ -1,0 +1,27 @@
+GoTVR collision sounds
+Impact Sounds (2019) by Kenney, dedicated to the public domain under CC0 1.0 Universal.
+https://kenney.nl/assets/impact-sounds
+https://creativecommons.org/publicdomain/zero/1.0/
+Original OGG files, mirrored at https://github.com/Mcamento8/open-game-sfx-index/tree/34bbe8b525b5ceff3804915ea745532af11f6055/audio/impact-sounds
+
+Edits: trimmed, equalized, level matched, converted to mono PCM at 24000 Hz.
+hand_wood_0: impactWood_light_000.ogg
+hand_wood_1: impactWood_light_001.ogg
+hand_ground_0: footstep_grass_000.ogg
+hand_ground_1: footstep_grass_001.ogg
+hand_metal_0: impactMetal_light_000.ogg
+hand_metal_1: impactMetal_light_001.ogg
+hand_generic_0: impactSoft_medium_000.ogg
+hand_generic_1: impactSoft_medium_001.ogg
+blade_wood_0: impactWood_medium_000.ogg
+blade_wood_1: impactWood_medium_001.ogg
+blade_ground_0: impactSoft_heavy_000.ogg
+blade_ground_1: impactSoft_heavy_001.ogg
+blade_metal_0: impactMetal_medium_000.ogg
+blade_metal_1: impactMetal_medium_001.ogg
+blade_generic_0: impactGeneric_light_000.ogg and impactMetal_light_000.ogg
+blade_generic_1: impactGeneric_light_001.ogg and impactMetal_light_001.ogg
+blade_stone_0: impactMining_000.ogg and impactMetal_light_000.ogg, mixed as the rock transient and a damped steel ring.
+hand_stone_0: impactSoft_medium_000.ogg and footstep_concrete_000.ogg, mixed as a short palm tap.
+blade_stone_1: impactMining_001.ogg and impactMetal_light_001.ogg, mixed as the rock transient and a damped steel ring.
+hand_stone_1: impactSoft_medium_001.ogg and footstep_concrete_001.ogg, mixed as a short palm tap.

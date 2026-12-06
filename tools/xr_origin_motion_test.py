@@ -17,12 +17,14 @@ block=s[beg:end]
 beg=s.index('static bool stHandSpd()');end=s.index('static bool stRecHeavy()',beg)
 builtin=s[beg:end]
 pre=r'''
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 using u32=uint32_t;using u64=uint64_t;
+namespace fp {static std::atomic<int> rigKind{655};static std::atomic<u64> rigEpoch{7};}
 struct GvPose {float p[3]{},q[4]{0,0,0,1};};
 struct GvHand {GvPose grip{};u32 poseValid=21;};
 struct Shared {u32 poseSeq=0,inSeq=0,inActive=1,poseValid=1;int32_t hostRecenterSeq=1;GvHand hand[2];}shared,*S=&shared;
@@ -60,6 +62,20 @@ int main(){
  reset();for(int i=0;i<10;i++){shared.hand[1].grip.p[0]+=.04f;push();}
  check(motion(&speed)&&std::fabs(speed-4)<.01f&&std::fabs(xtHandSpeed(clockNow,80)-4)<.01f,"ordinary same-origin 4m/s movement unchanged");
  const int before=xtN;push(2);check(xtN==before,"ordinary 8ms throttle unchanged");
+ fp::rigKind=634;trainingAxisEpoch=0;reset();push();
+ check(xtN==0&&!motion(),"child samples wait for a fitted sword on the current rig");
+ trainingAxisEpoch=fp::rigEpoch.load();trainingAxisXR[0]=1;trainingAxisXR[1]=trainingAxisXR[2]=0;
+ push();push();auto sample=xt[(xtW+63)%64];
+ check(std::fabs(sample.p[0]-.85f)<.00001f&&std::fabs(sample.p[2])<.00001f,
+       "child speed tip follows the calibrated socket axis");
+ shared.hand[1].grip.q[0]=std::sqrt(.5f);shared.hand[1].grip.q[3]=std::sqrt(.5f);push();
+ check(motion(&speed)&&speed<.0001f,"rolling about the fitted wooden blade cannot manufacture tip speed");
+ shared.hand[1].grip.p[1]=.08f;push();
+ check(motion(&speed)&&speed>1&&xtHandSpeed(clockNow,80)>1,"a child wrist translation still moves the blade");
+ fp::rigEpoch=8;push();check(xtN==0&&!motion(),"a new child's rig epoch cannot consume the old fitted axis");
+ fp::rigKind=655;reset();push();sample=xt[(xtW+63)%64];
+ check(std::fabs(sample.p[2]+.85f)<.00001f&&std::fabs(sample.p[0])<.00001f,
+       "returning adult uses the established controller-forward tip");
  std::puts("PASS actual XTip source: origin translation/rotation, pre-throttle reset, stale/torn readers, invalid recovery and unchanged motion");
 }
 '''

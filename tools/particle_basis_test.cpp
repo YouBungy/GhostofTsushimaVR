@@ -17,6 +17,17 @@ static void pose(float yaw, float pitch, float roll, float scale, float *m) {
 }
 int main() {
     {
+        FrozenSimulation step;
+        check(!step.defer(1,4,7),"never skip the first particle update");
+        for(unsigned i=1;i<300;++i){
+            step.record(31,2,i);
+            check(!step.defer(32,2,i)&&!step.defer(31,3,i)&&!step.defer(31,2,i+1),"wrong manager, load and missed pair retain native update");
+            check(step.defer(31,2,i)&&!step.defer(31,2,i)&&step.take(31,2,i)&&!step.take(31,2,i),"one simulation and one consumable draw from its history");
+        }
+        step.record(31,2,19);step.defer(31,2,19);
+        check(!step.take(31,3,19)&&!step.matches(31,2,19),"change after preparation invalidates the pending pair");
+    }
+    {
         Heading heading;
         float reference[16]; pose(35, 0, 0, 100, reference);
         for (float pitch = -80; pitch <= 80; pitch += 5) for (float roll : {-60.f, 0.f, 60.f}) {
@@ -91,6 +102,97 @@ int main() {
         check(!end(cam, s) && !std::memcmp(cam, newer, 64), "a camera written during the call was overwritten by the stale rows");
         pose(45, 5, 0, 100, cam); std::memcpy(orig, cam, 64);
         check(!begin(cam, s) && !s.active && !std::memcmp(cam, orig, 64), "a level camera must not be touched at all");
+    }
+    for(float yaw:{-110.f,0.f,82.f})for(int first:{0,1}){
+        float w[16],inv[16]{},eyes[2][3],previous[3];
+        pose(yaw,17,0,1,w);inv[15]=1;
+        for(int col=0;col<3;++col){
+            eyes[0][col]=w[12+col]+3.2f*w[4+col];eyes[1][col]=w[12+col]-3.2f*w[4+col];
+            for(int row=0;row<3;++row)inv[4*row+col]=w[4*col+row];
+        }
+        float midpoint[3];std::memcpy(midpoint,w+12,12);std::memcpy(w+12,eyes[first],12);
+        for(int col=0;col<3;++col)
+            inv[12+col]=-(w[12]*inv[col]+w[13]*inv[4+col]+w[14]*inv[8+col]);
+        std::memcpy(previous,w+12,12);StereoEmitter anchor;
+        anchor.record(4,7,30,eyes[first],eyes[1-first],100);
+        check(!anchor.apply(3,7,30,w,inv,previous)&&!anchor.apply(4,8,30,w,inv,previous)&&
+              !anchor.apply(4,7,32,w,inv,previous),"wrong camera, epoch or stale pair rejected");
+        float observer[4]={eyes[first][0],eyes[first][1],eyes[first][2],1.234f};
+        check(!anchor.centerSimulationObserver(4,8,31,observer),"no observer across camera cut");
+        check(anchor.centerSimulationObserver(4,7,31,observer) && !std::memcmp(observer,midpoint,12) &&
+              observer[3]==1.234f,"binocular observer independent of first eye; authored FOV retained");
+        observer[0]+=100;
+        check(!anchor.centerSimulationObserver(4,7,31,observer),"foreign origin preserved");
+        check(anchor.apply(4,7,31,w,inv,previous),"native emitter rebased");
+        for(int col=0;col<3;++col){
+            check(std::fabs(w[12+col]-midpoint[col])<.0001f&&previous[col]==w[12+col],"eye-order independent center and next tick");
+            const double projected=double(w[12])*inv[col]+double(w[13])*inv[4+col]+double(w[14])*inv[8+col];
+            check(inv[12+col]==float(-projected),"inverse translation is the correctly rounded negative projection of the shared center");
+        }
+        check(!anchor.apply(4,7,31,w,inv,previous),"no second shift of the same generated data");
+        float prior[16],next[16];std::memcpy(prior,inv,64);prior[12]+=3.0f;
+        EmitterHistory history;history.synchronize(false,10,anchor,prior);
+        std::memcpy(w+12,eyes[1-first],12);std::memcpy(previous,w+12,12);
+        check(anchor.apply(4,7,31,w,inv,previous),"opposite eye also uses shared origin");
+        std::memcpy(next,inv,64);history.synchronize(true,11,anchor,next);
+        check(next[12]==inv[12],"other weather managers keep their history");
+        history.synchronize(true,10,anchor,next);
+        check(!std::memcmp(prior,next,64),"same pair sees identical previous emitter transform");
+        anchor.frame++;std::memcpy(next,inv,64);history.synchronize(true,10,anchor,next);
+        check(next[12]==inv[12],"a later pair cannot use stale emitter history");
+    }
+    {
+        using particle_basis::EmitterMotion;
+        using particle_basis::StereoEmitter;
+        StereoEmitter before,after;
+        const float oldEye[3]={97,200,6},oldOther[3]={103,200,6};
+        const float newEye[3]={104,199,6},newOther[3]={104,205,6};
+        before.record(5,9,20,oldEye,oldOther,100,90);
+        after.record(5,9,21,newEye,newOther,100,91);
+        EmitterMotion motion;
+        motion.advance(before,after);
+        motion.advance(after,after); // repeated publication during the current render
+        constexpr float dt=.125f;
+        for(unsigned i=0;i<2;++i)for(unsigned j=0;j<2;++j) {
+            const float *prev=i?oldOther:oldEye,*curr=j?newOther:newEye;
+            float v[4]={(curr[0]-prev[0])/dt,(curr[1]-prev[1])/dt,17.f,29.f};
+            check(motion.centerVelocity(after,curr,prev,dt,v),"verified eye velocity corrected");
+            check(v[0]==32.f && v[1]==16.f && v[2]==17.f && v[3]==29.f,
+                  "all eye orders preserve translation, height velocity and adjacent field");
+        }
+        const float turnLeft[3]={100,197,6},turnRight[3]={100,203,6};
+        after.record(5,9,21,turnLeft,turnRight,100,91);
+        float spin[3]={24,-24,1};
+        check(motion.centerVelocity(after,turnLeft,oldEye,dt,spin) && spin[0]==0 && spin[1]==0,
+              "turning about a stationary headset center gives the rain no sideways speed");
+        const float translationLeft[3]={101,202,6},translationRight[3]={107,202,6};
+        after.record(5,9,21,translationLeft,translationRight,100,91);
+        float walking[3]={32,16,7};
+        check(!motion.centerVelocity(after,translationLeft,oldEye,dt,walking) && walking[0]==32 && walking[1]==16,
+              "straight translation is bit-identical");
+        after.record(5,9,21,newEye,newOther,100,91);
+        float dv[4]={56,-7,123,456},orig[4];std::memcpy(orig,dv,sizeof(dv));
+        check(!motion.centerVelocity(after,newEye,oldEye,dt,dv) && !std::memcmp(dv,orig,sizeof(dv)),
+              "independently authored native velocity is never partially overwritten");
+        dv[1]=-8;
+        check(!motion.centerVelocity(after,newEye,oldEye,0,dv) &&
+              !motion.centerVelocity(after,newEye,oldEye,NAN,dv) &&
+              !motion.centerVelocity(after,newEye,newEye,dt,dv),"freeze, invalid timestep and camera-cut guards");
+        const float unknownPos[3]={97,201,6};
+        check(!motion.centerVelocity(after,newEye,unknownPos,dt,dv),"unmatched previous native position");
+        StereoEmitter changed=after;changed.frame++;motion.advance(before,changed);
+        float twoEyes[3]={56,-8,123};
+        check(motion.centerVelocity(changed,newEye,oldEye,dt,twoEyes) && twoEyes[0]==32 && twoEyes[1]==16,
+              "adjacent simulated ticks can have two render IDs between first eyes");
+        changed.simulationTick++;motion.advance(before,changed);
+        check(!motion.centerVelocity(changed,newEye,oldEye,dt,dv),"missed tick discards old pair");
+        changed=after;changed.camera++;motion.advance(before,changed);
+        check(!motion.centerVelocity(changed,newEye,oldEye,dt,dv),"camera change discards old pair");
+        changed=after;changed.epoch++;motion.advance(before,changed);
+        check(!motion.centerVelocity(changed,newEye,oldEye,dt,dv),"epoch change discards old pair");
+        before.frame=0xffffffffu;after.frame=0;
+        before.simulationTick=UINT64_MAX;after.simulationTick=0;motion.advance(before,after);
+        check(motion.centerVelocity(after,newEye,oldEye,dt,dv),"valid pair across frame counter wrap");
     }
     std::printf("particle basis: %d failures\n", failures); return failures ? 1 : 0;
 }

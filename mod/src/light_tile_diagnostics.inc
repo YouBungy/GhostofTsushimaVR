@@ -19,19 +19,27 @@ using PlaneGrid=void (*)(u8 *,const int *,int,int *,int,float *,int,float *,int 
 static PlaneGrid nativePlanes=nullptr;
 static void hPlaneGrid(u8 *cam,const int *viewport,int tile,int *rect,
                       int xc,float *x,int yc,float *y,int *nx,int *ny) {
+    const bool owned=planeCamera && planeCamera==cam && repairPlanes.load() && tile==16;
+    // The light producer omits both optional count outputs. Ask the native
+    // builder for its actual counts before replacing either mapped plane array.
+    int nativeX=0,nativeY=0;
+    if(owned) {
+        if(!nx) nx=&nativeX;
+        if(!ny) ny=&nativeY;
+    }
     nativePlanes(cam,viewport,tile,rect,xc,x,yc,y,nx,ny);
-    // 57F6A0 calls synchronously with mapped upload buffers. No other caller,
-    // shadow camera, flat render, or alternate-frame mode owns this scope.
-    if(!planeCamera||planeCamera!=cam||!repairPlanes.load()||tile!=16||
-       !cam||!readable(cam,0x6B4)||!rect||!readable(rect,16)||!x||!y) return;
+    if(!owned||!readable(cam,0x6B4)||!viewport||!readable(viewport,16)||!rect||!readable(rect,16)||!x||!y) return;
     const int64_t width=int64_t(rect[2])-rect[0],height=int64_t(rect[3])-rect[1];
     if(width<=0||height<=0||width>8192||height>8192) return;
     const int tx=int((width+15)/16),ty=int((height+15)/16);
-    if(xc<=tx||yc<=ty||!readable(x,size_t(tx+1)*16)||!readable(y,size_t(ty+1)*16)) return;
-    const bool fixed=light_tile_planes::grid((const float *)(cam+0x430),(const float *)(cam+0x6A4),tx,ty,xc,x,yc,y);
+    if(!readable(nx,sizeof(int))||!readable(ny,sizeof(int))||*nx!=tx||*ny!=ty||
+       xc<=tx||yc<=ty||!readable(x,size_t(tx+1)*16)||!readable(y,size_t(ty+1)*16)) return;
+    const bool fixed=light_tile_planes::grid((const float *)(cam+0x430),viewport,rect,tx,ty,xc,x,yc,y);
     static std::atomic<unsigned> samples{0};
-    if(samples.fetch_add(1)<4) logf("LIGHT PLANES: eye %d tiles %d/%d applied %d",g_zPhase.load(),tx,ty,fixed);
+    if(samples.load(std::memory_order_relaxed)<4 && samples.fetch_add(1,std::memory_order_relaxed)<4)
+        logf("LIGHT PLANES: eye %d tiles %d/%d applied %d",g_camEye.load(),tx,ty,fixed);
 }
+#ifdef GOTVR_ISOLATED_VR_TEST
 static std::atomic<u64> paramsUntil{0};
 static u64 paramsSeen=0,paramsNext=0;static unsigned paramsPairs=0;
 static u32 paramsFrame=0;static u8 *paramsLeft=nullptr;
@@ -62,17 +70,19 @@ static void hLightDispatch(u8 *owner,u8 *cam,u8 *ctx) {
     ++dispatchSamples;
     auto *gl=taa::listOf(ctx);
     const u8 *block=*(u8 **)(owner+0x280);
-    const u8 *general=*(u8 **)(g_base+0x1EBCCE0);
+    const u8 *general=*(u8 **)(g_base+GV_RVA(0x1EBCCE0));
     logf("LIGHT DISPATCH frame %u eye %d owner %p cam %p ctx %p list %p type %d async %u ctxMode %u params before %p after %p general %p",
          *(u32 *)(g_base+RVA_FRAMECTR),g_zPhase.load(),owner,cam,ctx,gl,gl?(int)gl->GetType():-1,
-         *(u8 *)(g_base+0x1CC1029),*(u32 *)(ctx+0x2A0C),before,block,general);
+         *(u8 *)(g_base+GV_RVA(0x1CC1029)),*(u32 *)(ctx+0x2A0C),before,block,general);
 }
+#endif
 static u8 *hLightParams(u8 *cam,u8 *ctx) {
     u8 *out;
     { struct Scope { u8 *old; explicit Scope(u8 *c):old(planeCamera){planeCamera=c;} ~Scope(){planeCamera=old;} } scope(
-        g_cfg.xr==4&&g_zPhase.load()>=0&&!g_afw.load()&&!g_flatRender.load()&&
-        cam==*(u8 **)(g_base+RVA_CAMA)?cam:nullptr);
+        light_tile_planes::sourceView(g_cfg.xr,g_flatRender.load(),cam && cam==*(u8 **)(g_base+RVA_CAMA),
+                                      g_zPhase.load(),g_camEye.load())?cam:nullptr);
       out=nativeParams(cam,ctx); }
+#ifdef GOTVR_ISOLATED_VR_TEST
     const u64 end=paramsUntil.load(),now=GetTickCount64();
     if(end!=paramsSeen){paramsSeen=end;paramsNext=0;paramsPairs=0;paramsPending=false;}
     const int eye=g_zPhase.load();
@@ -99,19 +109,23 @@ static u8 *hLightParams(u8 *cam,u8 *ctx) {
         logf("LIGHT PARAMS ownership pair %u: distinct %d left readable %d overwritten fields %u",paramsPairs,out!=paramsLeft,available,changed);
         paramsPending=false;++paramsPairs;
     }
+#endif
     return out;
 }
 static void installParams(){
-    const Sig s={"tiled light parameter producer",0x57F6A0,"48 8B C4 48 89 58 18 48 89 68 20 56 57 41 54 41 56 41 57 48 81 EC 40 01 00 00"};
+    const Sig s={"tiled light parameter producer",GV_RVA(0x57F6A0),"48 8B C4 48 89 58 18 48 89 68 20 56 57 41 54 41 56 41 57 48 81 EC 40 01 00 00"};
     const auto status=checkSig(s)?MH_CreateHook(g_base+s.rva,(void *)hLightParams,(void **)&nativeParams):MH_ERROR_NOT_EXECUTABLE;
     logf("LIGHT PARAMS: scoped producer hook %s",MH_StatusToString(status));
-    const Sig planes={"tiled light plane builder",0x57FCD0,"4C 8B DC 56 57 41 54 48 81 EC 00 01 00 00"};
+    const Sig planes={"tiled light plane builder",GV_RVA(0x57FCD0),"4C 8B DC 56 57 41 54 48 81 EC 00 01 00 00"};
     const auto planeStatus=status==MH_OK&&checkSig(planes)?MH_CreateHook(g_base+planes.rva,(void *)hPlaneGrid,(void **)&nativePlanes):MH_ERROR_NOT_EXECUTABLE;
-    logf("LIGHT PLANES: scoped native-stereo correction %s",MH_StatusToString(planeStatus));
-    const Sig dispatch={"tiled light dispatch",0x580460,"40 53 55 56 57 41 54 41 56 41 57 48 81 EC 80 00 00 00"};
+    logf("LIGHT PLANES: scoped VR source-eye correction %s",MH_StatusToString(planeStatus));
+#ifdef GOTVR_ISOLATED_VR_TEST
+    const Sig dispatch={"tiled light dispatch",GV_RVA(0x580460),"40 53 55 56 57 41 54 41 56 41 57 48 81 EC 80 00 00 00"};
     const auto dispatchStatus=checkSig(dispatch)?MH_CreateHook(g_base+dispatch.rva,(void *)hLightDispatch,(void **)&nativeDispatch):MH_ERROR_NOT_EXECUTABLE;
     logf("LIGHT DISPATCH: bounded consumer/queue probe %s",MH_StatusToString(dispatchStatus));
+#endif
 }
+#ifdef GOTVR_ISOLATED_VR_TEST
 static std::atomic<u64> until{0};
 static u64 seen=0,next=0;static unsigned pairs=0;static u32 leftFrame=0;
 static bool pending=false;static u8 *leftBlock=nullptr;static u32 leftDesc[9]{};
@@ -187,4 +201,5 @@ struct Scope {
         if(phase==1)logf("LIGHT TILES content comparison: records equal %d memberships equal %d (different native views may legitimately differ)",lightReadable&&leftLights&&leftLights==lightHash,tileReadable&&leftTiles&&leftTiles==tileHash);
     }
 };
+#endif
 }

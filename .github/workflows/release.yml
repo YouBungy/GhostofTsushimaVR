@@ -61,5 +61,5 @@ jobs:
             echo "SHA-256  $(sha256sum "$RUNNER_TEMP/out/GoTVRLauncher.exe" | cut -d' ' -f1)  GoTVRLauncher.exe"
             echo '```'
           } > "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" "$RUNNER_TEMP/out/GoTVRLauncher.exe" "$RUNNER_TEMP/out/latest.json" \
+          gh release create "$TAG" "$RUNNER_TEMP/out/GoTVRLauncher.exe" "$RUNNER_TEMP/out/GoTVR-Manual.zip" "$RUNNER_TEMP/out/latest.json" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "GoTVR $TAG - $TITLE" --notes-file "$RUNNER_TEMP/notes.md" --latest

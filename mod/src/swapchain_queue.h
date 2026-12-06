@@ -10,6 +10,12 @@
 // swapchain retrieves the device, not the queue passed to CreateSwapChain.
 // Attach that queue to the actual buffers; never retain the swapchain itself.
 namespace swapchain_queue {
+// The desktop monitor must not pace a VR session. Preserve flat play, unrelated
+// swapchains and DXGI's occlusion probes. Do not invent tearing/nonblocking flags:
+// those require swapchain support and different error handling.
+constexpr UINT presentInterval(UINT requested, UINT flags, bool vr, bool gameSwapchain) {
+    return vr && gameSwapchain && !(flags & DXGI_PRESENT_TEST) ? 0u : requested;
+}
 // Keep the injected copy and its Present in the same critical section. Without
 // this, another presenter can rotate the buffer while the copy is being built.
 // CRITICAL_SECTION is recursive for DXGI's Present -> Present1 call chains.
@@ -84,6 +90,17 @@ struct NativeFactoryImage {
         if(address<nt->OptionalHeader.ImageBase || address-nt->OptionalHeader.ImageBase>=nt->OptionalHeader.SizeOfImage)return nullptr;
         const DWORD code=DWORD(address-nt->OptionalHeader.ImageBase);
         return rva(code,16,true)?reinterpret_cast<unsigned char*>(module)+code:nullptr;
+    }
+    // True when the loaded method body still begins with DXGI's own on-disk
+    // bytes: no other program has written a detour over its prologue.
+    bool pristine(const void* fn,size_t n) const {
+        if(!nt || !fn || n>32)return false;
+        const auto offset=reinterpret_cast<uintptr_t>(fn)-reinterpret_cast<uintptr_t>(module);
+        if(offset>=nt->OptionalHeader.SizeOfImage)return false;
+        const auto* disk=rva(DWORD(offset),n,true);if(!disk)return false;
+        unsigned char loaded[32]{};SIZE_T copied=0;
+        if(!ReadProcessMemory(GetCurrentProcess(),fn,loaded,n,&copied) || copied!=n)return false;
+        return std::memcmp(disk,loaded,n)==0;
     }
 };
 static bool sameObject(IUnknown* a, IUnknown* b) {
@@ -165,8 +182,25 @@ static bool resized(IDXGISwapChain* chain, IUnknown* const* perBuffer=nullptr) {
     if(!sc || FAILED(sc->GetPrivateData(queueKey,&size,&q)))return false;
     const bool ok=remember(sc,q);if(q)q->Release();return ok;
 }
-static void created(HRESULT hr,IDXGISwapChain* chain,IUnknown* q) {
+// Native factory wrappers run only on swapchain creation. The instruction window
+// is the game's verified primary CreateSwapChainForHwnd call through factory slot
+// 15 and its HRESULT test (current retail return RVA 0x4338ac). Wrappers that
+// call DXGI from another module remain provisional until the game's own Present.
+static bool nativeGameHwndCaller(const void* returnAddress){
+    MEMORY_BASIC_INFORMATION region{};
+    const uintptr_t address=reinterpret_cast<uintptr_t>(returnAddress);
+    if(address<18||!VirtualQuery(returnAddress,&region,sizeof(region))||
+       region.AllocationBase!=GetModuleHandleW(nullptr))return false;
+    static constexpr unsigned char site[]={0x4c,0x8d,0x8d,0x50,0x01,0x00,0x00,0x49,0x8b,0xd4,
+        0x48,0x8b,0x4c,0x24,0x48,0xff,0x53,0x78,0x8b,0xf8,0x85,0xc0,0x41,0x0f,0x99,0xc4,0x85,0xc0};
+    unsigned char bytes[sizeof(site)]{};SIZE_T copied=0;
+    return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address-18),
+        bytes,sizeof(bytes),&copied)&&copied==sizeof(bytes)&&!std::memcmp(bytes,site,sizeof(site));
+}
+static void (*observeStartupQueue)(IUnknown*,bool)=nullptr;
+static void created(HRESULT hr,IDXGISwapChain* chain,IUnknown* q,const void* hwndCaller=nullptr) {
     if(SUCCEEDED(hr) && chain){const bool ok=remember(chain,q);
+        if(observeStartupQueue)observeStartupQueue(static_cast<IUnknown*>(native(q)),hwndCaller&&nativeGameHwndCaller(hwndCaller));
         if(report)report("PRESENT QUEUE: native DXGI creation %s (swapchain %p queue %p)",ok?"verified":"unavailable",chain,native(q));}
 }
 using Create=HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory*,IUnknown*,DXGI_SWAP_CHAIN_DESC*,IDXGISwapChain**);
@@ -180,7 +214,7 @@ static CreateComposition originalComposition=nullptr;
 static HRESULT STDMETHODCALLTYPE create(IDXGIFactory* f,IUnknown* q,DXGI_SWAP_CHAIN_DESC* d,IDXGISwapChain** out){
     const HRESULT hr=originalCreate(f,q,d,out);created(hr,SUCCEEDED(hr)&&out?*out:nullptr,q);return hr;}
 static HRESULT STDMETHODCALLTYPE hwnd(IDXGIFactory2* f,IUnknown* q,HWND w,const DXGI_SWAP_CHAIN_DESC1* d,const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* full,IDXGIOutput* restrictTo,IDXGISwapChain1** out){
-    const HRESULT hr=originalHwnd(f,q,w,d,full,restrictTo,out);created(hr,SUCCEEDED(hr)&&out?*out:nullptr,q);return hr;}
+    const HRESULT hr=originalHwnd(f,q,w,d,full,restrictTo,out);created(hr,SUCCEEDED(hr)&&out?*out:nullptr,q,__builtin_return_address(0));return hr;}
 static HRESULT STDMETHODCALLTYPE core(IDXGIFactory2* f,IUnknown* q,IUnknown* window,const DXGI_SWAP_CHAIN_DESC1* d,IDXGIOutput* restrictTo,IDXGISwapChain1** out){
     const HRESULT hr=originalCore(f,q,window,d,restrictTo,out);created(hr,SUCCEEDED(hr)&&out?*out:nullptr,q);return hr;}
 static HRESULT STDMETHODCALLTYPE composition(IDXGIFactory2* f,IUnknown* q,const DXGI_SWAP_CHAIN_DESC1* d,IDXGIOutput* restrictTo,IDXGISwapChain1** out){
@@ -209,5 +243,120 @@ static bool install(Log log=nullptr) {
     f->Release();
     if(queued){const auto status=MH_ApplyQueued();all=all && status==MH_OK;}
     return all;
+}
+
+// Late injection can miss CreateSwapChain entirely. UEVR measures queue offsets
+// on a disposable native swapchain. Measure the PER-BUFFER array here: DXGI also
+// retains the original queue elsewhere, which is wrong after ResizeBuffers1.
+// No fixed DXGI offsets, device creation, visible window, or application IAT edits.
+static size_t readObject(const void* object,void* bytes,size_t size) {
+    SIZE_T copied=0;ReadProcessMemory(GetCurrentProcess(),object,bytes,size,&copied);
+    return copied;
+}
+struct QueueLayout { void* vtable=nullptr;void* queueVtable=nullptr;size_t offset=0; };
+// The calibration chains share the game swapchain's class and vtable, so a
+// program that hooked that vtable or method (an overlay) would run on chains it
+// never saw created. Liam, 25 Nov: the Steam overlay's ResizeBuffers1 hook read
+// address 0x18 on the second calibration resize (gameoverlayrenderer64.dll
+// +0x80100, called from this measurement). Call DXGI's own method, taken from
+// dxgi.dll's on-disk vtable; refuse when its body is patched.
+using Resize1=HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain3*,UINT,UINT,UINT,DXGI_FORMAT,UINT,const UINT*,IUnknown* const*);
+static const char* refusal="";
+// GoTVR's own ResizeBuffers1 hook (gotvr.cpp queueResize) patches the same body.
+// Its trampoline runs DXGI's original bytes when they were pristine at hook time.
+static void* ownResize1Target=nullptr;static Resize1 ownResize1Original=nullptr;
+static void noteOwnResize1(void* target,void* original) {
+    // Only a hook placed over DXGI's untouched body may stand in for it.
+    NativeFactoryImage image;
+    if(!target || !original || !image.open(reinterpret_cast<void**>(target)) || !image.pristine(target,16))return;
+    ownResize1Target=target;ownResize1Original=reinterpret_cast<Resize1>(original);
+}
+static Resize1 nativeResize1(IDXGISwapChain3* chain) {
+    void** vt=nullptr;if(!chain || readObject(chain,&vt,sizeof vt)!=sizeof vt || !vt){refusal="swapchain vtable unreadable";return nullptr;}
+    NativeFactoryImage image;
+    if(!image.open(vt)){refusal="swapchain vtable is not DXGI's own";return nullptr;}
+    void* fn=image.method(&vt[39]);
+    if(!fn){refusal="DXGI ResizeBuffers1 not found in dxgi.dll";return nullptr;}
+    if(fn==ownResize1Target && ownResize1Original)return ownResize1Original;
+    // The slot may hold an adjustor thunk (sub rcx,imm8 / jmp rel32): an overlay
+    // that patched the body behind it is still a hook, so check each hop in DXGI.
+    const unsigned char* code=static_cast<const unsigned char*>(fn);
+    for(unsigned hop=0;;++hop){
+        if(hop==4){refusal="DXGI ResizeBuffers1 thunk chain too long";return nullptr;}
+        if(!image.pristine(code,16)){refusal="DXGI ResizeBuffers1 is hooked by another program";return nullptr;}
+        size_t at=0;if(code[0]==0x48 && code[1]==0x83 && code[2]==0xE9)at=4;
+        if(code[at]!=0xE9)break;
+        int32_t rel=0;std::memcpy(&rel,code+at+1,sizeof rel);code+=at+5+rel;
+        const uintptr_t offset=reinterpret_cast<uintptr_t>(code)-reinterpret_cast<uintptr_t>(image.module);
+        if(offset>=image.nt->OptionalHeader.SizeOfImage || !image.rva(DWORD(offset),16,true)){refusal="DXGI ResizeBuffers1 leaves dxgi.dll";return nullptr;}
+    }
+    return reinterpret_cast<Resize1>(fn);
+}
+static bool measureQueueLayout(IDXGISwapChain3* actual,ID3D12Device* device,QueueLayout& layout) {
+    if(!actual || !device || !originalComposition)return false;
+    struct Probe {
+        IDXGIFactory2* factory=nullptr;IDXGISwapChain3* chain[2]{};ID3D12CommandQueue* q[3]{};
+        ~Probe(){for(auto* p:chain)if(p)p->Release();for(auto* p:q)if(p)p->Release();if(factory)factory->Release();}
+    } p;
+    IDXGIFactory2* parent=nullptr;
+    if(FAILED(actual->GetParent(IID_PPV_ARGS(&parent))) || !parent)return false;
+    const HRESULT parentResult=static_cast<IUnknown*>(native(parent))->QueryInterface(IID_PPV_ARGS(&p.factory));parent->Release();
+    if(FAILED(parentResult) || !p.factory)return false;
+    D3D12_COMMAND_QUEUE_DESC qd{};
+    for(auto& q:p.q)if(FAILED(device->CreateCommandQueue(&qd,IID_PPV_ARGS(&q))))return false;
+    DXGI_SWAP_CHAIN_DESC1 d{};d.Width=d.Height=16;d.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+    d.SampleDesc.Count=1;d.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;d.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    void* actualVtable=nullptr;if(readObject(actual,&actualVtable,sizeof actualVtable)!=sizeof actualVtable)return false;
+    for(unsigned i=0;i<2;++i){
+        d.BufferCount=i?2:3;IDXGISwapChain1* base=nullptr;
+        if(FAILED(originalComposition(p.factory,p.q[i],&d,nullptr,&base)) || !base)return false;
+        const HRESULT result=base->QueryInterface(IID_PPV_ARGS(&p.chain[i]));base->Release();
+        if(FAILED(result) || !p.chain[i] || *reinterpret_cast<void**>(p.chain[i])!=actualVtable)return false;
+    }
+    const Resize1 resize1=nativeResize1(p.chain[0]);if(!resize1)return false;
+    constexpr size_t words=512;uintptr_t snapshots[3][words]{};size_t bytes[3]{};
+    const UINT nodes[3]={1,1,1};
+    IUnknown* permutations[3][3]={{p.q[2],p.q[1],p.q[0]},{p.q[1],p.q[0],p.q[2]},{p.q[0],p.q[2],nullptr}};
+    for(unsigned i=0;i<3;++i){
+        const unsigned which=i==2?1:0,count=i==2?2:3;
+        if(FAILED(resize1(p.chain[which],count,16,16,d.Format,0,nodes,permutations[i]))){refusal="calibration resize failed";return false;}
+        bytes[i]=readObject(p.chain[which],snapshots[i],sizeof snapshots[i]);
+    }
+    size_t found=0;unsigned matches=0;
+    for(size_t off=sizeof(void*);off+3*sizeof(void*)<=sizeof snapshots[0];off+=sizeof(void*)){
+        bool match=true;
+        for(unsigned i=0;i<3 && match;++i){const unsigned count=i==2?2:3;
+            if(off+count*sizeof(void*)>bytes[i]){match=false;break;}
+            for(unsigned j=0;j<count;++j)if(snapshots[i][off/sizeof(void*)+j]!=reinterpret_cast<uintptr_t>(permutations[i][j])){match=false;break;}}
+        if(match){found=off;++matches;}
+    }
+    if(matches!=1){refusal=matches?"queue layout ambiguous":"queue layout not found";return false;}
+    layout={actualVtable,*reinterpret_cast<void**>(p.q[0]),found};return true;
+}
+static bool recover(IDXGISwapChain3* chain) {
+    if(!chain)return false;
+    auto* sc=static_cast<IDXGISwapChain3*>(native(chain));
+    ID3D12Device* proxyDevice=nullptr;if(FAILED(sc->GetDevice(IID_PPV_ARGS(&proxyDevice))) || !proxyDevice)return false;
+    auto* device=static_cast<ID3D12Device*>(native(proxyDevice));
+    refusal="";QueueLayout layout;const bool measured=measureQueueLayout(sc,device,layout);
+    // Only certify the buffer counts exercised by both calibration chains.
+    DXGI_SWAP_CHAIN_DESC desc{};bool valid=measured && SUCCEEDED(sc->GetDesc(&desc)) && desc.BufferCount>=2 && desc.BufferCount<=3;
+    ID3D12CommandQueue* queues[16]{};IUnknown* objects[16]{};
+    for(UINT i=0;i<desc.BufferCount && valid;++i){
+        void* candidate=nullptr;void* vt=nullptr;
+        valid=readObject(reinterpret_cast<const char*>(sc)+layout.offset+i*sizeof(void*),&candidate,sizeof candidate)==sizeof candidate && candidate &&
+            readObject(candidate,&vt,sizeof vt)==sizeof vt && vt==layout.queueVtable;
+        if(!valid)break;
+        valid=SUCCEEDED(static_cast<IUnknown*>(candidate)->QueryInterface(IID_PPV_ARGS(&queues[i]))) && queues[i];
+        ID3D12Device* owner=nullptr;
+        if(valid)valid=queues[i]->GetDesc().Type==D3D12_COMMAND_LIST_TYPE_DIRECT &&
+            SUCCEEDED(queues[i]->GetDevice(IID_PPV_ARGS(&owner))) && sameObject(owner,device);
+        if(owner)owner->Release();objects[i]=queues[i];
+    }
+    if(valid)valid=remember(sc,objects[0],objects);
+    for(auto* q:queues)if(q)q->Release();proxyDevice->Release();
+    if(report)report("PRESENT QUEUE: late native recovery %s (measured per-buffer layout, %u buffers)%s%s",valid?"verified":"refused",desc.BufferCount,
+        !valid && *refusal?" - ":"",valid?"":refusal);
+    return valid;
 }
 } // namespace swapchain_queue

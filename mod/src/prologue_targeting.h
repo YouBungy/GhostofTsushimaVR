@@ -1,4 +1,5 @@
 #pragma once
+#include "game_layout.h"
 #include <cstdint>
 #include <cstddef>
 #include <cstring>
@@ -8,7 +9,7 @@
 // Caller serializes Watch and supplies a fault-contained, bounded read callback.
 namespace prologue_targeting {
 constexpr uint64_t taskKey=0xbb3b87c5c1a21901ull,parentKey=0x6767b1d2b27aaa3full;
-constexpr uintptr_t taskVtable=0x1136fb0,taskTableRva=0x33b5020,parentTableRva=0x33b5028,timeManagerRva=0x34d8c58;
+const uintptr_t taskVtable=GV_RVA(0x1136fb0),taskTableRva=GV_RVA(0x33b5020),parentTableRva=GV_RVA(0x33b5028),timeManagerRva=GV_RVA(0x34d8c58);
 constexpr uint64_t freshnessMs=100;
 struct Frame {uintptr_t hero=0;uint64_t rigEpoch=0;int rigKind=0;uint64_t now=0;bool flat=false;};
 inline bool valid(Frame f){return f.hero&&f.rigEpoch&&f.rigKind==655&&f.now&&!f.flat;}

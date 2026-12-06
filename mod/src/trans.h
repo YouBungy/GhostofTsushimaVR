@@ -1,3 +1,4 @@
+#include "game_layout.h"
 // trans.h - 0.22.72 AFW: the transparency layer, measured (docs/AFW_TRANSPARENCY_PLAN.md sections 2 and 3).
 //
 // Owner: "Drop the colour-based fire mask. Pass 56 is the complete list of transparent pixels: hook its pre/main in the pass table (as capPre), copy the
@@ -178,7 +179,7 @@ static void candidates(u8 *base, u32 len, const char *nm) {
 enum { NL = 6 };
 static std::atomic<int> bindLog{12}, tgtMode{100}, nL{0}, curIdx{-1}; static std::atomic<u64> nBind56{0}, nPostLate{0};
 static u8 *lRec[NL]; static ID3D12Resource *lNat[NL]; static ID3D12Resource *lFor = nullptr; static SRWLOCK lLock = SRWLOCK_INIT; static ID3D12Resource *curNat = nullptr; static u8 *curRec = nullptr;
-static u8 *mainV() { return g_base + 0x1EBD2C0 + 0x1ED70; }   // r1::mainView()
+static u8 *mainV() { return g_base + GV_RVA(0x1EBD2C0) + 0x1ED70; }   // r1::mainView()
 static bool mainCtx(u8 *ctx) { u8 *v = *(u8 **)(ctx + 0x2A60); if (v == mainV()) return true; return v && !((u64)v & 7) && readable(v + 0x10, 8) && *(u8 **)(v + 0x10) == mainV(); }
 static void onBind(u8 *ctx) {   // after RT_Bind, any context
     if(g_flatRender.load()) return;

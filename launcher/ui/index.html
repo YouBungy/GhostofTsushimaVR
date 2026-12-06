@@ -2,34 +2,35 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>GoTVR · Winds of Tsushima</title>
+  <title>GoTVR Launcher</title>
   <link rel="icon" href="assets/launcher-icon.ico" sizes="any">
   <link rel="icon" href="assets/launcher-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="theme.css">
   <link rel="stylesheet" href="launcher.css">
-  <script src="defaults/owner-defaults.js" defer></script><script src="catalog.js" defer></script><script src="crash-report.js" defer></script><script src="native.js" defer></script><script src="app.js" defer></script>
+  <script src="defaults/owner-defaults.js" defer></script><script src="catalog.js" defer></script><script src="crash-report.js" defer></script><script src="guide.js" defer></script><script src="native.js" defer></script><script src="app.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
   <div class="shell">
     <aside class="sidebar">
       <a href="#play" class="brand" aria-label="GoTVR home"><span class="crest" aria-hidden="true">❖</span><span>GHOST<span class="brand-small">OF TSUSHIMA</span><span class="brand-vr">VIRTUAL REALITY</span></span></a>
-      <div class="side-rule"></div><p class="eyebrow side-caption">THE ISLAND AWAITS</p>
+      <div class="side-rule"></div>
       <nav aria-label="Main navigation">
         <a href="#play" data-page="play"><span class="nav-icon">◈</span>Play<span class="nav-number">01</span></a>
         <a href="#settings" data-page="settings"><span class="nav-icon">☷</span>Settings<span class="nav-number">02</span></a>
         <a href="#controls" data-page="controls"><span class="nav-icon">⌘</span>Controls<span class="nav-number">03</span></a>
         <a href="#updates" data-page="updates"><span class="nav-icon">↻</span>Updates<span class="nav-number">04</span></a>
       </nav>
-      <div class="side-bottom"><div class="wind-mark" aria-hidden="true">〰<br>〰</div><p>Follow the wind.</p><button class="quiet" id="appearance">◐ &nbsp; Ink cinema</button><div class="side-rule"></div><span class="eyebrow">GOTVR / WINDOWS</span><small>Independent fan project</small></div>
+      <div class="side-bottom"><button class="quiet" id="appearance">◐ &nbsp; Black and white</button><div class="side-rule"></div><span class="eyebrow">GOTVR / WINDOWS</span><small>Independent fan project</small></div>
     </aside>
     <div class="workspace">
       <header class="topbar"><span>DIRECTOR’S CUT <span class="top-divider">/</span> <span id="breadcrumb">PLAY</span></span><span class="preview-label"><span class="dot"></span> GOTVR LAUNCHER</span></header>
       <main id="content" tabindex="-1"></main>
-      <footer class="footer"><span>WINDS OF TSUSHIMA</span><a href="#crash" class="inline-link">Report a problem ↗</a><span>Independent VR mod for Director’s Cut</span></footer>
+      <footer class="footer"><span>GOTVR</span><a href="#crash" class="inline-link">Report a problem ↗</a><a href="#" class="inline-link" id="guide-open">First steps</a><span>Independent VR mod for Director’s Cut</span></footer>
     </div>
   </div>
   <dialog id="dialog" aria-labelledby="dialog-title"><div id="dialog-body"></div><div class="dialog-actions"><button id="dialog-close">Close</button><button id="dialog-confirm" class="primary" hidden>Confirm</button></div></dialog>
+  <dialog id="guide" aria-labelledby="guide-title"><div class="guide-head"><h2 id="guide-title"></h2><span class="eyebrow" id="guide-step"></span></div><div id="guide-body"></div><div class="dialog-actions"><button class="quiet" id="guide-skip">Close</button><span class="guide-gap"></span><button id="guide-back">Back</button><button id="guide-next" class="primary">Next</button></div></dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

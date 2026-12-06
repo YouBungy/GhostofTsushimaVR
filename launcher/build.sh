@@ -26,7 +26,7 @@ cp third_party/openxr/LICENSE.txt "$OUT/OpenXR-LICENSE.txt"
 
 # UI: only what the launcher serves.
 rm -rf "$OUT/ui"; mkdir -p "$OUT/ui/launcher/assets" "$OUT/ui/launcher/defaults" "$OUT/ui/fonts"
-cp ui/index.html ui/app.js ui/native.js ui/launcher.css ui/theme.css ui/catalog.js ui/crash-report.js "$OUT/ui/launcher/"
+cp ui/index.html ui/app.js ui/native.js ui/launcher.css ui/theme.css ui/catalog.js ui/crash-report.js ui/guide.js "$OUT/ui/launcher/"
 cp ui/assets/* "$OUT/ui/launcher/assets/"
 cp ui/defaults/owner-defaults.ini ui/defaults/owner-defaults.js "$OUT/ui/launcher/defaults/"
 cp fonts/* "$OUT/ui/fonts/"
@@ -34,6 +34,7 @@ cp fonts/* "$OUT/ui/fonts/"
 if [ -n "$PAYLOAD" ]; then
   test -f "$PAYLOAD/xinput1_4.dll" && test -f "$PAYLOAD/GoTVR/GoTVRHost.exe" || { echo "PAYLOAD needs xinput1_4.dll and GoTVR/GoTVRHost.exe" >&2; exit 1; }
   rm -rf "$OUT/payload"; mkdir -p "$OUT/payload/GoTVR"
+  if [ -f "$PAYLOAD/HID.DLL" ]; then cp "$PAYLOAD/HID.DLL" "$OUT/payload/"; fi
   cp "$PAYLOAD/xinput1_4.dll" "$OUT/payload/"
   cp "$PAYLOAD/GoTVR/GoTVRHost.exe" "$OUT/payload/GoTVR/"
   [ -f "$PAYLOAD/GoTVR/openxr_loader.dll" ] && cp "$PAYLOAD/GoTVR/openxr_loader.dll" "$OUT/payload/GoTVR/"

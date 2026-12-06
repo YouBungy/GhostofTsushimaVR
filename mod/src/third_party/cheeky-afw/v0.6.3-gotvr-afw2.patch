@@ -1,5 +1,5 @@
 diff --git a/shared/version.h b/shared/version.h
-index 44ef2c0..0c16686 100644
+index 91b7a24..cbab6d6 100644
 --- a/shared/version.h
 +++ b/shared/version.h
 @@ -1,4 +1,4 @@
@@ -7,9 +7,9 @@ index 44ef2c0..0c16686 100644
  
  // Release version shared by the UI, CMake, and installer build script.
 -#define CHEEKY_VERSION "0.6.2"
-+#define CHEEKY_VERSION "0.6.3-gotvr-afw2"
++#define CHEEKY_VERSION "0.6.3-gotvr-afw3"
 diff --git a/src/d3d12_ngx_dispatch.cpp b/src/d3d12_ngx_dispatch.cpp
-index 8e78e85..6c3d321 100644
+index 8358a43..47b4da7 100644
 --- a/src/d3d12_ngx_dispatch.cpp
 +++ b/src/d3d12_ngx_dispatch.cpp
 @@ -4,6 +4,7 @@
@@ -45,7 +45,7 @@ index 8e78e85..6c3d321 100644
  }
  bool afw_reject_core_reentry() noexcept {
 diff --git a/src/eye_calibration_capture.hpp b/src/eye_calibration_capture.hpp
-index 8f880fc..bc6e9e3 100644
+index c82ce54..3795e2a 100644
 --- a/src/eye_calibration_capture.hpp
 +++ b/src/eye_calibration_capture.hpp
 @@ -44,8 +44,8 @@ struct CalibrationImageRequest {
@@ -84,7 +84,7 @@ index 8f880fc..bc6e9e3 100644
  }
  }
 diff --git a/src/hooks.cpp b/src/hooks.cpp
-index 5ba9cde..f654be3 100644
+index 96629b7..03680fc 100644
 --- a/src/hooks.cpp
 +++ b/src/hooks.cpp
 @@ -11,6 +11,7 @@
@@ -95,7 +95,28 @@ index 5ba9cde..f654be3 100644
  #include "afw_warp_abi.hpp"
  #include "afw_warp_runtime.hpp"
  #include "rr_contract.hpp"
-@@ -5129,6 +5130,15 @@ NgxResult process_d3d12_evaluation_impl(
+@@ -5038,6 +5039,20 @@ void evaluate_nr_after_native_d3d12(
+     inputs.mv_base_y = get_ui(parameters, "DLSS.Input.MV.Subrect.Base.Y");
+ 
+     const auto crop = d3d12_evaluation_crop(evaluation);
++    // Preserve the existing explicit FixMotionBlur option. For a matching
++    // host request use the same upstream copy path with the current crop,
++    // in the command list that will consume it. No global setting is changed.
++    if (!inputs.fix_motion_blur && !rr && host_afw.evaluating &&
++        (host_afw.input.flags & CHEEKY_HOST_AFW_PACK_CENTER_MOTION)) {
++        const auto hint = contract.perf_quality == 2u
++            ? get_ngx_integer_bits(parameters, "DLSS.Hint.Render.Preset.Quality") : 0u;
++        if (host_pack_center_motion(contract.feature_id, contract.motion_vectors_low_res,
++                effective_settings.center_preset, hint, inputs.mv_base_x, inputs.mv_base_y,
++                crop.input_width, crop.input_height, contract.render_width, contract.render_height)) {
++            inputs.fix_motion_blur = true;
++            host_afw_auto_motion.fetch_add(1, std::memory_order_relaxed);
++        }
++    }
+     note_stereo_view_geometry(
+         contract.view_id,
+         contract.render_width,
+@@ -5129,6 +5144,15 @@ NgxResult process_d3d12_evaluation_impl(
      const D3D12NgxEvaluateFn original,
      void*
  ) {
@@ -111,7 +132,7 @@ index 5ba9cde..f654be3 100644
      log_ngx_exposure<ID3D12Resource>(12, call.handle, call.parameters);
      if (!has_d3d12_game_view(call.handle)) {
          if (!recognizable_d3d12_dlss_evaluation(call)) {
-@@ -5341,6 +5351,12 @@ NgxResult evaluate_d3d12_c_impl(
+@@ -5341,6 +5365,12 @@ NgxResult evaluate_d3d12_c_impl(
      if (!scope.outermost()) {
          return original(command_list, handle, parameters, callback);
      }
@@ -125,7 +146,7 @@ index 5ba9cde..f654be3 100644
          const D3D12NgxEvaluationCall call{D3D12NgxRoute::public_runtime,
              command_list, handle, parameters, nullptr};
 diff --git a/src/ngx_abi.hpp b/src/ngx_abi.hpp
-index 6d19f05..058186c 100644
+index c32ae7a..8892321 100644
 --- a/src/ngx_abi.hpp
 +++ b/src/ngx_abi.hpp
 @@ -26,6 +26,7 @@ struct NgxFeatureCommonInfo {
@@ -171,7 +192,7 @@ index 6d19f05..058186c 100644
  
  using NgxProgressCallback = void (*)(float, bool&);
 diff --git a/uevr/runtime.cpp b/uevr/runtime.cpp
-index aa73c7d..e683264 100644
+index ebbcc38..c130545 100644
 --- a/uevr/runtime.cpp
 +++ b/uevr/runtime.cpp
 @@ -1,5 +1,6 @@
@@ -181,20 +202,21 @@ index aa73c7d..e683264 100644
  #include "settings_io.hpp"
  #include "frame_cadence.hpp"
  #include "gpu_memory.hpp"
-@@ -150,7 +151,11 @@ std::string snapshot_locked(State& s) {
+@@ -150,7 +151,12 @@ std::string snapshot_locked(State& s) {
          if(auto query=reinterpret_cast<CheekyFgCaptureHealthFn>(GetProcAddress(self,"CheekyFG_GetCaptureHealth")))query(&fg_capture);
      out << "{\"protocol\":1,\"version\":\"" CHEEKY_VERSION "-" << host_id(s.host)
          << "\",\"host\":\"" << host_id(s.host)
 -        << "\",\"host_supports_afw_projection\":" << (s.host == CheekyRuntimeHost::uevr)
 +        << "\",\"host_supports_afw_projection\":" << (s.host == CheekyRuntimeHost::uevr || s.host == CheekyRuntimeHost::standalone)
-+        << ",\"host_afw_extension_version\":2,\"host_afw_begins\":" << host_afw_begins.load()
++        << ",\"host_afw_extension_version\":3,\"host_afw_begins\":" << host_afw_begins.load()
 +        << ",\"host_afw_native_begins\":" << host_afw_native_begins.load()
 +        << ",\"host_afw_centered_evaluations\":" << host_afw_centered.load()
++        << ",\"host_afw_auto_motion_requests\":" << host_afw_auto_motion.load()
 +        << ",\"host_afw_matched_evaluations\":" << host_afw_matches.load()
          << ",\"request\":" << s.request
          << ",\"revision\":" << s.revision << ",\"saved_revision\":" << s.saved_revision
          << ",\"applied_request\":" << s.applied_request
-@@ -672,6 +677,7 @@ extern "C" __declspec(dllexport) bool CheekyUEVR_Start(const CheekyUEVRStart* in
+@@ -672,6 +678,7 @@ extern "C" __declspec(dllexport) bool CheekyUEVR_Start(const CheekyUEVRStart* in
  extern "C" __declspec(dllexport) void CheekyRuntime_Detach(std::uint64_t attachment) {
      if (!attachment || active_attachment.load(std::memory_order_acquire) != attachment) return;
      adapter_attached.store(false, std::memory_order_release);
@@ -202,7 +224,7 @@ index aa73c7d..e683264 100644
      if(state().host == CheekyRuntimeHost::uevr)fg_uevr_mode_detached();
      allow_afw_stereo_projection(false);
      eye_calibration_suspend();
-@@ -697,6 +703,14 @@ extern "C" __declspec(dllexport) bool CheekyUEVR_PublishStereo(std::uint64_t att
+@@ -697,6 +704,14 @@ extern "C" __declspec(dllexport) bool CheekyUEVR_PublishStereo(std::uint64_t att
          return true;
      } catch (...) { return false; }
  }
@@ -218,7 +240,7 @@ index aa73c7d..e683264 100644
      try {
          auto& s = state(); std::lock_guard lock(s.mutex);
 diff --git a/uevr/settings_io.cpp b/uevr/settings_io.cpp
-index 4d00be2..0a6766b 100644
+index a6edf75..436e4f7 100644
 --- a/uevr/settings_io.cpp
 +++ b/uevr/settings_io.cpp
 @@ -23,8 +23,20 @@ template<class T> bool parse(std::string_view s, T& value) {

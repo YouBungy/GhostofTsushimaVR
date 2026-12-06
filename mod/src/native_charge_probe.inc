@@ -38,10 +38,10 @@ static u64 peek(void *context,int key){const u64 r=originalPeek(context,key);
 static void install(){
     struct H {Sig sig;void *hook;void **original;};
     const H hooks[]={
-      {{"charge button pressed clock",0x536a50,"48 89 74 24 10 57 48 83 EC 30 48 8B F1 0F 29 74 24 20"},(void*)pressed,(void**)&originalPressed},
-      {{"charge button held",0x536890,"48 89 74 24 10 57 48 83 EC 20 48 8B F1"},(void*)held,(void**)&originalHeld},
-      {{"charge button info",0x53a520,"48 89 5C 24 18 48 89 74 24 20 57 48 83 EC 50"},(void*)info,(void**)&originalInfo},
-      {{"charge button info peek",0x53a660,"48 89 5C 24 18 48 89 74 24 20 57 48 83 EC 50"},(void*)peek,(void**)&originalPeek}};
+      {{"charge button pressed clock",GV_RVA(0x536a50),"48 89 74 24 10 57 48 83 EC 30 48 8B F1 0F 29 74 24 20"},(void*)pressed,(void**)&originalPressed},
+      {{"charge button held",GV_RVA(0x536890),"48 89 74 24 10 57 48 83 EC 20 48 8B F1"},(void*)held,(void**)&originalHeld},
+      {{"charge button info",GV_RVA(0x53a520),"48 89 5C 24 18 48 89 74 24 20 57 48 83 EC 50"},(void*)info,(void**)&originalInfo},
+      {{"charge button info peek",GV_RVA(0x53a660),"48 89 5C 24 18 48 89 74 24 20 57 48 83 EC 50"},(void*)peek,(void**)&originalPeek}};
     for(const auto &h:hooks){if(!checkSig(h.sig)){logf("CHARGE INPUT: %s signature refused",h.sig.name);continue;}
         logf("CHARGE INPUT: %s %s",h.sig.name,MH_StatusToString(MH_CreateHook(g_base+h.sig.rva,h.hook,h.original)));}
 }
@@ -123,12 +123,12 @@ static void launched(u8 *action) {
     if(id==training_thrust::Tap::startAction&&!scaled){scaled=true;requested=rate;change=true;}
     ReleaseSRWLockExclusive(&lock);
     if(!change || requested==1)return;
-    static const u8 signature[]={0x0f,0x57,0xc0,0x0f,0x2f,0xc8,0x73,0x08,0xf3,0x0f,0x10,0x0d,0x80,0xdf,0x9a,0x00};
-    if(!g_base||memcmp(g_base+0x9ee6e0,signature,sizeof signature) ||
-       *(u8**)action!=g_base+0x1215428 || rdF(action+0x138)!=1.f){
+    static const u8 signature[]={0x0f,0x57,0xc0,0x0f,0x2f,0xc8,0x73,0x08,0xf3,0x0f,0x10,0x0d,game_layout::guardByte(0x80, 0x90),game_layout::guardByte(0xdf, 0x24),game_layout::guardByte(0x9a, 0x9c),0x00};
+    if(!g_base||memcmp(g_base+GV_RVA(0x9ee6e0),signature,sizeof signature) ||
+       *(u8**)action!=g_base+GV_RVA(0x1215428) || rdF(action+0x138)!=1.f){
         logf("CHARGE PROBE: rate setter/layout refused; native rate unchanged");return;
     }
-    ((void(*)(u8*,float))(g_base+0x9ee6e0))(action,requested);
+    ((void(*)(u8*,float))(g_base+GV_RVA(0x9ee6e0)))(action,requested);
     logf("CHARGE PROBE: own heavy-start rate applied %.2f",rdF(action+0x138));
 }
 }

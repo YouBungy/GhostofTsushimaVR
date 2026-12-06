@@ -102,11 +102,16 @@ inline const char *prompt(Profile p,int button) {
     return p==FramePad?"Y / Triangle: left D-pad up":p==VivePad||p==WmrPad?"Y / Triangle: left menu":p==IndexAB?"Y / Triangle: left B":p==Simple?"Y: bind secondary button":"Y / Triangle: left Y";
 }
 // Quarantine controls held across either ownership boundary until released.
+// 26 Nov (Yang, a war-drum cart: "RT (hold) push the war drum" - the push started and stopped at once, 13 times): a hold-to-use the game files with
+// the bamboo strikes (same start action -> Bamboo) is STARTED by the held R2, and the push runs only while R2 stays held. Latching that trigger to 0
+// as the activity began released R2 for the game one tick later and it ended the push 16-63 ms in (log: SCRIPT ACTIVITY 0 -> 2, then 2 -> 0, every
+// try). In flat play the R2 that starts an activity is still held as it begins and the game is made for that, so the trigger held INTO an activity
+// is now passed on; buttons and the grip are held off as before, and leaving an activity still holds a pulled trigger off until it is let go.
 struct InputGate {
-    bool previous=false;uint32_t blocked[2]{};bool trigger[2]{},grip[2]{};
-    bool transition(bool active){bool changed=active!=previous;previous=active;return changed;}
+    bool previous=false,entering=false;uint32_t blocked[2]{};bool trigger[2]{},grip[2]{};
+    bool transition(bool active){bool changed=active!=previous;entering=changed&&active;previous=active;return changed;}
     void filter(int hand,bool changed,uint32_t &buttons,float &t,float &g) {
-        if(changed){blocked[hand]|=buttons;trigger[hand]=t>.15f;grip[hand]=g>.15f;}
+        if(changed){blocked[hand]|=buttons;trigger[hand]=!entering&&t>.15f;grip[hand]=g>.15f;}
         blocked[hand]&=buttons;buttons&=~blocked[hand];
         if(t<.15f)trigger[hand]=false;if(g<.15f)grip[hand]=false;
         if(trigger[hand])t=0;if(grip[hand])g=0;

@@ -1,11 +1,12 @@
 """Compile the actual contact adapter with deterministic test-only mutex ownership.
 
-Only Service's access visibility is changed in an isolated header copy. Production
+The fixture controls lock ownership and publication timing in isolated copies. Production
 acquisition, generation checks, geometry, solver and pose transaction are compiled
 unchanged. No game, graphics device, installed files or settings are touched.
 """
 import argparse
 from pathlib import Path
+import re
 import subprocess
 
 
@@ -30,30 +31,42 @@ def main():
     control = (root / "mod/src/contact_control.h").read_text()
     control = control.replace('"contact_service.h"', '"contact_service_public.h"')
     (out / "contact_control_public.h").write_text(control)
+    # The scabbard adapter also imports the controller through its scene
+    # link. Keep the whole fixture on the same instrumented service.
+    for name in ("scabbard_scene_link.h", "scabbard_contact_game.h"):
+        header = (root / "mod/src" / name).read_text()
+        (out / name).write_text(header.replace('"contact_control.h"', '"contact_control_public.h"'))
     adapter = (source / "contact_game.inc").read_text()
-    commit_boundary = "const auto applied=workspace.apply("
-    assert adapter.count(commit_boundary) == 1
-    adapter = adapter.replace(commit_boundary,
-        "if(contactTestRevokeBeforeCommit)contact_control::service.submit({});\n" + commit_boundary)
+    # Revoke before the first commit attempt. All independent-arm retry paths
+    # must observe the same retired scene through production final validation.
+    commit = re.compile(r"(?m)^([ \t]+)((?:const )?auto applied=workspace\.apply\()")
+    # The animation-copy pass performs a separate, later transaction. Inject
+    # the synthetic publication at the original controller-pose commit only.
+    live, divider, copied = adapter.partition("static bool applyCopiedAt(")
+    live, count = commit.subn(
+        r"\1if(contactTestRevokeBeforeCommit)contact_control::service.submit({});\n"
+        r"\1if(contactTestPublishBeforeCommit)contactTestPublishBeforeCommit();\n\1\2", live)
+    assert count == 1
+    adapter = live + divider + copied
     (out / "contact_game_actual.inc").write_text(adapter)
-    fixture = (root / "tools/contact_game_test.cpp").read_text().split("int main(){", 1)[0]
+    fixture, main = re.split(r"(?m)^int main\s*\(", (root / "tools/contact_game_test.cpp").read_text(), maxsplit=1)
     fixture = fixture.replace('"../mod/src/contact_control.h"', '"contact_control_public.h"')
     fixture = fixture.replace('#include "../mod/src/contact_game.inc"',
-        'static bool contactTestRevokeBeforeCommit=false;\n#include "contact_game_actual.inc"')
+        'static bool contactTestRevokeBeforeCommit=false;\nstatic void (*contactTestPublishBeforeCommit)()=nullptr;\n#include "contact_game_actual.inc"')
     fixture = fixture.replace('"../mod/src/', '"')
     fixture += (root / "tools/contact_contention_fixture.cpp").read_text()
     translation = out / "contact_contention_test.cpp"
     translation.write_text(fixture)
     exe = out / "contact_contention_test.exe"
     command = [str(args.compiler / "clang++.exe"), "-std=c++17", "-O2", "-static",
-               "-I" + str(out), "-I" + str(root / "mod/src"), str(translation), "-o", str(exe)]
+               "-I" + str(out), "-I" + str(root / "mod/src"), "-I" + str(root / "tools"), str(translation), "-o", str(exe)]
     if args.baseline:
         command.insert(1, "-DCONTACT_BASELINE")
     subprocess.run(command, check=True)
     cases = ["busy"] if args.baseline else ["busy", "stale", "disabled", "cut", "null", "changed",
                                             "prepare", "basis", "coverage", "pending", "inflight",
                                             "rollback", "bow", "throwable", "revoked_solve", "revoked_clear", "preparing",
-                                            "replacement", "moved_replacement", "publication_inflight"]
+                                            "replacement", "moved_replacement", "publication_inflight", "same_during_solve", "removed_during_solve", "same_busy"]
     results = []
     for case in cases:
         result = subprocess.run([str(exe), case], capture_output=True, text=True)

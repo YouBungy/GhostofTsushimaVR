@@ -15,18 +15,23 @@ template<class Read> Plan readPlan(Context c,Read read) {
        // whose +0x28 is a definition and +0x5A8 links back to combat. The
        // native pre-hit callback 0x870CE0 resolves combat+0x510 as target.
        !read(p.interaction+0x5a8,&owner,sizeof owner)||owner!=combat||
-       !read(combat+0x510,&token,sizeof token)||!token||
+       !read(p.interaction+0x678,&p.result,sizeof p.result))return {};
+    // The weapon can publish a result before acquiring a target. Retain that
+    // input-time observation so an unchanged cached result is distinguishable.
+    if(p.result&&(!read(p.result+0x28,&p.code,sizeof p.code)||p.code<0||p.code>11))return {};
+    if(!p.result||!read(combat+0x510,&token,sizeof token)||!token||
        !read(token+0x30,&type,sizeof type)||(type!=0&&type!=1&&type!=7)||
-       !read(token+0x38,&p.target,sizeof p.target)||!p.target||
-       !read(p.interaction+0x678,&p.result,sizeof p.result)||!p.result||
-       !read(p.result+0x28,&p.code,sizeof p.code)||p.code<0||p.code>11)return {};
+       !read(token+0x38,&p.target,sizeof p.target)||!p.target||p.target==c.hero)return p;
     p.valid=true;return p;
 }
 enum End {Receiver=1,Expired,Replaced,Scene,ContextLost,InputChanged};
 // Observation only. Counts pack game-thread/off-thread state4 calls into16-bit
 // halves. Snapshot fields are the last observed before/after state; flow and
 // failure fields accumulate conditions seen during this one owned input.
-struct Delivery {uint32_t calls=0,before=0,after=0,flow=0,failures=0;};
+struct Delivery {
+    uint32_t calls=0,before=0,after=0,flow=0,failures=0;
+    uint64_t typedAt=0,markerAt=0,impactAt=0,activationAt=0;
+};
 struct Record {
     Context owner{};uint64_t inputAt=0,at=0,endAt=0,serial=0,stroke=0;
     uintptr_t target=0;int kind=-1,end=0,plan=-1;
@@ -36,9 +41,15 @@ struct Record {
 };
 struct Trace {
     Context inputOwner{};uint64_t inputAt=0,serial=0,firstActionAt=0,lastAction=0,launches=0;
+    uint64_t typedAction=0,typedLaunch=0;bool ambiguousTyped=false;
     int kind=-1;Plan baseline{};Record pending{},queue[16]{};
     unsigned write=0,read=0;uint64_t dropped=0;
     Delivery delivery{};
+    void timing(Context c,uint64_t seq,uint64_t now,uint64_t Delivery::*field){
+        if(!training_contact::same(c,inputOwner)||!seq||seq!=serial||!now||delivery.*field)return;
+        delivery.*field=now;
+        if(pending.at&&pending.serial==seq&&training_contact::same(c,pending.owner))pending.delivery=delivery;
+    }
     void observeDelivery(Context c,uint64_t seq,uint32_t flow,uint32_t failures,
                          uint32_t before=UINT32_MAX,uint32_t after=UINT32_MAX,int callback=0) {
         if(!training_contact::same(c,inputOwner)||!seq||seq!=serial)return;
@@ -58,7 +69,7 @@ struct Trace {
         if(!c.training||!c.hero||!c.epoch||!seq)return;
         if(serial!=seq||!training_contact::same(c,inputOwner))finish(now,Replaced);
         inputOwner=c;inputAt=now;serial=seq;kind=k;baseline=before;
-        firstActionAt=lastAction=launches=0;
+        firstActionAt=lastAction=launches=typedAction=typedLaunch=0;ambiguousTyped=false;
         delivery={};
     }
     void arm(const training_contact::Gate &g,uint64_t now) {
@@ -69,6 +80,10 @@ struct Trace {
         pending.stroke=g.stroke;pending.target=g.target;pending.kind=g.kind;
         pending.firstActionAt=firstActionAt;pending.lastAction=lastAction;pending.launches=launches;
         pending.delivery=delivery;
+    }
+    void noteTyped(uint64_t id){
+        if(typedLaunch&&typedLaunch!=launches){ambiguousTyped=true;return;}
+        typedAction=id;typedLaunch=launches;
     }
     void launch(Context c,uint64_t now,uint64_t seq,uint64_t id) {
         if(!id||!training_contact::same(c,inputOwner)||seq!=serial||now<inputAt||now-inputAt>1800)return;

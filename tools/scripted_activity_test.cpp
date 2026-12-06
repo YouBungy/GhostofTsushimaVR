@@ -35,7 +35,8 @@ int main(){State s;Observation o;o.valid=o.alive=true;o.hero=1;o.count=1;o.membe
  {State v;auto q=fixture();seed(v);assert(v.observe(q)==Clash);q.hero=3;assert(v.observe(q)==None);}
  {State v;auto q=fixture();seed(v);assert(v.observe(q)==Clash);for(int i=0;i<256;i++)v.launch(9,1000+i,999,90,1400);assert(v.evictions>0);q.count=0;assert(v.observe(q)==None);}
  InputGate gate;uint32_t btn=3;float t=1,g=1;
- bool changed=gate.transition(true);gate.filter(0,changed,btn,t,g);assert(!btn&&!t&&!g);
+ bool changed=gate.transition(true);gate.filter(0,changed,btn,t,g);assert(!btn&&t==1&&!g);   // 26 Nov: the trigger that started the activity stays held (a hold-to-use push)
+ btn=3;t=g=1;gate.filter(0,false,btn,t,g);assert(!btn&&t==1&&!g);   // still held: buttons and grip stay off, the trigger stays on
  btn=0;t=g=0;gate.filter(0,false,btn,t,g);
  btn=3;t=g=1;gate.filter(0,false,btn,t,g);assert(btn==3&&t==1&&g==1);
  changed=gate.transition(false);gate.filter(0,changed,btn,t,g);assert(!btn&&!t&&!g);

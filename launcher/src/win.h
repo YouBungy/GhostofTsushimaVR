@@ -161,6 +161,15 @@ inline std::wstring stamp() {
     return b;
 }
 
+// Several explicit saves can happen in one second (or one timer tick). Keep
+// every backup: a timestamp alone either rejects the later save or overwrites
+// the earlier registry receipt. This suffix is unique within and across processes.
+inline std::wstring backupStamp() {
+    static volatile LONG serial = 0;
+    return stamp() + L"-" + std::to_wstring(GetCurrentProcessId()) + L"-"
+        + std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(InterlockedIncrement(&serial));
+}
+
 inline bool processRunning(const wchar_t *exeName) {
     HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (s == INVALID_HANDLE_VALUE) return false;

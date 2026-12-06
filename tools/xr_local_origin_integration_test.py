@@ -12,7 +12,7 @@ w=a.out or root/'build/xr-local-origin-check';w.mkdir(parents=True,exist_ok=True
 host=(candidate/'host.cpp').read_text();game=(candidate/'gotvr.cpp').read_text()
 def between(text,start,end):
     i=text.index(start);return text[i:text.index(end,i)]
-publication=between(host,'    if(views && headOk && (u32)S->hostRecenterSeq!=displayOrigin)xin::stillness={};','\n    S->hostBeat =')
+publication=between(host,'    if(views && headOk && (u32)S->hostRecenterSeq!=displayOrigin)xin::stillness={};','\n}\nstatic void sampleTurboFrame(')
 event=between(host,'            const auto *r = (const XrEventDataReferenceSpaceChangePending *)&ev;','\n        }\n        ev =')
 consume=between(game,'    if(g_consumedLocalOrigin!=p.tracking.localOrigin)','\n    float fov[2][4]')
 f11=next(x for x in game.splitlines() if x.startswith('void vrin::recenterView() {'))
@@ -45,6 +45,7 @@ cpp=r'''
 #include "render_tracking.h"
 #include "native_candidate_lease.h"
 using u32=uint32_t;using u64=uint64_t;
+namespace first_steps_host { static XrPosef rawHead{};static u32 origin=0;static unsigned focusLoss=0;static void noFocus(){++focusLoss;} }
 static GvShared storage{},*S=&storage;static xr_local_origin::Timeline localOrigin;
 static int logCount=0;static void logf(const char*,...){++logCount;}
 static u32 fakeOrigin=0;static unsigned inputCommits=0;
@@ -62,7 +63,7 @@ static void eventArrival(XrSession owner,XrReferenceSpaceType kind,XrTime when,b
     ev.session=owner;ev.referenceSpaceType=kind;ev.changeTime=when;ev.poseValid=transformValid;
 ''' + event + r'''
 }
-static bool publishFrame(XrTime display,XrTime requested,bool validHead=true,bool validEyes=true){
+static bool publishFrame(XrTime display,XrTime requested,bool validHead=true,bool validEyes=true,bool newTicket=true){
     struct{XrTime predictedDisplayTime;}fs{display};
     XrTime target=display;u32 displayOrigin=0;
     const bool originTimeValid=localOrigin.select(display,requested,target,displayOrigin);
@@ -75,7 +76,7 @@ static bool publishFrame(XrTime display,XrTime requested,bool validHead=true,boo
     assert(!(S->poseSeq&1)&&!(S->inSeq&1));return S->poseValid;
 }
 static std::atomic<int> m_recenter{0};static std::atomic<u64> nMetaRecenters{0};
-static int g_flatCut=0,moves=0,reseeds=0;static u32 g_consumedLocalOrigin=0;
+static int g_flatCut=0,moves=0,reseeds=0;static std::atomic<u32> g_consumedLocalOrigin{0};
 namespace occ{static void reseed(){++reseeds;}}
 namespace vrin{static void moveCapture(int ms){assert(ms==150);++moves;}void recenterView();}
 ''' + f11 + r'''
@@ -145,6 +146,7 @@ int main(){
     const XrSession owner=(XrSession)(uintptr_t)1,otherSession=(XrSession)(uintptr_t)2;
     localOrigin.reset(owner);assert(publishFrame(100,110));render_tracking::Cache cache;render_tracking::Sample sample;
     assert(cache.read(*S,7,sample)==render_tracking::Result::matched && sample.localOrigin==0);
+    auto initialTicket=S->poseFrame;assert(publishFrame(100,110,true,true,false) && S->poseFrame==initialTicket);
     eventArrival(otherSession,XR_REFERENCE_SPACE_TYPE_LOCAL,200);eventArrival(owner,XR_REFERENCE_SPACE_TYPE_STAGE,200);
     assert(localOrigin.count==0 && S->hostRecenterSeq==0);
     eventArrival(owner,XR_REFERENCE_SPACE_TYPE_LOCAL,1000);eventArrival(owner,XR_REFERENCE_SPACE_TYPE_LOCAL,1000);

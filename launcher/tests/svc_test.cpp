@@ -33,9 +33,10 @@ int wmain(int argc, wchar_t **argv) {
     {   // the game build check: only the exe this mod was made for is "supported"
         CHECK(std::string(svc::gameBuild(game)) == "unknown");   // "MZ fake": no PE header
         auto pe = [](unsigned stamp) { std::string d(0x200, '\0'); d[0] = 'M'; d[1] = 'Z'; unsigned e = 0x80; memcpy(&d[0x3C], &e, 4); memcpy(&d[e], "PE\0\0", 4); memcpy(&d[e + 8], &stamp, 4); return d; };
-        const std::wstring g2 = win::join(root, L"buildcheck"); put(win::join(g2, L"GhostOfTsushima.exe"), pe(svc::kGameBuildStamp));
+        const std::wstring g2 = win::join(root, L"buildcheck"); put(win::join(g2, L"GhostOfTsushima.exe"), pe(game_builds::june2026.stamp));
         CHECK(std::string(svc::gameBuild(g2)) == "supported"); CHECK(J(svc::inspectDir(g2)).get("installation")->str("gameBuild") == "supported");
-        put(win::join(g2, L"GhostOfTsushima.exe"), pe(svc::kGameBuildStamp + 86400)); CHECK(std::string(svc::gameBuild(g2)) == "other");
+        put(win::join(g2, L"GhostOfTsushima.exe"), pe(game_builds::november2026.stamp)); CHECK(std::string(svc::gameBuild(g2)) == "supported");
+        put(win::join(g2, L"GhostOfTsushima.exe"), pe(game_builds::november2026.stamp + 86400)); CHECK(std::string(svc::gameBuild(g2)) == "other");
         CHECK(std::string(svc::gameBuild(win::join(root, L"nowhere"))) == "unknown");
     }
     CHECK(svc::payloadFiles().size() == 4);

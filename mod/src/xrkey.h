@@ -10,13 +10,14 @@
 #include <d3dcompiler.h>
 namespace key {
 static bool on = true, tried = false, ready = false, hurtOff = true; static float level = 0.20f;
+static bool lookKey = true, lookOk = false;   // 27 Nov hud_look_dim_key (read only, 1): in the game's look-at mode its see-through dark wash is keyed out (see kLook*)
 static ID3D12RootSignature *rs = nullptr; static ID3D12PipelineState *pso = nullptr; static ID3D12DescriptorHeap *srv = nullptr; static u32 srvStep = 0; static LONG srvGen = -1; static DXGI_FORMAT psoFmt = DXGI_FORMAT_UNKNOWN;
 static u64 nDrawn = 0;
 static void load(const wchar_t *dir) {
     wchar_t ini[MAX_PATH]; swprintf(ini, MAX_PATH, L"%ls\\gotvr.ini", dir); wchar_t t[32];
     if (!GetPrivateProfileStringW(L"gotvr", L"hud_black_key", L"", t, 32, ini)) WritePrivateProfileStringW(L"gotvr", L"hud_black_key", L"1", ini);
     if (!GetPrivateProfileStringW(L"gotvr", L"hud_black_key_level", L"", t, 32, ini)) WritePrivateProfileStringW(L"gotvr", L"hud_black_key_level", L"0.20", ini);
-    on = GetPrivateProfileIntW(L"gotvr", L"hud_black_key", 1, ini) != 0;
+    on = GetPrivateProfileIntW(L"gotvr", L"hud_black_key", 1, ini) != 0; lookKey = GetPrivateProfileIntW(L"gotvr", L"hud_look_dim_key", 1, ini) != 0;
     if (!GetPrivateProfileStringW(L"gotvr", L"hud_hide_game_hit", L"", t, 32, ini)) WritePrivateProfileStringW(L"gotvr", L"hud_hide_game_hit", L"1", ini); hurtOff = GetPrivateProfileIntW(L"gotvr", L"hud_hide_game_hit", 1, ini) != 0; GetPrivateProfileStringW(L"gotvr", L"hud_black_key_level", L"0.20", t, 32, ini); level = (float)_wtof(t); if (!(level > 0.005f && level < 0.9f)) level = 0.20f;
 }
 // 0.15.7 (session 26: "the in-game damage HUD keeps appearing"; ui_hit_*.bmp): the game's hit overlay is NOT see-through - for the
@@ -53,6 +54,22 @@ static const char kSrc[] =
     "  }\n"
     "  if (c.a > 0.97 && k < lvl) c.a = k / lvl;\n"                            // an opaque dark pixel: as see-through as it is dark
     "  return float4(lin(c.rgb), c.a); }\n";                   // the target is sRGB: hand it linear so it stores the same bytes
+// 27 Nov (tester's video 27 Nov 23:18: dark boxes round every look-at piece): in look-at mode the game lays a see-through dark wash over its picture;
+// on a monitor that dims the scene, in a piece cut from the HUD it is a dark rectangle hanging in the world. While look-at mode is up (the world-UI set
+// holds a kind 14 piece) the host adds 10 to the "hurt" constant; the look variant of the shader takes that off again and makes see-through pixels whose
+// colour is dark (under a fifth of their own alpha: black wash, not the white arcs' soft edges) fully see-through. The variant is the same source with
+// three lines changed (kLook*); if a line is not found or it does not compile, the plain source above is used and the log says so - never no key at all.
+static const char kLookA0[] = "  if (hurt > 0.0) {\n", kLookA1[] = "  float lk = hurt > 9.5 ? 1.0 : 0.0; float hu = hurt - 10.0 * lk;\n  if (hu > 0.0) {\n";
+static const char kLookB0[] = "    } else if (hurt > 1.5 && c.a < 0.97) {\n", kLookB1[] = "    } else if (hu > 1.5 && c.a < 0.97) {\n";
+static const char kLookC0[] = "  if (c.a > 0.97 && k < lvl) c.a = k / lvl;\n", kLookC1[] = "  if (lk > 0.5 && c.a > 0.0 && c.a < 0.97 && k < 0.2 * c.a) c = 0;\n  if (c.a > 0.97 && k < lvl) c.a = k / lvl;\n";
+static char kLookSrc[sizeof kSrc + 512]; static size_t kLookLen = 0;
+static bool lookSource() {   // the plain source with the three lines changed, each found exactly once
+    const char *from[3] = {kLookA0, kLookB0, kLookC0}, *to[3] = {kLookA1, kLookB1, kLookC1}; const char *in = kSrc; size_t o = 0; kLookLen = 0;
+    for (int i = 0; i < 3; i++) { const char *at = strstr(in, from[i]); if (!at || strstr(at + 1, from[i])) return false;
+        const size_t pre = (size_t)(at - in), tl = strlen(to[i]); if (o + pre + tl >= sizeof kLookSrc) return false;
+        memcpy(kLookSrc + o, in, pre); o += pre; memcpy(kLookSrc + o, to[i], tl); o += tl; in = at + strlen(from[i]); }
+    const size_t rest = strlen(in); if (o + rest >= sizeof kLookSrc) return false; memcpy(kLookSrc + o, in, rest); o += rest; kLookSrc[o] = 0; kLookLen = o; return true;
+}
 typedef HRESULT (WINAPI *FnCompile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
 static bool init(DXGI_FORMAT rtFmt) {
     if (ready && psoFmt == rtFmt) return true; if (tried && psoFmt == rtFmt) return false; tried = true; ready = false; psoFmt = rtFmt;
@@ -62,7 +79,14 @@ static bool init(DXGI_FORMAT rtFmt) {
     FnCompile comp = dc ? (FnCompile)(void *)GetProcAddress(dc, "D3DCompile") : nullptr;
     if (!comp) { logf("UI black key: d3dcompiler_47.dll not found -> plain UI copy"); return false; }
     ID3DBlob *vsb = nullptr, *psb = nullptr, *err = nullptr;
-    if (FAILED(comp(kSrc, sizeof kSrc - 1, "key", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &vsb, &err)) || FAILED(comp(kSrc, sizeof kSrc - 1, "key", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &psb, &err))) {
+    lookOk = false;
+    if (lookKey) {   // 27 Nov the look variant first; anything wrong with it -> the plain source below, as before
+        if (!lookSource()) logf("UI black key: the look-at variant could not be made from the shader source -> the plain key (look-at pieces keep the game's dark wash)");
+        else if (FAILED(comp(kLookSrc, kLookLen, "key", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &vsb, &err)) || FAILED(comp(kLookSrc, kLookLen, "key", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &psb, &err))) {
+            logf("UI black key: the look-at variant did not compile (%s) -> the plain key (look-at pieces keep the game's dark wash)", err ? (const char *)err->GetBufferPointer() : "?");
+            if (err) { err->Release(); err = nullptr; } if (vsb) { vsb->Release(); vsb = nullptr; } if (psb) { psb->Release(); psb = nullptr; } }
+        else { lookOk = true; logf("UI black key: the look-at variant compiled - in look-at mode the game's see-through dark wash is keyed out of the HUD image (hud_look_dim_key 1)"); } }
+    if (!lookOk && (FAILED(comp(kSrc, sizeof kSrc - 1, "key", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &vsb, &err)) || FAILED(comp(kSrc, sizeof kSrc - 1, "key", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &psb, &err)))) {
         logf("UI black key: shader compile failed (%s) -> plain UI copy", err ? (const char *)err->GetBufferPointer() : "?"); if (err) err->Release(); if (vsb) vsb->Release(); return false; }
     if (!rs) {
         D3D12_DESCRIPTOR_RANGE rg{}; rg.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; rg.NumDescriptors = 1; rg.BaseShaderRegister = 0; rg.OffsetInDescriptorsFromTableStart = 0;
@@ -88,17 +112,17 @@ static bool init(DXGI_FORMAT rtFmt) {
 // hurtOff: hud_hide_game_hit (1): the game's hit overlay keyed out for 1.5 s after Jin is hit (our vignette replaces it)
 // host 0.18.100 (owner, 2026-11-12: "I kept getting the in-game damage/heal UI on the screen space UI"): hurt is also true for 2.5 s after a heal and while the health is under
 // 45 % (+3 s) - the game's low-health darkening stays up between hits (hud_overlay_policy.h); a see-through full-screen overlay of any colour is keyed, not only dark / red
-static bool draw(ID3D12GraphicsCommandList *c, ID3D12Resource *src[], u32 srcIdx, LONG gen, D3D12_CPU_DESCRIPTOR_HANDLE rtv, u32 w, u32 h, DXGI_FORMAT rtFmt, bool hurt = false, bool full = false) {
-    if ((!on && !hurtOff) || !init(rtFmt) || !src[srcIdx]) return false;
+static bool draw(ID3D12GraphicsCommandList *c, ID3D12Resource *src[], u32 srcIdx, LONG gen, D3D12_CPU_DESCRIPTOR_HANDLE rtv, u32 w, u32 h, DXGI_FORMAT rtFmt, bool hurt = false, bool full = false, bool look = false, bool convert = false) {
+    if ((!on && !hurtOff && !convert) || !init(rtFmt) || !src[srcIdx]) return false;
     if (srvGen != gen) { D3D12_CPU_DESCRIPTOR_HANDLE hh = srv->GetCPUDescriptorHandleForHeapStart();
-        for (u32 i = 0; i < GV_UITEX; i++) if (src[i]) { D3D12_SHADER_RESOURCE_VIEW_DESC sd{}; { DXGI_FORMAT f0 = src[i]->GetDesc().Format; sd.Format = f0 == DXGI_FORMAT_R8G8B8A8_TYPELESS ? DXGI_FORMAT_R8G8B8A8_UNORM : f0 == DXGI_FORMAT_B8G8R8A8_TYPELESS ? DXGI_FORMAT_B8G8R8A8_UNORM : f0 == DXGI_FORMAT_R10G10B10A2_TYPELESS ? DXGI_FORMAT_R10G10B10A2_UNORM : f0; } sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D; sd.Texture2D.MipLevels = 1;
+        for (u32 i = 0; i < GV_UITEX; i++) if (src[i]) { D3D12_SHADER_RESOURCE_VIEW_DESC sd{}; { DXGI_FORMAT f0 = src[i]->GetDesc().Format; sd.Format = f0 == DXGI_FORMAT_R8G8B8A8_TYPELESS ? DXGI_FORMAT_R8G8B8A8_UNORM : f0 == DXGI_FORMAT_B8G8R8A8_TYPELESS ? DXGI_FORMAT_B8G8R8A8_UNORM : f0 == DXGI_FORMAT_R10G10B10A2_TYPELESS ? DXGI_FORMAT_R10G10B10A2_UNORM : f0 == DXGI_FORMAT_R16G16B16A16_TYPELESS ? DXGI_FORMAT_R16G16B16A16_FLOAT : f0; } sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D; sd.Texture2D.MipLevels = 1;
             sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING; dev->CreateShaderResourceView(src[i], &sd, {hh.ptr + (SIZE_T)i * srvStep}); }
         srvGen = gen; }
     c->SetGraphicsRootSignature(rs); c->SetPipelineState(pso); ID3D12DescriptorHeap *hp[] = {srv}; c->SetDescriptorHeaps(1, hp);
     D3D12_GPU_DESCRIPTOR_HANDLE g = srv->GetGPUDescriptorHandleForHeapStart(); g.ptr += (u64)srcIdx * srvStep; c->SetGraphicsRootDescriptorTable(0, g);
     // The HUD's additive-black workaround must not erase native cinematic black
     // bars or fades. Zero disables the threshold entirely, including exact black.
-    const float cst[2] = {(on && !full) ? level : 0.0f, (hurtOff && !full) ? (hurt ? 2.0f : 1.0f) : 0.0f};
+    const float cst[2] = {(on && !full) ? level : 0.0f, ((hurtOff && !full) ? (hurt ? 2.0f : 1.0f) : 0.0f) + ((look && lookOk && !full) ? 10.0f : 0.0f)};   /* 27 Nov +10 = look-at mode (the look variant only) */
     c->SetGraphicsRoot32BitConstants(1, 2, cst, 0);
     c->OMSetRenderTargets(1, &rtv, FALSE, nullptr); D3D12_VIEWPORT vp{0, 0, (float)w, (float)h, 0, 1}; D3D12_RECT sr{0, 0, (LONG)w, (LONG)h}; c->RSSetViewports(1, &vp); c->RSSetScissorRects(1, &sr);
     c->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST); c->DrawInstanced(3, 1, 0, 0); nDrawn++;

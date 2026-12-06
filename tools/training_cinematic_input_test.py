@@ -30,7 +30,9 @@ end=v.index('// Context ownership',beg)
 ownership=v[beg:end]
 child=re.search(r'const bool (\w+)\s*=\s*(?:trainingCinematic|cinematicInput)\(\).*?;',v)
 child_decl=child.group(0) if child and child.group(0) not in ownership else ''
-beg=v.index('// Vive has no A/X buttons:')
+wand_begin=v.index('static vive_wand::Press wandPress[2];')
+wand_state=v[wand_begin:v.index('if (!live)',wand_begin)]
+beg=v.rindex('for(int h=0;h<2;h++){',0,v.index('if(wandClick[h]==vive_wand::Click::none)'))
 end=v.index('// 0.22.80 while a ghost weapon',beg)
 inputs=v[beg:end]
 beg=s.index('static bool padImpl(');end=s.index('if (!built)',beg)
@@ -48,9 +50,13 @@ stale=function(v,'if (!live) {')
 radial=function(v,'static void radial(')
 axis=function(v,'static SHORT axis(')
 presence=function(v,'static bool padPresent(')
-movement_block=next(line.strip() for line in s.splitlines() if 'if(ladder_policy::blockMovement(activityBody(),ladderBody())&&!flat)' in line)
+movement_block=next(line.strip() for line in s.splitlines() if 'ladder_policy::blockMovement(activityBody(),ladderBody())&&!flat' in line)
 
 pre=r'''
+#include "manual_third_person.h"
+#include "vive_wand_input.h"
+static manual_third_person::Hold cameraHold;static manual_third_person::MenuChord padMenu;
+static bool padOnly=false,nativePad=false;
 #include <cstdio>
 #include "training_cinematic.h"
 #include "training_thrust.h"
@@ -59,6 +65,7 @@ pre=r'''
 #include "ladder_policy.h"
 #include "input_context.h"
 #include "menu_gesture.h"
+#include "ghost.h"
 #include <atomic>
 
 // Dormant observer dependency; the tutorial fixture tests its real implementation.
@@ -88,17 +95,22 @@ namespace vrin {bool trainingCinematic();bool cinematicInput();}
 namespace cbt {namespace trainingNative {static u32 filterTap(u32 force,u64){return force;}}}
 '''
 fixture=r'''
-constexpr u32 GV_BTN_PRIMARY=1,GV_BTN_SECONDARY=2,GV_BTN_MENU=4,GV_BTN_STICK=8;
-constexpr u32 XB_A=0x1000,XB_B=0x2000,XB_X=0x4000,XB_Y=0x8000,XB_START=0x10,XB_LB=0x100,XB_RB=0x200;
+constexpr u32 GV_BTN_PRIMARY=1,GV_BTN_SECONDARY=2,GV_BTN_MENU=4,GV_BTN_STICK=8,GV_BTN_GRIP=16;
+constexpr u32 XB_A=0x1000,XB_B=0x2000,XB_X=0x4000,XB_Y=0x8000,XB_START=0x10,XB_LB=0x100,XB_RB=0x200,XB_L3=0x40,XB_R3=0x80;
+// 30 Nov scene_stick_chord: the scene mapping's L3 + R3 (both sticks pressed); its log line needs a logf here
+static int ghostChordMs=250,sceneStickChord=1;static std::atomic<u64> nSceneChord{0};template<class...T>static void logf(const char*,T&&...){}
 struct Pad {u32 wButtons=0;BYTE bLeftTrigger=0,bRightTrigger=0;int sThumbLX=0,sThumbLY=0,sThumbRX=0,sThumbRY=0;};
 struct Hand {u32 buttons=0;float trigger=0,squeeze=0;float stick[2]{};int poseValid=5;};
-struct Shared {char inProfile[2][32]{};int ovSeq=0,ovActivity=0;} shared,*S=&shared;
+struct Shared {char inProfile[2][32]{};int ovSeq=0,ovActivity=0;long long padPollMs=0;} shared,*S=&shared;
 static void gvWriteBegin(int*){}static void gvWriteEnd(int*){}
 static bool everActive=true;static int nStale=0;static u32 act=1;static u64 lastSmpT=1000;
 struct {bool on=false;} snap;
 static bool catching=false,atHeadWas=false,headingReset=false,trigWas[2]{},turnArmed=false;
 static u32 prevBtn[2]{};static float stickMag=0;static u64 rsDriveUntil=0,lungeUntil=0,lastPoll=0;
-static std::atomic<u64> forceUntil{0},forceFrom{0};static std::atomic<u32> forceMask{0};
+static input_context::HorseCharge horseCharge;
+static input_context::StandoffTrigger standoffTrigger;
+static std::atomic<u64> forceUntil{0},forceFrom{0},guardButtonUntil{0},nForced{0};static std::atomic<u32> forceMask{0};
+ACTUAL_FORCED
 static std::atomic<bool> sceneFacingPending{false};
 static int turns=0,cancellations=0,overlays=0;
 static bool gameplayFacingReady(){return true;}static void alignViewToGame(){++turns;}
@@ -121,6 +133,8 @@ static bool build(Pad &g,Hand (&hd)[2],bool ctxFlat){
  memset(&g,0,sizeof g);
  @ENABLED@
  @LIVE@
+ const auto &physical=hd;
+ @WAND_STATE@
  @CHILD@
  @MENU_CONTEXT@
  @STALE@
@@ -218,8 +232,12 @@ int main(){
  h[0].stick[1]=-1;g={};build(g,h,false);check(g.sThumbLY==-32767,"ladder descent sign");
  act=0;g={};build(g,h,false);check(g.sThumbLY==0,"unfocused action leaves ladder neutral");act=1;
  lastSmpT=750;g={};build(g,h,false);check(g.sThumbLY==0,"250ms stale sample leaves ladder neutral");lastSmpT=1000;
+ standoffTrigger.step(clockNow,true,true,true);
  cfg.enabled=false;g={};check(!build(g,h,false)&&g.sThumbLY==0,"disabled VR controls leave ladder neutral");cfg.enabled=true;
+ check(!standoffTrigger.held&&!standoffTrigger.upUntil&&standoffTrigger.needRelease,"disabled VR clears an outstanding challenge until trigger release");
+ standoffTrigger.step(clockNow,false,false,true);standoffTrigger.step(clockNow,true,true,true);
  S=nullptr;g={};check(build(g,h,false)&&g.sThumbLY==0,"absent input leaves connected ladder neutral");S=&shared;
+ check(!standoffTrigger.held&&!standoffTrigger.upUntil&&standoffTrigger.needRelease,"absent shared input clears an outstanding challenge until trigger release");
  g={};check(!build(g,h,true)&&g.sThumbLY==0,"flat mapping never uses ladder branch");
  ladderActive=false;neutral();
  for(auto kind:{scripted_activity::Bamboo,scripted_activity::Haiku,scripted_activity::Clash}){
@@ -256,13 +274,23 @@ int main(){
  for(u64 t=21950;t<22250;t+=50){scenePoll(t,true,.9f);check(!(g.wButtons&XB_START),"explicit cinematic shortcut uses configured duration");}
  scenePoll(22250,true,.9f);check(g.wButtons&XB_START,"explicit enabled pause works outside SteamVR");
  g_jinMode=1;g_cineCur=0;scenePoll(22300,true,.9f);check(!cinematicInput(),"scene pause does not own gameplay controls");
+ // 30 Nov: the scene that first gives the Ghost Stance is a scripted pair (Clash) whose prompt is L3 + R3
+ g_jinMode=1;g_cineCur=0;g_playFlat=false;g_mythStandoff=0;fp::rigKind=655;cfg.menuGest=false;cfg.menuGestSteam=true;cfg.steamRuntime=false;g_activityMode=scripted_activity::Clash;neutral();h[0]={};h[1]={};clockNow=lastSmpT=30000;g={};build(g,h,false);
+ h[0].buttons=GV_BTN_STICK;clockNow=lastSmpT=30100;g={};check(build(g,h,false)&&!(g.wButtons&(XB_L3|XB_R3)),"one stick click alone in a scripted scene sends nothing");
+ h[1].buttons=GV_BTN_STICK;clockNow=lastSmpT=30200;g={};check(build(g,h,false)&&(g.wButtons&(XB_L3|XB_R3))==(XB_L3|XB_R3),"both sticks pressed in a scripted scene are L3 + R3");
+ clockNow=lastSmpT=30300;g={};check(build(g,h,false)&&(g.wButtons&(XB_L3|XB_R3))==(XB_L3|XB_R3),"held for 150 ms");
+ clockNow=lastSmpT=30400;g={};check(build(g,h,false)&&!(g.wButtons&(XB_L3|XB_R3)),"then released, the sticks still down: no second chord");
+ sceneStickChord=0;h[0]={};h[1]={};clockNow=lastSmpT=31000;g={};build(g,h,false);h[0].buttons=h[1].buttons=GV_BTN_STICK;clockNow=lastSmpT=31100;g={};
+ check(build(g,h,false)&&!(g.wButtons&(XB_L3|XB_R3)),"scene_stick_chord 0: as before, nothing");sceneStickChord=1;h[0]={};h[1]={};
+ g_activityMode=scripted_activity::None;neutral();
  std::puts("PASS actual child/adult cinematic input/equipment/forced press/face/feedback branches; gameplay and menu controls");
 }
 '''
-for key,val in [('MENU_DECL',menu_decl),('MENU_CONTEXT',menu_context),('CHILD',child_decl),('OWNERSHIP',ownership),('FACE',face),('INPUTS',inputs),('HELD',held),('FORCE',force),('FEEDBACK',feedback),('RADIAL',radial),('AXIS',axis),('ENABLED',enabled),('LIVE',live),('STALE',stale),('MOVEMENT_BLOCK',movement_block),('PRESENCE',presence)]:
+for key,val in [('MENU_DECL',menu_decl),('MENU_CONTEXT',menu_context),('CHILD',child_decl),('OWNERSHIP',ownership),('FACE',face),('INPUTS',inputs),('WAND_STATE',wand_state),('HELD',held),('FORCE',force),('FEEDBACK',feedback),('RADIAL',radial),('AXIS',axis),('ENABLED',enabled),('LIVE',live),('STALE',stale),('MOVEMENT_BLOCK',movement_block),('PRESENCE',presence)]:
     fixture=fixture.replace('@'+key+'@',val)
 out=root/'build/tests/training-cinematic-input';out.mkdir(parents=True,exist_ok=True)
 cpp=out/'test.cpp';exe=out/'test.exe'
+fixture=fixture.replace('ACTUAL_FORCED',function(v,'static u32 forcedButtons(u64 now,u64 guardEnd)'))
 cpp.write_text(pre+'\n'+wrapper+'\n'+input_wrapper+'\n'+context+'\n'+fixture)
 compiler=a.compiler/'clang++.exe' if a.compiler.is_dir() else a.compiler
 subprocess.run([str(compiler),'-std=c++17','-O2','-static','-I',str(root/'mod/src'),str(cpp),'-o',str(exe)],check=True)

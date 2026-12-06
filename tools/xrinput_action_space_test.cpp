@@ -13,6 +13,7 @@
 #include <cstdarg>
 #include "gotvr_shared.h"
 using u32=uint32_t;using u64=uint64_t;
+static wchar_t g_dir[MAX_PATH]=L".";
 static GvShared shared{};static GvShared *S=&shared;
 static XrInstance inst{};static XrSession sess{};static XrSpace local{};
 static PFN_xrGetInstanceProcAddr gipa{};static PFN_xrLocateSpace xrLocateSpace_{};
@@ -82,13 +83,21 @@ static void bindingChecks(){
     for(const char*b:{"a","b","x","y","menu"})for(const char*c:{"click","touch"})framePaths.insert(std::string("/user/hand/right/input/")+b+"/"+c);
     prepare(true);CHECK(xin::init());CHECK(actions==xin::A_N&&spaces==4&&attached==1);
     CHECK(frameCalls==1);CHECK(frameTouches==8);CHECK(indexForce==2);CHECK(touchCalls==1);
+    for(const char *h:{"left","right"}){
+        framePaths.erase(std::string("/user/hand/")+h+"/input/bumper/click");
+        framePaths.insert(std::string("/user/hand/")+h+"/input/shoulder/click");
+    }
+    prepare(true);CHECK(xin::init());CHECK(frameCalls==2&&frameTouches==8);
+    for(const char *h:{"left","right"})framePaths.erase(std::string("/user/hand/")+h+"/input/shoulder/click");
+    prepare(true);CHECK(xin::init());CHECK(frameCalls==3&&frameTouches==8);
     prepare(false);CHECK(xin::init());CHECK(frameCalls==0);CHECK(indexForce==2&&touchCalls==1&&attached==1);
     std::puts("xrinput actual init: PASS (strict Frame proposal accepts once with all 8 touch bindings; Index force/Touch preserved; extension absent skips Frame)");
 }
 
 static unsigned queried[2][2],located[2][2];
 static XrResult XRAPI_CALL sync(XrSession,const XrActionsSyncInfo*){return XR_SUCCESS;}
-static XrResult XRAPI_CALL boolState(XrSession,const XrActionStateGetInfo *i,XrActionStateBoolean *s){s->isActive=XR_TRUE;s->currentState=i->action==xin::act[xin::A_PRIMARY];return XR_SUCCESS;}
+static xin::Act pressed=xin::A_PRIMARY;
+static XrResult XRAPI_CALL boolState(XrSession,const XrActionStateGetInfo *i,XrActionStateBoolean *s){s->isActive=XR_TRUE;s->currentState=i->action==xin::act[pressed];return XR_SUCCESS;}
 static XrResult XRAPI_CALL real(XrSession,const XrActionStateGetInfo*,XrActionStateFloat *s){s->isActive=XR_FALSE;return XR_SUCCESS;}
 static XrResult XRAPI_CALL vector2(XrSession,const XrActionStateGetInfo*,XrActionStateVector2f *s){s->isActive=XR_FALSE;return XR_SUCCESS;}
 static XrResult XRAPI_CALL pose(XrSession,const XrActionStateGetInfo *i,XrActionStatePose *s){
@@ -122,5 +131,15 @@ int main(){
    }
   }++cases;
  }
+ for(auto &name:S->inProfile)std::strcpy(name,"/interaction_profiles/valve/frame_controller_valve");
+ struct Case{xin::Act a;unsigned side,pad,canonical;};
+ const Case split[]={{xin::A_PAD_UP,0,1,GV_BTN_SECONDARY},{xin::A_PRIMARY,0,2,GV_BTN_PRIMARY},
+    {xin::A_PAD_LEFT,0,4,GV_BTN_SECONDARY},{xin::A_PAD_RIGHT,0,8,GV_BTN_SECONDARY},{xin::A_MENU,0,32,GV_BTN_MENU},
+    {xin::A_PAD_MENU,1,16,0},{xin::A_PRIMARY,1,0x1000,GV_BTN_PRIMARY},{xin::A_SECONDARY,1,0x2000,GV_BTN_SECONDARY},
+    {xin::A_PAD_X,1,0x4000,GV_BTN_SECONDARY},{xin::A_PAD_Y,1,0x8000,GV_BTN_SECONDARY},
+    {xin::A_PAD_SHOULDER,0,0x100,0},{xin::A_PAD_SHOULDER,1,0x200,0}};
+ for(const auto &c:split){pressed=c.a;xin::frame(2000000000+cases++*11111111,true,[](auto commit){commit();});
+    const auto b=S->hand[c.side].buttons;CHECK((b>>16)==c.pad);CHECK((b&0xffffu)==(c.canonical|GV_BTN_FRAME_PAD));}
+ std::puts("PASS: split Frame gamepad buttons and first-person aliases, both shoulder path spellings and fallback");
  std::printf("xrinput actual init/frame space failures: %u cases PASS (each grip/aim, stale/untrusted output, exact logs, buttons/opposite poses preserved)\n",cases);
 }

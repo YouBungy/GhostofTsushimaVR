@@ -2,6 +2,7 @@
 #include "contact_geometry.h"
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 // Read-only counterpart of native terrain triangle construction (62ADC0), not
 // a call through an unverified ABI. Positions are in native game units. The
@@ -21,20 +22,34 @@ inline int floorDivide(int x,int d){return x>=0?x/d:int((int64_t(x)-d+1)/d);}
 inline bool pointer(uintptr_t p){return p>=0x10000&&p<0x7fffffff0000ull;}
 struct Reader {
     Read read=nullptr;void *context=nullptr;
-    struct Part{uintptr_t address=0;unsigned size=0;unsigned char data[32]{};} parts[96];
-    unsigned count=0;Status status=Status::Ok;
+    struct Part { uintptr_t address; unsigned size; unsigned char data[32]; };
+    // One native callback owns the entire patch. Adjacent triangles share the
+    // tile lookup, resources and vertices. A slot collision only costs a reread.
+    std::vector<Part> parts;
+    unsigned recent[512]{};
+    unsigned triangleReads=0;
+    Status status=Status::Ok;
     template<class T>bool get(uintptr_t p,T &out){
         static_assert(sizeof(T)<=32);
         if(status!=Status::Ok)return false;
-        if(!pointer(p)||count==96){status=Status::Invalid;return false;}
-        auto &v=parts[count++];v.address=p;v.size=sizeof(T);
-        if(!read||!read(context,p,v.data,sizeof(T))){status=Status::Unavailable;return false;}
-        std::memcpy(&out,v.data,sizeof(T));return true;
+        if(!pointer(p)||++triangleReads>96){status=Status::Invalid;return false;}
+        auto &slot=recent[(p*0x9e3779b97f4a7c15ull)>>55];
+        if(slot){
+            const auto &old=parts[slot-1];
+            if(old.address==p && old.size==sizeof(T)){
+                std::memcpy(&out,old.data,sizeof(T));return true;
+            }
+        }
+        Part part{p,sizeof(T),{}};
+        if(!read||!read(context,p,part.data,sizeof(T))){status=Status::Unavailable;return false;}
+        parts.push_back(part);
+        slot=static_cast<unsigned>(parts.size());
+        std::memcpy(&out,part.data,sizeof(T));return true;
     }
     Status verify(){
         if(status!=Status::Ok)return status;
         unsigned char bytes[32];
-        for(unsigned i=0;i<count;++i){const auto &v=parts[i];
+        for(const auto &v:parts){
             if(!read(context,v.address,bytes,v.size))return Status::Unavailable;
             if(std::memcmp(bytes,v.data,v.size))return Status::Changed;
         }
@@ -48,10 +63,11 @@ struct Layout {
     uintptr_t attributeStride=0;// module+339C038
     uintptr_t heightOffsets=0;   // module+112A468; second offset is +16
 };
-inline Status load(Read read,void *context,uintptr_t manager,const Layout &layout,
-                   uint32_t id,uint32_t flags,Triangle &out){
-    out=contact_terrain_snapshot::Triangle();if(!read||!pointer(manager))return Status::Invalid;
-    Reader r{read,context};Triangle t;
+// Only consume decoded geometry after Reader::verify validates the entire patch.
+inline Status decode(Reader &r,uintptr_t manager,const Layout &layout,uint32_t id,uint32_t flags,Triangle &out){
+    if(!r.read||!pointer(manager))return Status::Invalid;
+    r.triangleReads=0;
+    Triangle t;
     const int x=int((id>>1)&0x7fff)-0x4000,y=int(int32_t(id)>>16);
     uintptr_t tiles=0,buckets=0,resources=0;int base[2]{},levels=0;unsigned bucketCount=0;
     if(!r.get(manager+0x300,tiles)||!r.get(tiles,base)||!r.get(manager+0x458,levels)||
@@ -114,6 +130,16 @@ inline Status load(Read read,void *context,uintptr_t manager,const Layout &layou
         t.vertex[i]={t.gridX*cell+column[i]*step,t.gridY*cell+row[i]*step,h};
         if(!contact_geometry::finite(t.vertex[i]))return Status::Invalid;
     }
-    const auto status=r.verify();if(status==Status::Ok)out=t;return status;
+    out=t;return Status::Ok;
+}
+inline Status load(Read read,void *context,uintptr_t manager,const Layout &layout,
+                   uint32_t id,uint32_t flags,Triangle &out){
+    out=Triangle{};
+    Reader r{read,context};
+    Triangle t;
+    auto status=decode(r,manager,layout,id,flags,t);
+    if(status==Status::Ok)status=r.verify();
+    if(status==Status::Ok)out=t;
+    return status;
 }
 }

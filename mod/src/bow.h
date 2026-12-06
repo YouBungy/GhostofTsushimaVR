@@ -21,6 +21,34 @@
 namespace bow {
 enum : int { B_AWAY = 0, B_HELD = 1 };
 enum : int { A_NONE = 0, A_HAND = 1, A_NOCKED = 2 };
+static inline float steadyTime(float base,float steady,float turn,float slow,float fast) {
+    if (!(steady>base)) return base;
+    float weight=fast>slow?(turn-slow)/(fast-slow):1.f;
+    weight=fminf(1.f,fmaxf(0.f,weight));
+    weight=weight*weight*(3.f-2.f*weight);
+    return steady+(base-steady)*weight;
+}
+// The native reticle, bow pivot and released arrow all use this weighted line.
+struct AimFilter {
+    float direction[3]{0,0,-1},previous[3]{0,0,-1},turn=0;
+    bool ready=false,havePrevious=false;
+    float step(const float line[3],float dt,float base,bool steady,float hold,float slow,float fast) {
+        if(havePrevious&&dt>1e-4f){
+            const float cosine=fminf(1.f,fmaxf(-1.f,line[0]*previous[0]+line[1]*previous[1]+line[2]*previous[2]));
+            const float speed=acosf(cosine)*57.2957795f/dt;
+            turn+=(fminf(speed,2000.f)-turn)*(1.f-expf(-dt/.1f));
+        }else turn=0;
+        for(int i=0;i<3;++i)previous[i]=line[i];
+        havePrevious=true;
+        const float tau=steady&&ready?steadyTime(base,hold,turn,slow,fast):base;
+        const float k=!ready||tau<=0?1.f:1.f-expf(-dt/tau);
+        for(int i=0;i<3;++i)direction[i]+=(line[i]-direction[i])*k;
+        const float length=sqrtf(direction[0]*direction[0]+direction[1]*direction[1]+direction[2]*direction[2]);
+        if(length>1e-4f)for(float &v:direction)v/=length;
+        ready=true;
+        return tau;
+    }
+};
 struct Cfg {
     float grabM = 0.22f;                         // grab radius around the shoulder points
     float arrowGrabM = 0.32f;                    // 0.22.47 (owner: "make the radius for grabbing arrows from right shoulder bigger"): the arrow's own radius (bow_arrow_grab_m)

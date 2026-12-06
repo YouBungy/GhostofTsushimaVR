@@ -12,11 +12,12 @@ using Read=bool(*)(void*,uintptr_t,void*,size_t);
 enum class Status { Ok,Unavailable,Unsupported,Changed,Invalid };
 struct Snapshot {
     uintptr_t collider=0,shape=0,owner=0;
-    uint32_t flags=0;int root=-1;
+    uint32_t flags=0;int root=-1,sceneryRow=-1;
     V minimum{},maximum{};
     float world[16]{}; // native row-vector affine, still in native units
     std::vector<contact_bsp::Node> nodes;
     std::vector<contact_bsp::Plane> planes;
+    std::vector<int8_t> planeMaterials; // Optional native per-plane surface IDs for mixed scenery.
     static bool readPlane(void *p,int index,contact_bsp::Node &n,contact_bsp::Plane &plane){
         const auto &s=*static_cast<Snapshot*>(p);if(index<0||size_t(index)>=s.nodes.size())return false;
         n=s.nodes[index];if(n.plane>=s.planes.size())return false;plane=s.planes[n.plane];return true;
@@ -37,6 +38,7 @@ inline Status load(Read read,void *context,uintptr_t collider,Snapshot &out){
     const unsigned planeCount=field<uint16_t>(header,0x16);
     if(!pointer(nodePtr)||!pointer(planePtr)||root<0||root>=nodeCount||nodeCount>4096||planeCount==0||planeCount>4096)return Status::Invalid;
     Snapshot s;s.collider=collider;s.shape=shape;s.root=root;s.flags=field<uint32_t>(header,0x68);
+    s.sceneryRow=field<int32_t>(header,0x9c);
     s.minimum=field<V>(header,0x50);s.maximum=field<V>(header,0x5c);
     if(!contact_geometry::finite(s.minimum)||!contact_geometry::finite(s.maximum)||
        s.minimum.x>=s.maximum.x||s.minimum.y>=s.maximum.y||s.minimum.z>=s.maximum.z)return Status::Invalid;

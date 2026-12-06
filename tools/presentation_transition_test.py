@@ -46,6 +46,7 @@ cpp=r'''
 #include "gotvr_shared.h"
 #include "native_candidate_lease.h"
 #include "render_policy.h"
+#include "theatre_surface.h"
 #include <openxr/openxr.h>
 using u32=uint32_t;using u64=uint64_t;
 static GvShared storage{},*S=&storage;static LONG texGen=1;
@@ -65,7 +66,7 @@ static presentation_transition::Host presentationState;
 struct Config{int xr=4;}g_cfg;
 static bool g_zSF=true,g_playFlat=false,fresh=true;
 static std::atomic<int> g_zLive{1},g_afw{0},g_jinMode{1},g_activityMode{0};
-static std::atomic<u32> g_renderEpoch{7};static u32 g_consumedLocalOrigin=2;
+static std::atomic<u32> g_renderEpoch{7};static std::atomic<u32> g_consumedLocalOrigin{2};
 struct UIConfig{bool theater=true,flatRender=true;}g_ui;
 namespace scripted_activity{constexpr int Cutscene=1;}
 namespace fp{static uintptr_t hero=99;static void*heroPtr(){return (void*)hero;}}
@@ -95,7 +96,7 @@ static u32 previousFrame[2]={100,100};
 static void reset(){++resets;previousFrame[0]=previousFrame[1]=0;}
 }
 static void captureScheduling(bool){}
-struct Chain{bool everReleased=true;u32 w=2208,h=2208;};
+struct Chain{bool everReleased=true,broken=false;u32 w=2208,h=2208;};
 static bool acquire(Chain&,u32&){++acquisitions;return true;}
 ''' +shown+r'''
 static void publicationProbe(){
@@ -113,7 +114,7 @@ static Result host(Shown (&shown)[2],Shown (&pick)[2],bool useGame=true,bool gam
                    bool originTimeValid=true,bool released=true) {
  borrowed_images::begin();
  const u32 displayOrigin=S->hostRecenterSeq;
- Chain chain[2];chain[0].everReleased=chain[1].everReleased=released;Chain *ch[2]={&chain[0],&chain[1]};
+ Chain eyeSc[2];eyeSc[0].everReleased=eyeSc[1].everReleased=released;Chain *ch[2]={&eyeSc[0],&eyeSc[1]};const int afwA=-1;
  acquisitions=resets=copies=0;
 '''+snapshot+choose+leases+r'''
  const bool fgGuides=pick[0].epoch==imageEpoch&&pick[1].epoch==imageEpoch;
@@ -149,6 +150,24 @@ static void images(Shown (&shown)[2],Shown (&pick)[2]){
  borrowed_images::submitted(20);borrowed_images::begin();for(auto &s:pick)check(borrowed_images::take(s.tex),"pending flat source lease");
 }
 int main(){
+ // 23:38 report: an established shot entered world 0, returned as Jin mode 2
+ // 15 ms later, then went flat for a genuine load. The host saw flat/native/
+ // flat within 63 ms. The old shot is only displayable until the new pair or deadline.
+ for(bool priorShot:{false,true}){
+  reset();S->displayRefreshMilliHz=90000;fakeNow=2026890;g_jinMode=priorShot?6:1;decide();
+  fakeNow=2026906;ui::worldMode=0;decide();packet(8);g_cur.valid=false;g_cur.flat=true;
+  Shown shown[2],pick[2];images(shown,pick);
+  fakeNow=2026921;ui::worldMode=2;g_jinMode=2;decide();packet(9);
+  fakeNow=2026937;
+  const Result first=host(shown,pick);
+  check(first.held==priorShot,"world 2 returns to mode 2: keep only an established outgoing cutscene");
+  if(priorShot){
+   check(first.repeat&&!first.publish&&!copies&&!acquisitions,"short cutscene gap repeats released color only");
+   fakeNow=2026984;for(auto &s:pick){s=shown[&s-pick];s.frame=104;s.epoch=9;s.fence=12;s.guideCutSerial=5;}
+   const auto ready=host(shown,pick);check(!ready.held&&ready.publish&&copies==2,"new shot's complete native pair wins immediately");
+   fakeNow=2027000;ui::worldMode=1;decide(true);check(!S->presentationTransition.phase,"real load cancels the transition");
+  }
+ }
  // Owner80320: world gap640, native return671, withheld warm-up703/718,
  // consumer observes734. Three producer opportunities expired724 before that
  // consumer poll. The usable pair's exact GPU-ready time was not recorded.
@@ -243,6 +262,6 @@ int main(){
 '''
 a.output.mkdir(parents=True,exist_ok=True);src=a.output/'fixture.cpp';exe=a.output/'fixture.exe';src.write_text(cpp)
 compiler=a.compiler/'clang++.exe' if a.compiler.is_dir() else a.compiler
-subprocess.run([str(compiler),'-std=c++17','-O2','-static','-I'+str(ROOT/'mod/src'),'-I'+str(ROOT/'deps/openxr/include'),str(src),'-o',str(exe)],check=True)
+subprocess.run([str(compiler),'-std=c++17','-O2','-static','-I'+str(a.host_source.resolve().parent),'-I'+str(ROOT/'mod/src'),'-I'+str(ROOT/'deps/openxr/include'),str(src),'-o',str(exe)],check=True)
 r=subprocess.run([str(exe)],capture_output=True,text=True);(a.output/'result.txt').write_text(r.stdout+r.stderr)
 print(r.stdout+r.stderr,end='');raise SystemExit(r.returncode)

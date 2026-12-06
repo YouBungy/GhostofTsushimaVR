@@ -38,6 +38,7 @@ ul.plain{padding-left:18px;color:var(--muted);font-size:13px;line-height:1.8}
 /* Settings groups, numbers, locks */
 .setting-group{font:18px var(--display);color:var(--paper);margin:26px 0 2px;padding-top:6px}
 .lock-note{font-size:12px;color:#e5c58d;margin-top:4px}
+.setting-range{display:flex;align-items:center;gap:10px}.setting-range input[type=range]{flex:1;min-width:0;accent-color:var(--gold)}.setting-range output{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
 .num{display:flex;align-items:center;gap:8px}.num input{text-align:right}.num em{font-style:normal;color:var(--muted);font-size:12px;min-width:18px}
 /* Controls guide */
 .controller-layout.single{grid-template-columns:1fr}
@@ -64,3 +65,48 @@ ul.plain{padding-left:18px;color:var(--muted);font-size:13px;line-height:1.8}
 .notice-bar{margin:22px 38px 0}.notice-bar h2{margin:0 0 4px}.notice-bar .setup-actions{margin-top:12px}.notice-bar .busy-line{margin:8px 0 0}
 @media(max-width:900px){.notice-bar{margin-left:25px;margin-right:25px}}
 .report-lines{margin:10px 0 0;padding:0;list-style:none}.report-lines li{font-family:var(--mono,ui-monospace,Consolas,monospace);font-size:12px;line-height:1.45;color:var(--muted,#b9b4a6);word-break:break-word;padding:6px 0;border-top:1px solid rgba(255,255,255,.07)}
+/* First-start walkthrough (guide.js) */
+#guide{width:680px;padding:26px 28px 22px}
+.guide-head{display:flex;justify-content:space-between;align-items:baseline;gap:16px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:16px}
+.guide-head h2{margin:0}
+#guide-body{max-height:min(58vh,520px);overflow:auto;padding-right:10px}
+#guide-body p{font-size:13.5px;line-height:1.6;margin:0 0 13px}
+#guide-body h3{font:16px var(--display);color:var(--gold);margin:20px 0 6px}
+#guide-body ul{margin:0 0 6px;padding-left:19px}
+#guide-body li{font-size:13px;line-height:1.55;margin:0 0 7px}
+#guide-body li ul{margin-top:6px}
+.guide-tldr{background:var(--well);border-left:3px solid var(--gold);padding:13px 16px 8px;margin-bottom:6px}
+.guide-tldr .eyebrow{display:block;margin-bottom:8px}
+.guide-table{width:100%;border-collapse:collapse;margin:2px 0 15px;font-size:12.5px}
+.guide-table th,.guide-table td{text-align:left;vertical-align:top;padding:7px 12px 7px 0;border-bottom:1px solid var(--line);font-weight:400}
+.guide-table th{color:var(--paper);white-space:nowrap}
+.guide-table td{color:var(--muted)}
+.guide-table .guide-use{color:var(--gold);white-space:nowrap}
+#guide .dialog-actions{margin-top:18px}
+.guide-gap{flex:1}
+.footer #guide-open{margin-left:18px}
+#guide-body p.guide-warn{color:var(--paper);border-left:3px solid var(--red);padding:9px 14px;background:var(--well);font-size:13.5px;letter-spacing:.2px}
+
+.setup-grid .play-mode { grid-column: span 2; }
+.play-mode .segmented {
+  display: grid;
+  grid-template-columns: 1fr 1.7fr .55fr;
+}
+.play-mode .segmented button { min-width: 0; white-space: normal; }
+@media (max-width: 760px) {
+  .setup-grid .play-mode { grid-column: 1 / -1; }
+}
+@media (max-width: 530px) {
+  .play-mode .segmented { grid-template-columns: 1fr; }
+}
+
+.companion-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.companion-heading h2{margin:0}
+.companion-link{display:inline-flex;align-items:center;justify-content:space-between;gap:1rem}
+.addon-card>.companion-link{width:100%;text-align:left}
+.companion:focus-visible,.companion-link:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+.companion{scroll-margin-top:1rem}
+.update-card.companion .release-row small{font-size:.8rem}
+.companion .install-done:disabled{opacity:.62;filter:grayscale(1);cursor:default}
+.companion-tools summary{cursor:pointer;padding:.7rem 0}
+.companion-patch-state{align-self:center}

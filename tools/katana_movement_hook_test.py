@@ -32,6 +32,9 @@ stub = r'''
 #include <cmath>
 #include <initializer_list>
 #include "combat_policy.h"
+#include "game_layout.h"
+#include "training_walk.h"
+#include "training_presentation.h"
 using u8=uint8_t; using u32=uint32_t; using u64=uint64_t; using USHORT=unsigned short;
 namespace tutorial_trace {enum{Launch,Stop};static bool active(){return false;}template<class...T>static void event(T...){} }
 static u64 clockMs=10000,fakeCaller=0; static u32 frame=20;
@@ -42,6 +45,13 @@ static bool readable(const void *p,size_t){return p!=nullptr;}
 static void logf(const char *,...){}
 static USHORT RtlCaptureStackBackTrace(int,int,void**,void*){return 0;}
 static void AcquireSRWLockExclusive(int*){} static void ReleaseSRWLockExclusive(int*){}
+using SRWLOCK=int;
+#define SRWLOCK_INIT 0
+static void AcquireSRWLockShared(int*){} static void ReleaseSRWLockShared(int*){}
+#include "parry_recovery_walk.h"
+static void recoveryHeroLaunch(u8*,u64,u64){}
+static void witnessRecovery(parry_recovery_walk::Witness){}
+static std::atomic<int>g_zPhase{-1},g_freezeNow{0};
 static int g_rollActionLock,g_activityLock;
 struct Noop {template<class... T> void mode(T...){} template<class... T>void launch(T...){} template<class... T>void stop(T...){} };
 static Noop g_rollAction,g_activityState,g_ladderActions;
@@ -50,12 +60,21 @@ static bool activityBody(){return activity;}
 namespace shade {static bool gameplayNow(){return !scene;}}
 alignas(16) static u8 hero[0x200]{},otherHero[0x200]{};
 namespace fp {static u8*heroPtr(){return hero;} static std::atomic<u64>rigEpoch{1}; static std::atomic<int>rigKind{700}; static std::atomic<bool>ridingNow{false};static int classId(u8*){return 0;}}
-namespace vrin {static std::atomic<float>stickWorldYaw{0},stickMag{0}; static std::atomic<u64>stickSampleAt{0},stickAt{0},bowTraceUntil{0},bowTraceFrom{0},bowGestAt{0},bowGestMaskUntil{0},forceFrom{0};static float wrap180(float v){return std::remainder(v,360.f);}}
-namespace trainingNative {static void launched(u64){} static void speedPreparation(u8*){} static void speedAttack(u8*){}}   // 23 Nov: the lesson's attack rate (a live action; not part of this check)
+namespace vrin {static bool manualThird(){return false;}static std::atomic<float>stickWorldYaw{0},stickMag{0}; static std::atomic<u64>stickSampleAt{0},stickAt{0},bowTraceUntil{0},bowTraceFrom{0},bowGestAt{0},bowGestMaskUntil{0},forceFrom{0};static float wrap180(float v){return std::remainder(v,360.f);}}
+static std::atomic<u64>g_dodgeAt{0};static float g_nativeUnitsPerM=100;
+namespace vrin {static std::atomic<u64>nForced{0},jumpAt{0},r3At{0};static std::atomic<bool>gameYawOk{true};}
+namespace trainingNative {
+static training_contact::Context context(){return {};}
+static training_contact::Context inputOwner{};
+static training_thrust::Tap heavyTap;
+static training_presentation::Stroke practiceView;
+static int lock,inputKind=-1;static u64 inputAt,inputStroke,inputSerial,inputDeniedSerial;
+static void launched(u64,u8*){} static void speedPreparation(u8*){} static void speedAttack(u8*){}}   // 23 Nov: the lesson's attack rate (a live action; not part of this check)
 static std::atomic<u8*>g_bowGestAct{nullptr},g_jinAct{nullptr},g_flrIgAct{nullptr},g_flameAct{nullptr},g_fluteAct{nullptr};
 static std::atomic<u64>g_jinActId{0},g_jinActAt{0},g_jinActStopAt{0},g_physicalDrawRequestAt{0},g_physicalSheathRequestAt{0},g_bowGestActAt{0},g_nBowActs{0},g_stnLaunchId{0},g_stnLaunchAt{0},g_stnLaunchSeq{0},g_flrIgAt{0},g_flameMaskUntil{0},g_stnBusyUntil{0},g_drawChordAt{0},g_jinOtherLaunchAt{0},g_nStowSkipped{0},g_flrFrom{0},g_mode16At{0},g_modeDrawAt{0};
 static std::atomic<bool>g_bowKeepMove{false},g_stowBlock{false},g_stowSkippedSinceDraw{false};
 static std::atomic<int>g_vrKatanaDrawn{0},g_jinMode{1};static std::atomic<u32>g_renderEpoch{1};static std::atomic<float>g_flatParkCm{-1};
+namespace vrin { static void pulse(int,float,u32){} }
 static constexpr u64 kBowAction=0xa2b5f396f686b6adull;
 namespace stn {static bool moveOf(u64){return false;}}
 namespace flt {enum{START=1,END=2,E_LAUNCH,E_END,E_STOP};}
@@ -114,6 +133,13 @@ int main(){
  reset(clean);oLaunch=[](u8*){++launches;g_jinActId=0xdead;g_jinActAt=1;fakeCaller=0xb20fe4;hSetMode(ctl,16,nullptr);};hLaunch(act);check(retainedDrawAction==act,"unrelated diagnostic last action cannot replace entry owner");consume(12500,.7f,0);check(consumedMag==.7f,"mutable last-action hash cannot truncate clean-swipe lifetime");
  reset(clean);hLaunch(act);oLaunch=[](u8*){++launches;};clockMs=10100;g_physicalSheathRequestAt=10100;hLaunch(act);check(activeNativeDrawAction==act&&activeNativeDrawAt==10100&&!retainedDrawAction&&!retainedDrawMotion,"fresh launch reusing native object needs fresh retention");
  reset(clean);oLaunch=[](u8*){++launches;clockMs+=101;fakeCaller=0xb20fe4;hSetMode(ctl,16,nullptr);};hLaunch(act);check(!retainedDrawAction&&deactivations==1,"delayed unrelated mode change cannot claim old launch");
+
+ // The native clean/sheathe animation can start for other reasons. Without
+ // a real physical sheath request, the mod never takes movement ownership.
+ reset(clean);g_physicalSheathRequestAt=0;hLaunch(act);
+ check(launches==1 && deactivations==1 && !retainedDrawAction && !retainedDrawMotion,"native clean passes through without VR gesture ownership");
+ reset(stow);g_physicalSheathRequestAt=0;g_stowBlock=true;refuseStow=true;hLaunch(act);
+ check(!launches && !activeNativeDrawAction,"disabled wipe cannot override stow suppression");
  printf("production katana hook chain: %s (%d failures)\n",failures?"FAIL":"PASS",failures);return failures?1:0;
 }
 '''.replace('case0:','case 0:').replace('case1:','case 1:').replace('case2:','case 2:').replace('case3:','case 3:').replace('case4:','case 4:').replace('case5:','case 5:').replace('case6:','case 6:')

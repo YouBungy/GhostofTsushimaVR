@@ -3,6 +3,20 @@
 #include <cstdint>
 #include <initializer_list>
 namespace render_policy {
+// Reuse only the immediately preceding, successfully released gameplay
+// panel on an OFXR repeat. Layer placement still runs against the current view.
+struct HudStamp {
+    uint64_t fence=0;
+    uint32_t generation=0,epoch=0,frame=0,tex=0,flags=0;
+    bool hurt=false,cut=false;
+    int wrist[4]{};
+    bool matches(const HudStamp& old) const {
+        if(!fence || fence!=old.fence || generation!=old.generation || epoch!=old.epoch ||
+           frame!=old.frame || tex!=old.tex || flags!=old.flags || hurt!=old.hurt || cut!=old.cut)return false;
+        if(cut)for(int i=0;i<4;++i)if(wrist[i]!=old.wrist[i])return false;
+        return true;
+    }
+};
 // Raster projection offsets -> depth-grid pixels (top-left origin). Keep the
 // captured render tag distinct from the pair tag, which may be frame-1.
 inline bool depthJitter(uint32_t observedFrame, uint32_t renderFrame,
@@ -71,6 +85,15 @@ struct NativePairClock {
 inline bool nativeBacklogFull(uint64_t produced,uint64_t accepted) {
     return uint32_t(accepted)!=0 && uint32_t(produced>>32)==uint32_t(accepted>>32) &&
         int32_t(uint32_t(produced)-uint32_t(accepted))>=4;
+}
+// The producer's receipt describes the last fully submitted source pair. A
+// temporarily unacquired output cannot undo that receipt, and a partial new
+// history, scene epoch or expired guide cannot inherit a receipt.
+inline uint64_t nativePairAcknowledged(bool current,uint32_t epoch,uint32_t left,uint32_t right,
+                                       bool selected,uint64_t previous) {
+    if(!current || !left || left!=right)return 0;
+    const uint64_t pair=(uint64_t(epoch)<<32)|left;
+    return selected || previous==pair ? pair : 0;
 }
 // Preserve the earliest available continuation even if one pair was lost. A
 // genuine gap still resets history, but must not discard additional good pairs.
@@ -146,6 +169,13 @@ inline float coverageFov(float original, const float *a, const float *b, float a
 // has a flag for keeping its resources through an off because "re-enabling may result in small stutter".
 // So: a verdict of "not allowed" has to last holdMs before the generator is asked off. Shorter breaks keep it; the host itself still treats those frames
 // as not generated (no guides published, no pair pacing) exactly as before. since: 0 or when the break began.
+// Keep an initialized provider warm across short, quad-only native transitions.
+// No projection goes into synthesis during this grace period. Stale producers,
+// background projections and other rendering modes retain the old policy.
+inline uint32_t nativeHoldMs(int configured,bool quadOnly) {
+    if(configured==-1)return quadOnly?10000u:1500u;
+    return configured<0?0u:configured>10000?10000u:uint32_t(configured);
+}
 inline bool fgKeepOn(uint64_t &since, bool allow, bool mayHold, bool enabledNow, uint64_t now, uint32_t holdMs) {
     if (allow) { since = 0; return true; }
     if (!mayHold || !enabledNow || !holdMs) { since = 0; return false; }

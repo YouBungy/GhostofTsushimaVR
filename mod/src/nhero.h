@@ -1,3 +1,4 @@
+#include "game_layout.h"
 // nhero.h - GoTVR 0.22.166 AFW: Jin's arms, the katana, the bow, ghost weapons and anything held drawn NATIVELY for the warped eye
 // (gotvr.ini afw_native_hands; the owner's handoff step 4: "render arms + katana natively in both eyes by replaying their few batch draws with eye B's
 // camera block (hooks exist) - not the dead second graph run").
@@ -72,7 +73,7 @@ static void gather() {   // Jin, his children two levels down (the katana, the b
     if (hero && readable(hero + 0x2C8, 8)) { int n = 0; for (u8 *c = *(u8 **)(hero + 0x2C8); c && n < 24; c = readable(c + 0x40, 8) ? *(u8 **)(c + 0x40) : nullptr, n++) { if (((u64)c & 7) || !readable(c, 0x2D0)) break; nsAdd(c);
             int m = 0; if (readable(c + 0x2C8, 8)) for (u8 *d = *(u8 **)(c + 0x2C8); d && m < 8; d = readable(d + 0x40, 8) ? *(u8 **)(d + 0x40) : nullptr, m++) { if (((u64)d & 7) || !readable(d, 0x48)) break; nsAdd(d); } } }
     for (int h = 0; h < 2; h++) { fp::hlock::Slot s; if (fp::hlock::readSlot(h, s) && s.e) { nsAdd(s.e); nsAdd(s.extra); } } }
-static bool hideSigs() { static int ok = -1; if (ok < 0) ok = !memcmp(g_base + 0x846160, "\x0F\xB6\x81\xE2\x00\x00\x00\xA8\x01\x74\x32", 11) && !memcmp(g_base + 0x847DD0, "\x0F\xB6\x81\xE2\x00\x00\x00\xA8\x01\x75\x17", 11) ? 1 : 0; return ok == 1; }
+static bool hideSigs() { static int ok = -1; if (ok < 0) ok = !memcmp(g_base + GV_RVA(0x846160), "\x0F\xB6\x81\xE2\x00\x00\x00\xA8\x01\x74\x32", 11) && !memcmp(g_base + GV_RVA(0x847DD0), "\x0F\xB6\x81\xE2\x00\x00\x00\xA8\x01\x75\x17", 11) ? 1 : 0; return ok == 1; }
 static u64 sigNow(bool katana) { u64 s = 1469598103934665603ull; for (int i = 0; i < nsN; i++) { s ^= (u64)nsetE[i]; s *= 1099511628211ull; } s ^= katana ? 0x9E37ull : 0ull; s *= 1099511628211ull; return s; }
 // ---- the twins (render thread jobs create them once; the depth of the scene's size and format) ----
 static SRWLOCK lk = SRWLOCK_INIT; static ID3D12Device *dev = nullptr; static ID3D12Resource *twin[2] = {}; static ID3D12DescriptorHeap *dsvH = nullptr, *rtvH = nullptr; static u32 dsvStep = 0, rtvStep = 0;
@@ -182,7 +183,7 @@ static void gather();
 // 0.22.166b (simulator: a crash inside Ent_Unhide when a probe was cut short by a load - the hidden entities were gone): only what is STILL in the near set
 // (gathered again now) and still an entity is shown again; the rest is left alone
 static void unhideAll() { if (!hideSigs()) { nHid = 0; return; } gather();
-    for (int i = 0; i < nHid; i++) { u8 *e = hidden[i]; bool still = false; for (int j = 0; j < nsN && !still; j++) still = nsetE[j] == e; if (!entOk(e) || (!still && *(u64 *)e != hiddenVt[i])) { nUnhideSkip++; continue; } if (e[0xE2] & 1) ((void (*)(u8 *))(void *)(g_base + 0x846160))(e); } nHid = 0; }
+    for (int i = 0; i < nHid; i++) { u8 *e = hidden[i]; bool still = false; for (int j = 0; j < nsN && !still; j++) still = nsetE[j] == e; if (!entOk(e) || (!still && *(u64 *)e != hiddenVt[i])) { nUnhideSkip++; continue; } if (e[0xE2] & 1) ((void (*)(u8 *))(void *)(g_base + GV_RVA(0x846160)))(e); } nHid = 0; }
 static void logProbe(int nd, int n1, int n2) {
     logf("NHERO PROBE #%llu: %d renderer objects drawn shown, %d / %d with Jin / his children / the held models hidden, %d shown again (drops %d %d %d %d), %d drawn in both shown ticks and in neither hidden one = the hero set (near set %d entities)",
          (unsigned long long)nProbes, n1, n2, colN[2].load(), colN[3].load(), colDrop[0].load(), colDrop[1].load(), colDrop[2].load(), colDrop[3].load(), nd, nsN);
@@ -213,7 +214,7 @@ static void tick(u8 *f) {
         else if (!gameplay && phase >= 5) { phase = 0; holdFrom = 0xFFFFFFFFu; nProbeFail++; }
         else switch (phase) {
             case 1: { colFrame[0] = 0xFFFFFFFFu; nHid = 0;   // the shown tick was rendered; hide now
-                if (hideSigs()) for (int i = 0; i < nsN && nHid < NE; i++) { u8 *e = (u8 *)nsetE[i]; if (entOk(e) && !(e[0xE2] & 1)) { hiddenVt[nHid] = *(u64 *)e; ((void (*)(u8 *))(void *)(g_base + 0x847DD0))(e); hidden[nHid++] = e; } }
+                if (hideSigs()) for (int i = 0; i < nsN && nHid < NE; i++) { u8 *e = (u8 *)nsetE[i]; if (entOk(e) && !(e[0xE2] & 1)) { hiddenVt[nHid] = *(u64 *)e; ((void (*)(u8 *))(void *)(g_base + GV_RVA(0x847DD0)))(e); hidden[nHid++] = e; } }
                 holdFrom = fr; holdTo = fr + 3; phase = 2; phFrame = fr; break; }
             case 2: colFrame[1] = fr; phase = 3; break;
             case 3: colFrame[1] = 0xFFFFFFFFu; colFrame[2] = fr; phase = 4; break;
@@ -295,7 +296,7 @@ static int replay(FnBatchO draw, void **obj, u8 **rng) {   // returns the keys d
             std::swap(br.Transition.StateBefore, br.Transition.StateAfter); gl->ResourceBarrier(1, &br); } }
     tl_in = 0;
     memcpy(ctx + 0x10B0, cbSave, 0x150);   // the engine's own camera block for the next batch: its copy, its GPU address, re-bound (CB_Bind 0x9A1BA0, root slot 2)
-    typedef void (*FnCBB)(u8 *, u64, u64, u8 *); ((FnCBB)(g_base + 0x9A1BA0))(ctx + 0x11E0, 2, *(u32 *)(g_base + 0x1803828), ctx);
+    typedef void (*FnCBB)(u8 *, u64, u64, u8 *); ((FnCBB)(g_base + GV_RVA(0x9A1BA0)))(ctx + 0x11E0, 2, *(u32 *)(g_base + GV_RVA(0x1803828)), ctx);
     ctx[0x340] |= 1; if (ui::oFlushRT) ui::oFlushRT(ctx); else ((void (*)(u8 *))(void *)(g_base + RVA_CTX_FLUSHRT))(ctx);   // the engine's targets back on this list
     repFrame = frameCtr(); nReplay++; nReplayKeys += (u64)n; return n; }
 // the probe's collector, from ui::hBatch (every batch of the main view, passes < 45, while a probe tick is collected)

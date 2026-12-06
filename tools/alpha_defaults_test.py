@@ -7,6 +7,10 @@ root=Path(__file__).resolve().parents[1]
 fixture='''[gotvr]
 fp_hand_pitch_deg=17.5
 fp_hand_side_cm=-2.25
+sound_swing_gain=0.12
+sound_swing_heavy_volume=0.84
+sword_collision_volume_percent=37
+sword_draw_sheathe_volume_percent=66
 vr_aa=DLSS
 vr_frame_generation=3
 foveated_dlss=1
@@ -32,13 +36,18 @@ try:alpha_defaults.prepare('[gotvr]\nx=1\nx=2\n')
 except ValueError:pass
 else:raise AssertionError('ambiguous duplicated setting accepted')
 
-paths=[root/'mod/gotvr.ini',root/'launcher/ui/defaults/owner-defaults.ini',root/'ui-kit/launcher/defaults/owner-defaults.ini']
+paths=[root/'mod/gotvr.ini',root/'launcher/ui/defaults/owner-defaults.ini']
 data=paths[0].read_bytes()
 assert all(p.read_bytes()==data for p in paths)
+assert values['environment_collisions']=='1' and values['horse_view_follow']=='0'
+assert b'ride_direction=controller' in data and b'ride_direction=controller' in out
+assert b'sound_swing_gain=0.60' in data and values['sound_swing_gain']=='0.60'
+assert (values['sound_swing_heavy_volume'],values['sword_collision_volume_percent'],values['sword_draw_sheathe_volume_percent'])==('0.84','37','66')
 digest=hashlib.sha256(data).hexdigest()
-for directory in (root/'launcher/ui/defaults',root/'ui-kit/launcher/defaults'):
+for directory in (root/'launcher/ui/defaults',):
     metadata=json.loads((directory/'owner-defaults.json').read_text())
     assert metadata['sha256']==digest
+    assert metadata['values']['sound_swing_gain']=='0.60'
     js=(directory/'owner-defaults.js').read_text()
     assert json.loads(js[js.index(' = ')+3:].rstrip(';\n'))==metadata
     for key,value in metadata['values'].items():

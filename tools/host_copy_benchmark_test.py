@@ -17,6 +17,8 @@ cpp=r'''
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
+#include <cstddef>
+using SIZE_T=std::size_t;
 enum {GV_SLOT_FLAT=1,GV_SLOT_THEATER=2,D3D12_RESOURCE_STATE_RENDER_TARGET=1,D3D12_RESOURCE_STATE_COPY_DEST=2,D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX=0};
 struct D3D12_RESOURCE_BARRIER {int from,to;};
 struct D3D12_TEXTURE_COPY_LOCATION {int tex,type;struct{}sub;};
@@ -31,10 +33,22 @@ namespace afw {namespace cpyt {
  static void begin(Commands*,int,int){++begins;events.push_back(10);}
  static void end(Commands*,int,int){++ends;events.push_back(11);}
 }}
-static bool g_pairLate=true,g_pairBench=false;
+struct Handle { SIZE_T ptr; };
+struct Heap { Handle GetCPUDescriptorHandleForHeapStart(){return {20};} } heap;
+struct Chain {int img[1]{8}; Heap* rtv=&heap; int step=1,w=4,h=4;};
+static Chain eyeSc[2];
+static bool g_pairLate=true,g_pairBench=false,g_eyeBlit=false;
+static bool warpResourcesAvailable=true;
+static int texGen=1;
+namespace eyeblit {
+ static void draw(Commands*,int*,int,int,Handle dst,int w,int h){
+  if(dst.ptr!=20 || w!=4 || h!=4)std::abort();
+  events.push_back(4);
+ }
+}
 static void copy(bool warped,int afwA,bool fgContext,unsigned flags){
  Commands commands;Commands*c=&commands;int ring=1,e=0,idx[]={0},tex[]={7};
- struct{int img[1];}h{{8}};struct{unsigned flags;int tex;}best{flags,0};
+ Chain& h=eyeSc[e];struct{unsigned flags;int tex;}best{flags,0};
 ''' + body + r'''
 }
 static void check(bool ok,const char*text){if(!ok){std::fprintf(stderr,"FAIL: %s\n",text);std::exit(1);}}
@@ -42,10 +56,13 @@ static void run(bool benchmark,bool late,bool warped,int afw,bool fg,unsigned fl
  g_pairBench=benchmark;g_pairLate=late;events.clear();afw::cpyt::begins=afw::cpyt::ends=0;
  copy(warped,afw,fg,flags);
  check(afw::cpyt::begins==int(expectQuery)&&afw::cpyt::ends==int(expectQuery),"ordinary/native-FG/flat copies must not execute benchmark GPU queries");
- const std::vector<int> expected=warped?std::vector<int>{}:expectQuery?std::vector<int>{10,1,2,11,3}:std::vector<int>{1,2,3};
+ const std::vector<int> expected=warped?std::vector<int>{}:g_eyeBlit?(expectQuery?std::vector<int>{10,4,11}:std::vector<int>{4}):expectQuery?std::vector<int>{10,1,2,11,3}:std::vector<int>{1,2,3};
  check(events==expected,"copy and resource-barrier order must remain intact");
 }
 int main(){
+ warpResourcesAvailable=false;
+ run(true,true,false,-1,false,0,false); // both native eyes still copy while pipeline creation is in progress
+ warpResourcesAvailable=true;
  run(false,true,false,-1,true,0,false); // owner's fullFI + late-warp preference
  run(false,true,false,-1,false,0,false); // normal non-FG late warp
  run(true,true,false,-1,false,0,true); // explicitly requested baseline benchmark
@@ -55,6 +72,9 @@ int main(){
  run(true,false,false,-1,false,0,false);
  run(true,true,false,0,false,0,false); // AFW path keeps its own instrumentation
  run(true,true,true,-1,false,0,false); // successfully warped image never plain copied
+ g_eyeBlit=true;
+ run(false,true,false,-1,true,0,false);
+ run(true,true,false,-1,false,0,true);
  std::puts("PASS actual host copy: no normal/FG/theatre GPU benchmark; explicit baseline works; copy/barriers unchanged");
 }
 '''

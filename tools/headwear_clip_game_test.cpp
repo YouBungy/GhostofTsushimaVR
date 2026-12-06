@@ -4,11 +4,12 @@
 #include <atomic>
 #include <cassert>
 #include <cstdio>
+#include "../mod/src/game_layout.h"
 #include "../mod/src/headwear_ids.h"
 using u8=uint8_t;using u32=uint32_t;using u64=uint64_t;
 static u8 *g_base;static bool g_playFlat=false;
 static struct {int xr=4;}g_cfg;
-static std::atomic<u32>g_renderEpoch{2};static u32 tick=40;
+static std::atomic<int>g_zPhase{-1};static std::atomic<u32>g_renderEpoch{2};static u32 tick=40;
 static u32 frameCtr(){return tick;}
 static bool readable(const void *p,size_t n){MEMORY_BASIC_INFORMATION m{};return p&&VirtualQuery(p,&m,sizeof m)&&m.State==MEM_COMMIT&&!(m.Protect&(PAGE_NOACCESS|PAGE_GUARD))&&n<=uintptr_t(m.BaseAddress)+m.RegionSize-uintptr_t(p);}
 static void logf(const char*,...){}
@@ -41,10 +42,10 @@ static void nativeDraw(void*r,void*c,void*rec){
     }
 }
 int main(){
-    g_base=(u8*)VirtualAlloc(nullptr,0x3380000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);assert(g_base);
+    g_base=(u8*)VirtualAlloc(nullptr,GV_RVA(0x33761e0)+sizeof(void*),MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);assert(g_base);
     alignas(16)u8 frame[0x20]{},target[0x630]{},attachment[0x20]{},depth[0x80]{},shadow[0x80]{};
-    put(g_base,0x33761e0,frame);put(frame,0x18,target);put(target,0x620,int(1));put(target,0x88+0xa8+0x10,depth);
-    put(ctx,0x2a60,g_base+0x1edc030);put(ctx,0x308,attachment);put(attachment,0x18,depth);
+    put(g_base,GV_RVA(0x33761e0),frame);put(frame,0x18,target);put(target,0x620,int(1));put(target,0x88+0xa8+0x10,depth);
+    put(ctx,0x2a60,g_base+GV_RVA(0x1edc030));put(ctx,0x308,attachment);put(attachment,0x18,depth);
     put(record,0x10,binding);put(record,0x18,part);put(part,0,mesh);put(mesh,0x50,headwear_ids::keys[0]);
     put(binding,0x68,fp::hero);put(binding,0x20,fp::hero+0x500);put(binding,8,palette);put(palette,0,uintptr_t(0x100000));
     headwear_clip::installed=true;headwear_clip::originalDraw=nativeDraw;
@@ -54,13 +55,17 @@ int main(){
         assert(headwear_clip::top==nullptr&&headwear_clip::KeyScope::bits(ctx)==0x92);
         assert(ctx[0x171]==(accept?1:0));assert(headwear_clip::field<uint64_t>(ctx,0x128)==0x12345678&&headwear_clip::field<uint32_t>(ctx,0x130)==0x34567890);};
     arm();run(true); // exact scene depth, native current-only palette
+    fp::hideFrame=38;g_zPhase=0;run(true); // Shared simulation sample 40.
+    ++tick;g_zPhase=1;arm();run(true); // Right render 41 is still that sample.
+    g_zPhase=-1;run(false); // Real previous AER/AFW sample is too old.
+    --tick;fp::hideFrame=tick;arm();run(true);
     headwear_clip::bound={};expectedBit=0x10;headwear_clip::draw(renderer,ctx,record);
     assert(ctx[0x171]==0&&headwear_clip::KeyScope::bits(ctx)==0x92); // following ordinary draw consumes restored dirty state
     arm();
     nested=true;run(true); // unknown nested draw and different context keep normal clipping
     headwear_clip::bound={};run(false);arm();
     put(attachment,0x18,shadow);run(false);put(attachment,0x18,depth); // same-size shadow is still another resource
-    put(ctx,0x2a60,g_base+0x1edc038);run(false);put(ctx,0x2a60,g_base+0x1edc030);
+    put(ctx,0x2a60,g_base+GV_RVA(0x1edc030)+8);run(false);put(ctx,0x2a60,g_base+GV_RVA(0x1edc030));
     put(target,0x620,-1);run(false);put(target,0x620,8);run(false);put(target,0x620,1);
     put(binding,0x68,fp::hero+8);run(false);put(binding,0x68,fp::hero);
     put(mesh,0x50,uint64_t(0x1111));run(false);put(mesh,0x50,headwear_ids::keys[0]);

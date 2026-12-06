@@ -11,11 +11,14 @@ inc=(root/'mod/src/training_native_pending_game.inc').read_text(encoding='utf-8'
 signature=bytes(int(x.strip(),0) for x in re.search(r'static const u8 sig\[\]=\{([^}]+)',inc)[1].split(','))
 if a.game_exe:
  import sys
+ from retail_game_profile import RetailGameProfile
  sys.path.insert(0,str(root/'tools/re'))
  from pe import PE
- pe=PE(a.game_exe);o=pe.off(0x87c000)
+ profile=RetailGameProfile(a.game_exe)
+ pe=PE(a.game_exe);o=pe.off(profile.rva(0x87c000))
+ assert o is not None,'Activation function is outside the retail image'
  assert pe.d[o:o+len(signature)]==signature,'Native activation signature mismatch'
- print('PASS actual executable native activation signature')
+ print(f'PASS {profile.version} native activation signature at RVA {profile.rva(0x87c000):#x}')
 tree=ast.parse((root/'tools/training_contact_input_test.py').read_text(encoding='utf-8'))
 pre=next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='pre' for t in n.targets))
 pre=pre.replace('static void releasePending(){} // native deferred-delivery boundary has its own production fixture','')
@@ -28,6 +31,7 @@ static void ReleaseSRWLockExclusive(int*){if(lock!=1)std::abort();--lock;}
 ''')
 pre+=r'''
 #include "training_native_pending.h"
+#include "game_layout.h"
 #include <cstring>
 using LONG=long;
 static bool loseMaskRace=false;static void(*onMaskFailure)()=nullptr;
@@ -48,7 +52,7 @@ template<class T>static T get(void*p,size_t off){T v;memcpy(&v,(u8*)p+off,sizeof
 static bool gv_safe_copy(void*d,const void*src,size_t n){
  auto p=(uintptr_t)src;
  if(p==(uintptr_t)g_base+RVA_HERO&&n==sizeof publishedHero){memcpy(d,&publishedHero,n);return true;}
- if(p==(uintptr_t)g_base+0x87c000){static const u8 nativeSig[]={SIGNATURE};if(n!=sizeof nativeSig)return false;memcpy(d,nativeSig,n);if(wrongSignature)((u8*)d)[0]^=1;return true;}
+ if(p==(uintptr_t)g_base+GV_RVA(0x87c000)){static const u8 nativeSig[]={SIGNATURE};if(n!=sizeof nativeSig)return false;memcpy(d,nativeSig,n);if(wrongSignature)((u8*)d)[0]^=1;return true;}
  if(bad&&p<=bad&&bad-p<n)return false;
  for(auto&r:regions){auto b=(uintptr_t)r.p;if(p>=b&&p-b<=r.n&&n<=r.n-(p-b)){memcpy(d,src,n);return true;}}
  // The production mask write uses the same fault-contained copy boundary.
@@ -68,7 +72,7 @@ static void nativeOpen(uintptr_t weapon){
 '''.replace('SIGNATURE',','.join(hex(x) for x in signature))
 # Only native activation itself is replaced. The exact production ownership,
 # snapshot, serial, reentrancy and mask-publishing implementation compiles here.
-native_call='((void(*)(u8*,bool))(g_base+0x87c000))((u8*)weapon,true);'
+native_call='((void(*)(u8*,bool))(g_base+GV_RVA(0x87c000)))((u8*)weapon,true);'
 assert native_call in inc
 inc=inc.replace(native_call,'nativeOpen(weapon);')
 code=pre+inc
@@ -133,6 +137,31 @@ int main(int argc,char**){
  for(auto change:changes){reset();clockNow=1050;routedState(combatBytes,4,nullptr);loseMaskRace=true;onMaskFailure=change;physicalFirst();
      check(!opened&&!records&&pendingWitness.used,"failed publication never revives changed/cancelled input action target epoch or witness");
      routedTick();check(!opened&&!records,"changed ownership cannot retry on the next tick");}
+ // These paths ran in the owner's 72Hz session. The approved pending object
+ // is created by the typed native strike; the only next launch is its mixer.
+ for(int kind=0;kind<3;++kind)for(int change=0;change<9;++change){
+     reset();inputKind=kind;lifecycle.kind=kind;typedSerial=7;
+     const u64 typed=kind==2?training_thrust::piercingAction:
+                       kind==1?0x9600081c23bec5caULL:0x9600081c3d3b541cULL;
+     const u64 mixer=0x0b7cc655658e2e2eULL;
+     lifecycle.launch(owner,clockNow,7,typed);
+     clockNow=1040;routedState(combatBytes,4,nullptr);
+     check(pendingWitness.serial==7,"genuine native pending contact prior to mixer");
+     if(change==1)lifecycle.launch(owner,clockNow,7,typed);
+     if(change==2)lifecycle.launch(owner,clockNow,7,0xdead);
+     if(change==3)typedSerial=6;
+     if(change==4){++inputSerial;++vrin::nForced;}
+     if(change==5)put(combatBytes,0x504,uint32_t(101));
+     if(change==6)put(weaponBytes,0x780,uintptr_t(201));
+     if(change==7)fp::rigKind=655;
+     lifecycle.launch(owner,clockNow,7,mixer);
+     if(change==8)lifecycle.launch(owner,clockNow,7,mixer);
+     clockNow=1050;
+     check(contactGate.arm(owner,clockNow,200,900,7,kind),"live physical touch on observed target");
+     routedTick();routedTick();
+     check(opened==(change?0u:1u)&&records==opened,
+           "one recognized continuation delivers on this touch; second action/changed game contact/actor stays native");
+ }
  reset();physicalFirst();clockNow=1050;routedState(combatBytes,4,nullptr);check(!opened,"reentrant native state callback cannot activate inside native mask traversal");routedTick();check(opened==1&&records==1,"physical contact before native permission also releases exactly once");
  reset();permission=false;physicalFirst();clockNow=1050;routedState(combatBytes,4,nullptr);routedTick();check(!opened&&!records,"declined native event never forced");
  check((lifecycle.pending.delivery.after&32)&&(lifecycle.pending.delivery.failures&training_native_pending::WitnessDeclined)&&!(lifecycle.pending.delivery.flow&training_native_pending::ActivationCalled),"declined native permission reports empty pending target, never native call");

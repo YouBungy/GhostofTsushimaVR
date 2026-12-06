@@ -1,5 +1,6 @@
 // The torso's bend at the hips from the headset (spine_follow.h).
 #include "../mod/src/spine_follow.h"
+#include "../mod/src/headwear_pose.h"
 #include <cstdio>
 #include <initializer_list>
 #include <cstring>
@@ -14,6 +15,30 @@ static void make(float *pose) { for (int j = 0; j < 17; j++) { float *m = pose +
 static float dist(const float *pose, int a, int b) { const float *p = pose + a * 16 + 12, *q = pose + b * 16 + 12; return std::sqrt((p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]) + (p[2] - q[2]) * (p[2] - q[2])); }
 int main() {
     using namespace spine_follow; const float D = 0.01745329252f;
+    {
+        // A collapse point can be chosen on the right arm (552 on the owner's
+        // adult rig). Keeping that point steady shifts the real neck sideways.
+        const uint16_t hidden[]={6};
+        const int neck=headwear_pose::anchor(par,17,6,hidden,1);
+        chk(neck==5,"spine anchor is a head ancestor, not the collapse shoulder");
+        Chain c;chk(findChain(par,17,4,11,12,c),"anchor regression chain");
+        const float pivot[3]={0,0,95};uint8_t scratch[17];
+        unsigned oldFailures=0;
+        for(float yaw:{0.f,1.5707963f,-1.5707963f})for(float reach:{0.f,20.f,-10.f}){
+            float correct[17*16],old[17*16];make(correct);
+            correct[10*16+12]+=reach;correct[10*16+13]-=reach;
+            std::memcpy(old,correct,sizeof old);
+            chk(apply(correct,par,17,c,pivot,25*D,yaw,neck,scratch),"anatomical bend applied");
+            chk(apply(old,par,17,c,pivot,25*D,yaw,10,scratch),"old shoulder-anchor negative control applied");
+            const float error=std::hypot(old[5*16+12],old[5*16+13]);oldFailures+=error>.1f;
+            chk(std::hypot(correct[5*16+12],correct[5*16+13])<.001f,"neck remains centred independently of right-arm placement");
+            for(int j=0;j<17;++j){
+                chk(correct[j*16+14]==old[j*16+14],"anchor correction preserves the bend's vertical motion");
+                for(int k=0;k<12;++k)chk(correct[j*16+k]==old[j*16+k],"anchor correction preserves rotations and scales");
+            }
+        }
+        chk(oldFailures>=6,"former arm anchor reproduces lateral/forward neck displacement");
+    }
     {   // the chain: spine1, spine2, chest - never the pelvis
         Chain c; chk(findChain(par, 17, 4, 11, 12, c) && c.n == 3 && c.joint[0] == 2 && c.joint[1] == 3 && c.joint[2] == 4, "chain = spine1, spine2, chest");
         Chain bad; chk(!findChain(par, 17, 1, 11, 12, bad) && !findChain(par, 17, -1, 11, 12, bad) && !findChain(par, 17, 4, 99, 12, bad), "the pelvis as 'chest', or a missing joint: no chain");

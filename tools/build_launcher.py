@@ -14,7 +14,8 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--compiler', type=Path, required=True)
 parser.add_argument('--output', type=Path, default=root / 'launcher/dist/GoTVRLauncher')
 parser.add_argument('--tests', action='store_true', help='run isolated native tests against fixtures')
-parser.add_argument('--cheeky-runtime', type=Path, help='package the verified v0.6.3 GoTVR runtime (afw2: AFW and native stereo)')
+parser.add_argument('--test-dir', type=Path, help='parent for temporary fixture game folders, useful for long Windows checkout paths')
+parser.add_argument('--cheeky-runtime', type=Path, help='package the verified v0.6.3 GoTVR runtime (afw3: AFW, native stereo and center motion)')
 parser.add_argument('--payload', type=Path, help='a matched mod set to install from the launcher: xinput1_4.dll and GoTVR/GoTVRHost.exe (plus GoTVR/openxr_loader.dll and GoTVR/fonts/ when present)')
 parser.add_argument('--release-tag', default='', help='the GitHub release this build is published as (shown in the launcher; the release workflow sets it)')
 parser.add_argument('--release-commit', default='', help='the commit the release was built from')
@@ -22,7 +23,7 @@ parser.add_argument('--single-exe', type=Path, help='also write one self-contain
 args = parser.parse_args()
 if args.cheeky_runtime:
     digest = hashlib.sha256(args.cheeky_runtime.read_bytes()).hexdigest()
-    if digest != '29e3a9e733cde730290d3056bc05fd6fe21e53965cd75e81476ec2c9dcc9d39c':
+    if digest != '2a6a84ba82054d49d172b496f81fc47d39e079768ca225d8f1b8b477fe196c22':
         parser.error('--cheeky-runtime does not match the verified patched runtime')
 src = root / 'launcher'
 import re
@@ -71,9 +72,12 @@ shutil.copy2(src / 'third_party/openxr/LICENSE.txt', out / 'OpenXR-LICENSE.txt')
 # The embedded mod statically links MinHook and ships the Khronos loader/fonts.
 # Keep their distribution notices with the single-executable package too.
 shutil.copytree(root / 'mod/licenses', out / 'mod-licenses', dirs_exist_ok=True)
+for component, name in (('tsushimavr', 'TsushimaVR'), ('cyberpunk-vr', 'CyberpunkVR')):
+    shutil.copy2(root / 'mod/src/third_party' / component / 'LICENSE',
+                 out / 'mod-licenses' / (name + '-LICENSE.txt'))
 ui = out / 'ui/launcher'
 ui.mkdir(parents=True, exist_ok=True)
-for name in ('index.html', 'app.js', 'native.js', 'launcher.css', 'theme.css', 'catalog.js', 'crash-report.js'):
+for name in ('index.html', 'app.js', 'native.js', 'launcher.css', 'theme.css', 'catalog.js', 'crash-report.js', 'guide.js'):
     shutil.copy2(src / 'ui' / name, ui / name)
 shutil.copytree(src / 'ui/assets', ui / 'assets', dirs_exist_ok=True)
 (ui / 'defaults').mkdir(exist_ok=True)
@@ -97,6 +101,8 @@ if args.payload:
     (target / 'GoTVR').mkdir(parents=True)
     shutil.copy2(payload / 'xinput1_4.dll', target / 'xinput1_4.dll')
     shutil.copy2(payload / 'GoTVR/GoTVRHost.exe', target / 'GoTVR/GoTVRHost.exe')
+    if (payload / 'HID.DLL').is_file():   # the early loader (mod/src/early_loader.c)
+        shutil.copy2(payload / 'HID.DLL', target / 'HID.DLL')
     if (payload / 'GoTVR/openxr_loader.dll').is_file():
         shutil.copy2(payload / 'GoTVR/openxr_loader.dll', target / 'GoTVR/openxr_loader.dll')
     if (payload / 'GoTVR/fonts').is_dir():
@@ -122,16 +128,13 @@ if args.single_exe:
     print(f'Single-file launcher written to {single} ({single.stat().st_size:,} bytes; {len(names)} files embedded).')
 if args.tests:
     runner = [] if os.name == 'nt' else ['wine']   # the tests are Windows programs
-    # the launcher's "is this the game build the mod supports" notice must name the same build as the mod itself
-    import re
-    mod_stamp = re.search(r'EXPECTED_TIMESTAMP = (\d+)u', (src.parent / 'mod/src/gotvr.cpp').read_text(encoding='utf-8', errors='replace'))
-    svc_stamp = re.search(r'kGameBuildStamp = (\d+)u', (src / 'src/services.h').read_text(encoding='utf-8'))
-    if not mod_stamp or not svc_stamp or mod_stamp.group(1) != svc_stamp.group(1):
-        sys.exit('launcher/src/services.h kGameBuildStamp does not match mod/src/gotvr.cpp EXPECTED_TIMESTAMP')
-    tests = Path(tempfile.mkdtemp(prefix='tests-', dir=obj))
+    test_parent = args.test_dir.absolute() if args.test_dir else obj
+    test_parent.mkdir(parents=True, exist_ok=True)
+    tests = Path(tempfile.mkdtemp(prefix='tests-', dir=test_parent))
     shutil.copytree(ui / 'defaults', tests / 'ui/launcher/defaults')
     run(sys.executable, 'tests/make_test_zips.py', tests / 'zips')
-    for name in ('ini_test', 'svc_test', 'gamegfx_test', 'companions_test', 'update_test', 'update_order_test', 'report_test', 'webview_setup_test'):
+    run(cxx, '-shared', '-static', 'tests/ofxr_exports_fixture.cpp', '-o', tests / 'ofxr-fixture.dll')
+    for name in ('ini_test', 'svc_test', 'gamegfx_test', 'companions_test', 'update_test', 'update_order_test', 'report_test', 'webview_setup_test', 'uninstall_test'):
         exe = tests / (name + '.exe')
         unicode = [] if name in ('ini_test', 'update_order_test') else ['-municode']
         run(cxx, *common, '-DGOTVR_TEST_STATE', *unicode, f'tests/{name}.cpp', *objects, '-o', exe, *libs)

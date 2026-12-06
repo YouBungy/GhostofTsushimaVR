@@ -24,6 +24,13 @@ discover=source[begin:end]
 begin=source.index('    if (afwWant) {} else if (S->mode == 4) {')
 end=source.index('    // A world0-only',begin) if '    // A world0-only' in source[begin:] else source.index('    for(const auto &p:pick)',begin)
 select=source[begin:end]
+if '    if(afwWant || S->mode!=4)' in source:
+    begin=source.index('    if(afwWant || S->mode!=4)')
+    independent=source[begin:source.index('    if (afwWant) {',begin)]
+else:
+    aer=next(line.split('} else ',1)[1] for line in source.splitlines() if '} else for (int e = 0; e < 2; e++) for (int b = 0; b < 3; b++) if (cand[e][b].valid' in line)
+    afw=next(line.strip() for line in source.splitlines() if 'for (int e = 0; e < 2; e++) for (int b = 0; b < 3; b++) if (afw_history::prefer' in line)
+    independent='if(afwWant){'+afw+'}else{'+aer+'}'
 cpp=r'''
 #include <cwchar>
 #include <cstdio>
@@ -32,6 +39,7 @@ cpp=r'''
 #include "native_pair_lease.h"
 #include "native_candidate_lease.h"
 #include "render_policy.h"
+#include "afw_history.h"
 using u32=uint32_t;using u64=uint64_t;
 static GvShared storage{},*S=&storage;static LONG texGen=1;
 struct Fence{u64 completed=1000;u64 GetCompletedValue(){return completed;}} gpu,game;
@@ -53,7 +61,7 @@ static void seed(){
     }
 }
 static void production(int mode,int race=0){
-    seed();render_bridge::cfg.frameGen=mode;
+    seed();render_bridge::active=mode!=0;render_bridge::cfg.frameGen=mode;
     const LONG imageEpoch=7;const bool afwWant=false;struct{u64 predictedDisplayTime=1;}fs;
     Shown shown[2]{},pick[2]{};
 ''' + discover + r'''
@@ -66,7 +74,7 @@ static void production(int mode,int race=0){
     } else if(race==1) {
         // Mutate the preferred snapshot after discovery, before selected-pair
         // borrowing. The actual selector must refuse it and try another pair.
-        const int b=mode==1?2:1;auto &slot=S->slot[1][b];
+        const int b=mode<=1?2:1;auto &slot=S->slot[1][b];
         gvWriteBegin(&slot.seq);slot.frame=108;gvWriteEnd(&slot.seq);
     } else {
         // Existing displayed sources remain owned while all candidate metadata
@@ -81,14 +89,36 @@ static void production(int mode,int race=0){
     check(pick[0].frame==pick[1].frame,"selected eyes remain paired");
     if(race==2){check(pick[0].frame==100,"all raced candidates retain previously shown pair");
         check(borrowed_images::owns(0)&&borrowed_images::owns(3),"fallback still owns unfinished GPU sources");}
-    else if(race)check(pick[0].frame==(mode==1?102u:104u),"raced candidate rejected; bounded alternative selected");
-    else check(pick[0].frame==(mode==1?104u:102u),"guided earliest continuation and optical newest policy preserved");
+    else if(race)check(pick[0].frame==(mode<=1?102u:104u),"raced candidate rejected; bounded alternative selected");
+    else check(pick[0].frame==(mode<=1?104u:102u),"guided earliest continuation and optical/FG-off newest policy preserved");
 }
-static void exclusion(int kind){
-    seed();if(kind==0)render_bridge::active=false;else if(kind==1)S->afwOn=1;else S->mode=2;
+static void independentRoute(int kind,int race){
+    seed();if(kind==0)S->afwOn=1;else S->mode=2;
+    const bool afwWant=kind==0;const LONG imageEpoch=7;Shown pick[2]{};
+    for(int b=0;b<3;++b)S->slot[1][b].frame++; // no simultaneous pair in this mode
 ''' + discover + r'''
     int readers=0;for(unsigned i=0;i<6;++i)readers+=borrowed_images::owns(i);
-    check(readers==6,"inactive/AFW/non-paired discovery retains prior path");
+    check(readers==0,"AER/AFW metadata discovery must not monopolize copy destinations");
+    if(race==1){for(int e=0;e<2;++e){gvWriteBegin(&S->slot[e][2].seq);S->slot[e][2].frame+=2;gvWriteEnd(&S->slot[e][2].seq);}}
+    if(race>=2){
+        for(int e=0;e<2;++e){pick[e]=cand[e][race==4?2:0];check(borrowed_images::take(pick[e].tex),"independent prior source ownership");borrowed_images::use(pick[e].tex,true);}
+        borrowed_images::submitted(1200);
+        if(race==2)for(auto &row:S->slot)for(auto &slot:row){gvWriteBegin(&slot.seq);gvWriteEnd(&slot.seq);}
+        if(race==3)S->renderEpoch=8;
+        if(race==4)for(int e=0;e<2;++e){pick[e].rebFrame=1;cand[e][2].rebFrame=9;}
+    }
+''' + independent + r'''
+    check(pick[0].valid&&pick[1].valid,"independent routes retain a usable image per eye");
+    check(pick[0].frame+1==pick[1].frame,"independent eye times are not forced into a fake simultaneous pair");
+    const u32 expected=race==1?102:race==2||race==3?100:104;
+    check(pick[0].frame==expected,"independent route newest/retry/owned fallback selection");
+    check(borrowed_images::owns(pick[0].tex)&&borrowed_images::owns(pick[1].tex),"every selected independent source is owned");
+    if(race==4)check(pick[0].rebFrame==(afwWant?9u:1u),"AFW equal-fence anchor refresh and ordinary strict-newer preference retained");
+    for(const auto &p:pick)borrowed_images::use(p.tex,true);
+    borrowed_images::retire();
+    readers=0;for(unsigned i=0;i<6;++i)readers+=borrowed_images::owns(i);
+    check(readers==2,"unselected independent sources do not retain CPU inspection claims");
+    std::printf("%s independent admission case%d checked\n",afwWant?"AFW":"AER",race);
 }
 static void snapshots(native_candidate::Snapshot (&p)[2],int b=0){
     check(native_candidate::read(S,0,b,p[0])&&native_candidate::read(S,1,b,p[1]),"snapshot read");
@@ -97,8 +127,8 @@ static bool borrow(const native_candidate::Snapshot (&p)[2]){
     return native_candidate::borrowPair(S,1,p,borrowed_images::take,borrowed_images::owns,borrowed_images::dropUnread);
 }
 int main(){
-    for(int mode:{1,2,3}){production(mode);if(@DEFERRED@){production(mode,1);production(mode,2);}}
-    for(int kind=0;kind<3;++kind)exclusion(kind);
+    for(int mode:{0,1,2,3}){production(mode);if(@DEFERRED@){production(mode,1);production(mode,2);}}
+    for(int kind=0;kind<2;++kind)for(int race=0;race<5;++race)independentRoute(kind,race);
     for(int field=0;field<6;++field){seed();native_candidate::Snapshot p[2];snapshots(p);auto &slot=S->slot[1][0];
         switch(field){case 0:slot.seq+=2;break;case 1:slot.gen++;break;case 2:S->slotEpoch[1][0]++;break;
         case 3:slot.frame+=2;break;case 4:slot.fence++;break;case 5:slot.tex=4;break;}
@@ -145,7 +175,7 @@ int main(){
 }
 '''
 # All executed host selection/discovery text above is copied unchanged.
-cpp=cpp.replace('@DEFERRED@','true' if 'deferNativeBorrow' in discover else 'false')
+cpp=cpp.replace('@DEFERRED@','true' if 'deferNativeBorrow' in discover or 'borrowed_images::take(reservedTex)' not in discover else 'false')
 out=w
 
 cpp=cpp.replace('#include "gotvr_shared.h"','#include "gotvr_shared.h"\n#include "xr_local_origin.h"')

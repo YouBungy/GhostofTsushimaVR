@@ -11,6 +11,8 @@ a=p.parse_args();s=a.source.read_text()
 start=s.index('    if (cnt==634) {',s.index('// No engine frame read for adult/unknown rigs'))
 end=s.index('        if(spk>=0 && sp.owner.matches',start)
 actual=s[start:end]+'\n    }\n'
+blend_start=s.find('        if(exitHave && cnt==634 && trainingItemPlaced)')
+blend='' if blend_start<0 else s[blend_start:s.index('        if(exitHave && tweenCarry)',blend_start)]
 pre=r'''
 #include <cstdio>
 #include "training_sword.h"
@@ -34,7 +36,13 @@ static unsigned frameCtr(){return tick;}static u64 GetTickCount64(){return now;}
 static void check(bool b,const char*s){if(!b){fprintf(stderr,"FAIL %s\n",s);std::exit(1);}}
 static void publish(int cnt,float*pose,bool nativeTraining){
  u8*nd=nullptr;
+ const auto swordOwner=rigOwner(nd,cnt);const auto swordFrame=frameCtr();
  @PUBLISH@
+}
+static bool finishBlend(int cnt,float *pose,bool exitHave,bool trainingItemPlaced){
+ u8 *nd=nullptr;const auto poseFrame=frameCtr();bool moved=false;
+ @BLEND@
+ return moved;
 }
 static void handShape(native_hand_item::Sample::HandShape &shape,fing::Hand &hand){
  shape={};hand={};hand.nf=2;shape.count=6;
@@ -78,17 +86,53 @@ int main(){
  youngHeldItem.supportPoseValid=true;publish(634,pose,false);
  check(trainingGuide.supportValid&&trainingGuide.palmValid[0],"returning valid left can reuse same fit");
  check(!memcmp(&cached,&trainingFit,sizeof cached),"guide publication never relearns or mutates fit");
- auto valid=youngHeldItem;youngHeldItem.owner.epoch++;publish(634,pose,false);check(!trainingGuide.valid,"different rig epoch cannot reuse fit");
- youngHeldItem=valid;youngHeldItem.frame++;publish(634,pose,false);check(!trainingGuide.valid,"stale pose frame refuses guide");
- youngHeldItem=valid;youngHeldItem.buffer=nullptr;publish(634,pose,false);check(!trainingGuide.valid,"wrong pose buffer refuses guide");
- youngHeldItem=valid;youngHeldItem.valid=false;publish(634,pose,false);check(!trainingGuide.valid,"invalid source refuses guide");
+ auto valid=youngHeldItem;const auto calibration=trainingGuide;now+=1500;
+ auto missed=[&](){
+  publish(634,pose,false);
+  check(trainingGuide.fitted && trainingGuide.at==calibration.at && !trainingGuide.supportValid,"miss retains only the established right-hand fit, without refreshing its time");
+  check(trainingGuide.available(owner,now)&&!trainingGuide.available({owner.model,owner.epoch+1,634},now),"only the equipped rig can use this hand-local calibration");
+  float p[3]={17,32,8},f[3]={1,0,0},t[3]={0,1,0};fing::Aff a,b;
+  check(trainingGuide.world(owner,now,p,f,t,a),"use the current tracked controller after a gap");
+  p[0]+=31;check(trainingGuide.world(owner,now+2500,p,f,t,b)&&fabsf(b.t[0]-a.t[0]-31)<.0001f,"no frozen world-space blade across a long native animation");
+ };
+ youngHeldItem.owner.epoch++;missed();
+ youngHeldItem=valid;youngHeldItem.frame++;missed();
+ youngHeldItem=valid;youngHeldItem.buffer=nullptr;missed();
+ youngHeldItem=valid;youngHeldItem.valid=false;missed();
+ // The native helper and item may both disappear in an attack. Exercise
+ // render attachment from the CURRENT solved wrist using the measured fit.
+ int16_t par[634]{};par[0]=-1;par[9]=8;par[15]=14;par[78]=15;par[582]=4;par[583]=582;par[633]=632;par[559]=553;
+ for(int j:{559,523})for(int k=0;k<4;++k)pose[j*16+k*5]=1;
+ native_hand_item::Sample rebound;
+ for(int frame=0;frame<8;++frame){
+  auto wrist=fing::fromPose(pose+559*16);const auto turn=fbik::axisAngle(z,.28f*frame);
+  memcpy(wrist.R,turn.m,sizeof wrist.R);wrist.t[0]=7*frame;
+  fing::toPose(wrist,pose+559*16);
+  check(trainingFit.bindCurrent(rebound,owner,frame,par,pose),"bind proven fit to each new wrist");
+  check(!rebound.apply(owner,frame+1,pose,true)&&!rebound.apply(owner,frame,pose,false),"reject foreign frame and unsolved hand");
+  check(rebound.apply(owner,frame,pose,true),"reattach missing weapon to solved hand");
+  const auto displayed=fing::fromPose(pose+616*16),expected=fing::mul(wrist,trainingFit.right);
+  for(int k=0;k<9;++k)check(fabsf(displayed.R[k]-expected.R[k])<.00001f,"continuous rotation during missing helper");
+  for(int k=0;k<3;++k)check(fabsf(displayed.t[k]-expected.t[k])<.00001f,"current-frame location during missing helper");
+ }
+ check(!trainingFit.bindCurrent(rebound,{owner.model,owner.epoch+1,634},tick,par,pose),"different actor cannot inherit cached fit");
+ check(!trainingFit.bindCurrent(rebound,{owner.model,owner.epoch,655},tick,par,pose),"adult cannot inherit child fit");
+ check(trainingFit.bindCurrent(youngHeldItem,owner,tick,par,pose),"current pose for scene exit");
+ pose[559*16+12]+=8;pose[616*16+12]-=47;
+ check(!finishBlend(655,pose,true,true)&&!finishBlend(634,pose,false,true)&&!finishBlend(634,pose,true,false),"only an owned child blade follows the scene blend");
+ check(finishBlend(634,pose,true,true),"scene interpolation reattaches the owned sword before physics");
+ const auto finalItem=fing::mul(fing::fromPose(pose+559*16),trainingFit.right);
+ check(fabsf(pose[616*16+12]-finalItem.t[0])<.0001f,"blended rigid item follows the actual drawn wrist");
+ for(int k=0;k<12;++k)pose[559*16+k]=0;
+ check(!trainingFit.bindCurrent(rebound,owner,tick,par,pose),"missing right wrist does not resurrect a world pose");
+ owner.epoch++;publish(634,pose,false);check(!trainingGuide.valid,"changing active rig invalidates the former fit");owner.epoch--;
  youngHeldItem=valid;trainingFit={};publish(634,pose,false);check(!trainingGuide.valid,"unlearned fit cannot publish animation grip as calibration");
  trainingGuide.valid=true;trainingGuide.at=777;publish(655,pose,true);check(trainingGuide.at==777,"adult publication path untouched");
- puts("PASS actual child guide publication: coherent cached grip/palm across native/VR transitions, owner/frame/buffer/invalid/unlearned controls; adult untouched");
+ puts("PASS fitted child grip across native animation gaps, current wrist motion, isolated rig/pose and adult controls");
 }
 '''
 out=root/'build/tests/training-guide-fit';out.mkdir(parents=True,exist_ok=True)
-cpp=out/'test.cpp';exe=out/'test.exe';cpp.write_text(pre.replace('@PUBLISH@',actual)+tests)
+cpp=out/'test.cpp';exe=out/'test.exe';cpp.write_text(pre.replace('@PUBLISH@',actual).replace('@BLEND@',blend)+tests)
 compiler=a.compiler/'clang++.exe' if a.compiler.is_dir() else a.compiler
 subprocess.run([str(compiler),'-std=c++17','-O2','-static','-I',str(root/'mod/src'),str(cpp),'-o',str(exe)],check=True)
 subprocess.run([str(exe)],check=True)

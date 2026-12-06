@@ -17,6 +17,7 @@ const scenarios = {
   for (const [name, sc] of Object.entries(scenarios)) {
     const pg = await b.newPage({viewport: {width: 1366, height: 900}});
     const errors = []; pg.on('pageerror', e => errors.push(e.message)); pg.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    await pg.addInitScript(()=>{addEventListener('DOMContentLoaded',()=>{const g=document.getElementById('guide');if(g)g.showModal=()=>{};});});   // the first-start walkthrough has its own test (guide_walkthrough.cjs); here it must not cover the page
     await pg.addInitScript(([sc, values, dir]) => {
       const listeners = []; window.__calls = [];
       const reply = (id, result) => setTimeout(() => listeners.forEach(f => f({data: {id, ok: true, result}})), 30);
@@ -58,6 +59,7 @@ const scenarios = {
   }
   // narrow width
   const pg = await b.newPage({viewport: {width: 760, height: 900}});
+  await pg.addInitScript(()=>{addEventListener('DOMContentLoaded',()=>{const g=document.getElementById('guide');if(g)g.showModal=()=>{};});});   // the first-start walkthrough has its own test (guide_walkthrough.cjs); here it must not cover the page
   await pg.addInitScript(sc => { const L = []; window.chrome = {webview: {addEventListener: (t, f) => L.push(f), postMessage: m => setTimeout(() => L.forEach(f => f({data: {id: m.id, ok: true, result: sc.inspect}})), 20)}}; }, scenarios.found);
   await pg.goto('file://' + ui + '/launcher/index.html'); await pg.waitForTimeout(300);
   await pg.screenshot({path: `${out}/found-narrow.png`, fullPage: true});

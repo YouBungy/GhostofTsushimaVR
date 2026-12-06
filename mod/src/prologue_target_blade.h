@@ -1,4 +1,5 @@
 #pragma once
+#include "game_layout.h"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -8,7 +9,7 @@
 // create/activate one. The caller must supply the exact live lesson generation
 // and recheck current actor/generation before using the returned observation.
 namespace prologue_target_blade {
-constexpr uintptr_t gadgetVtableRva=0x11f6c90;
+const uintptr_t gadgetVtableRva=GV_RVA(0x11f6c90);
 constexpr unsigned childLimit=64;
 struct Context {
     uintptr_t hero=0;

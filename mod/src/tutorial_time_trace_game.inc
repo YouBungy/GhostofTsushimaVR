@@ -20,7 +20,7 @@ static uint32_t moduleRva(const void *p) {
 }
 static bool observing(u8 *manager) {
     return tutorial_trace::active() && hooks.load()==ExpectedHooks &&
-        manager==g_base+0x34D8C58;
+        manager==g_base+GV_RVA(0x34D8C58);
 }
 static bool floats(float *to,const void *from,unsigned count) {
     bool valid=gv_safe_copy(to,from,count*sizeof(float));
@@ -90,10 +90,10 @@ static void scripted(u8 *context,u8 *args) {
 static uint32_t install() {
     if(attempted)return hooks.load();attempted=true;
     static const Sig signatures[]={
-        {"tutorial scale create",0x9A8AD0,"48 89 5C 24 08 57 48 83 EC 20 4C 8B 05 D7 01 B3 02"},
-        {"tutorial scale unlink",0x9A8F70,"48 8B 41 08 4C 8D 41 08 48 3B D0 74 10 0F 1F 00"},
-        {"tutorial scale reset",0x9A8E30,"48 8B 51 08 4C 8B C9 48 85 D2 0F 84 21 01 00 00"},
-        {"tutorial scale script wrapper",0xD11AA0,"40 53 48 83 EC 30 F3 0F 10 42 10 48 8D 0D 5F 6E 7C 02"}
+        {"tutorial scale create",GV_RVA(0x9A8AD0),(game_layout::updated ? "48 89 5C 24 08 57 48 83 EC 20 4C 8B 05 F7 49 B4 02" : "48 89 5C 24 08 57 48 83 EC 20 4C 8B 05 D7 01 B3 02")},
+        {"tutorial scale unlink",GV_RVA(0x9A8F70),"48 8B 41 08 4C 8D 41 08 48 3B D0 74 10 0F 1F 00"},
+        {"tutorial scale reset",GV_RVA(0x9A8E30),"48 8B 51 08 4C 8B C9 48 85 D2 0F 84 21 01 00 00"},
+        {"tutorial scale script wrapper",GV_RVA(0xD11AA0),(game_layout::updated ? "40 53 48 83 EC 30 F3 0F 10 42 10 48 8D 0D 80 B2 7D 02" : "40 53 48 83 EC 30 F3 0F 10 42 10 48 8D 0D 5F 6E 7C 02")}
     };
     for(const auto &s:signatures)if(!checkSig(s))return 0;
     void *detours[]={(void*)create,(void*)unlink,(void*)reset,(void*)scripted};
@@ -217,9 +217,9 @@ static uint32_t installMovement() {
     if(!g_playFlat)return 0; // Do not stack these on the VR gameplay detours.
     if(moveAttempted)return moveHooks.load();moveAttempted=true;
     static const Sig signatures[]={
-        {"tutorial native movement request",0x6A1620,"48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20"},
-        {"tutorial native walking input",0xC17050,"40 53 48 83 EC 30 80 B9 0C 01 00 00 00 48 8D 99 60 01 00 00"},
-        {"tutorial native movement dispatch",0x88B720,"48 83 EC 28 48 8B 41 20 48 85 C0 74 0D 80 B8 B2 06 00 00 00 0F 85 A0 00 00 00"}
+        {"tutorial native movement request",GV_RVA(0x6A1620),"48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20"},
+        {"tutorial native walking input",GV_RVA(0xC17050),"40 53 48 83 EC 30 80 B9 0C 01 00 00 00 48 8D 99 60 01 00 00"},
+        {"tutorial native movement dispatch",GV_RVA(0x88B720),"48 83 EC 28 48 8B 41 20 48 85 C0 74 0D 80 B8 B2 06 00 00 00 0F 85 A0 00 00 00"}
     };
     for(const auto &s:signatures)if(!checkSig(s))return 0;
     void *detours[]={(void*)move,(void*)walk,(void*)dispatch};void **originals[]={(void**)&originalMove,(void**)&originalWalk,(void**)&originalDispatch};

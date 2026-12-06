@@ -8,10 +8,12 @@
 #include <stddef.h>
 #include <math.h>
 #include "presentation_transition.h"
+#include "world_spark_event.h"
+#include "controller_prompts.h"
 
 #define GV_MAGIC 0x52565447u /* 'GTVR' */
 #define GV_WUI_N 16
-#define GV_VERSION 48u   // 33: 0.22.186 / host 0.18.61 R3-3 the grips each eye image's hands were posed from (GvSlotX::grip / gripOk; guide 4.7, rule 2's rigid move); 32: 32: 0.22.183 / host 0.18.55 R3-2 each eye image's raw XR pose and its world anchor (GvSlot::raw / ancO / ancL / ancOk - afwmotion.h); 31: 0.22.157 / host 0.18.32 W2 each eye image's motion vectors (mvOn, mvW/H/Frame, names _mv<i>, R16G16_FLOAT); 30: 30: 0.22.108 / host 0.18.27 the other eye's layer (GvLayer, Plan B transparents / the near pass); 29: 0.22.89 the world-UI element set holds 16 (GV_WUI_N)
+#define GV_VERSION 53u   // 33: 0.22.186 / host 0.18.61 R3-3 the grips each eye image's hands were posed from (GvSlotX::grip / gripOk; guide 4.7, rule 2's rigid move); 32: 32: 0.22.183 / host 0.18.55 R3-2 each eye image's raw XR pose and its world anchor (GvSlot::raw / ancO / ancL / ancOk - afwmotion.h); 31: 0.22.157 / host 0.18.32 W2 each eye image's motion vectors (mvOn, mvW/H/Frame, names _mv<i>, R16G16_FLOAT); 30: 30: 0.22.108 / host 0.18.27 the other eye's layer (GvLayer, Plan B transparents / the near pass); 29: 0.22.89 the world-UI element set holds 16 (GV_WUI_N)
 #define GV_LAYCOUNT 3        /* v30: other-eye layer images (round-robin like the eye images), names Local\GoTVR_<pid>_g<gen>_lay<i> (RGBA16F) and _lzd<i> (R32F) */
 #define GV_TEXCOUNT 6        /* 2 eyes x 3 buffers (game writes round-robin, never waits on the host) */
 #define GV_UITEX 3           /* v8: UI-layer images, own size (the UI target's), names Local\GoTVR_<pid>_u<uiGen>_ui<i> */
@@ -22,6 +24,7 @@ static inline void gvName(wchar_t *out, size_t n, uint32_t pid, const wchar_t *s
     out[n - 1] = 0;
 }
 
+static constexpr uint32_t GV_SLOT_PRACTICE_TITLE = 64u; // Only the authored, currently visible game title screen.
 struct GvPose { float q[4]; float p[3]; };   // OpenXR LOCAL space: x right, y up, -z forward, metres
 // v12 canonical controller (one per hand). Buttons are physical roles, not game meanings:
 //   PRIMARY = the lower face button (A on the right Touch, X on the left; Index A; WMR/Vive: trackpad click)
@@ -29,7 +32,7 @@ struct GvPose { float q[4]; float p[3]; };   // OpenXR LOCAL space: x right, y u
 //   MENU = the system-style menu button where a controller has a separate one (left Touch menu)
 //   STICK = thumbstick click (Vive: trackpad click), TRIGGER / GRIP = digital versions of the analog values
 enum : uint32_t { GV_BTN_PRIMARY = 1u, GV_BTN_SECONDARY = 2u, GV_BTN_MENU = 4u, GV_BTN_STICK = 8u, GV_BTN_TRIGGER = 16u, GV_BTN_GRIP = 32u, GV_BTN_THUMBREST = 64u,
-                   GV_BTN_THUMBTOUCH = 128u, GV_BTN_TRIGTOUCH = 256u };   // v14+: the thumb resting on the stick / face buttons / thumb rest; the index on the trigger (VR fingers)
+                   GV_BTN_THUMBTOUCH = 128u, GV_BTN_TRIGTOUCH = 256u, GV_BTN_FRAME_PAD = 512u };   // v14+: the thumb resting on the stick / face buttons / thumb rest; the index on the trigger (VR fingers)
 struct GvHand {
     GvPose grip, aim;                 // LOCAL space (grip = palm, for hands and held objects; aim = pointing ray)
     uint32_t poseValid;               // bits 1/2 = grip/aim valid; bits 4/8 = grip/aim actively tracked; bit 16 = squeeze action active
@@ -254,10 +257,25 @@ struct GvShared {
     // v48: game-thread-only presentation bridge; never changes image/guide identity.
     alignas(8) volatile LONG presentationSeq;
     presentation_transition::Record presentationTransition;
+    // v49: uptime of the original request. Read with amplitude/duration under this hand's sequence.
+    struct PulseClock { volatile LONG sequence; uint32_t issuedMs; } pulseClock[2];
+    // v50: uptime of the last focused user-0 read, independent of the render heartbeat.
+    alignas(8) volatile LONG64 padPollMs;
+    // v51: confirmed environmental blade impact, no combat/native callback.
+    alignas(8) volatile LONG worldSparkSeq;
+    world_spark_event::Event worldSpark;
+    volatile LONG promptSeq; // v52, written only on changes to the effective XR bindings.
+    vrprompt::Map controllerPrompts;
+    vrprompt::Localized controllerPromptNames;
+    alignas(8) volatile LONG wipeDropletSeq;
+    world_spark_event::Event wipeDroplet;
+
 };
 // v30: the old fields keep their v29 offsets (host and DLL ship together, but a reordered field would still be read wrong by a stale tool)
 #ifndef GV_NO_LAYOUT_ASSERT
-static_assert(offsetof(GvShared,presentationSeq)==6640 && offsetof(GvShared,presentationTransition)==6648 && sizeof(GvShared)==6688,"v48 transition must append after the entire v47 mapping");
+static_assert(offsetof(GvShared,presentationSeq)==6640 && offsetof(GvShared,presentationTransition)==6648 && offsetof(GvShared,pulseClock)==6688 && offsetof(GvShared,padPollMs)==6704,"shared presentation and pulse offsets changed");
+static_assert(offsetof(GvShared,worldSparkSeq)==6712&&offsetof(GvShared,worldSpark)==6720,"v51 append-only spark event");
+static_assert(offsetof(GvShared,promptSeq)==6776 && offsetof(GvShared,controllerPrompts)==6780,"v52 controller prompts must append after v51");
 static_assert(offsetof(GvShared,slotLocalOrigin)==offsetof(GvShared,opticalFgMultiplier)+sizeof(LONG),"origin fields must be appended");
 static_assert(sizeof(((GvShared*)0)->slotLocalOrigin)==24 && sizeof(((GvShared*)0)->wuiLocalOrigin)==12,"v47 origin array sizes changed");
 static_assert(offsetof(GvShared,wuiLocalOrigin)==offsetof(GvShared,slotLocalOrigin)+24 && offsetof(GvShared,uiPanelLocalOrigin)==offsetof(GvShared,slotLocalOrigin)+36 && offsetof(GvShared,armLocalOrigin)==offsetof(GvShared,slotLocalOrigin)+40,"v47 origin offsets changed");
@@ -276,7 +294,15 @@ static inline void gvAtkDirVec(float relDeg, float *du, float *dv) { const float
 
 // head-locked HUD quad / world-locked panel / v9 FULL: the UI covers the whole view of each eye exactly like on the monitor
 // (cinematics: letterbox bars, fades and subtitles at the screen edges) - one quad per eye on the frustum its image used
-enum : uint32_t { GV_UI_HEAD = 1u, GV_UI_WORLD = 2u, GV_UI_FULL = 4u, GV_UI_NOPANEL = 8u };   // 0.22.34 / host 0.16.8 NOPANEL: the panel itself not shown (its world-space pieces are)
+enum : uint32_t { GV_UI_HEAD = 1u, GV_UI_WORLD = 2u, GV_UI_FULL = 4u, GV_UI_NOPANEL = 8u, GV_UI_INTACT = 32u, GV_UI_SUBS = 16u /* 29 Nov: the game's subtitles are in this HUD image - the host neither cuts the wrist rectangle out of the panel nor shows it on the wrist (an older host ignores the bit) */ };   // 0.22.34 / host 0.16.8 NOPANEL: the panel itself not shown (its world-space pieces are)
+
+// The room panel can still carry a letterboxed scene in first person. Its
+// extraction policy belongs to this exact image, including between subtitle
+// lines. Keep the slot layout and original HEAD / WORLD / FULL semantics.
+static constexpr uint32_t gvUiPublishFlags(uint32_t flags, bool intact) {
+    return intact && (flags & (GV_UI_HEAD | GV_UI_WORLD))
+        ? (flags & ~GV_UI_NOPANEL) | GV_UI_INTACT : flags;
+}
 
 // v23: a GetTickCount64 stamp (low 32 bits, 0 = never) written by one process and read by the other is "fresh" while under ms old (wraps cleanly)
 static inline bool gvTickFresh(LONG stamp, uint32_t now, uint32_t ms) { return stamp != 0 && (uint32_t)(now - (uint32_t)stamp) < ms; }
@@ -284,6 +310,13 @@ static inline bool gvTickFresh(LONG stamp, uint32_t now, uint32_t ms) { return s
 // seqlock helpers (single writer per field group)
 static inline void gvWriteBegin(volatile LONG *s) { InterlockedIncrement(s); MemoryBarrier(); }
 static inline void gvWriteEnd(volatile LONG *s) { MemoryBarrier(); InterlockedIncrement(s); }
+// Keep the unique event ID, monotonic timestamps and shared layout unchanged.
+// The sign bit in a completed pulse write flags a fresh environmental tap.
+// Legacy readers already compare the whole even sequence and ignore its sign.
+static inline void gvPulseWriteEnd(volatile LONG *s,bool freshContact) {
+    const uint32_t finished=((uint32_t(*s)+1u)&0x3ffffffeu)|(freshContact?0x80000000u:0);
+    MemoryBarrier();InterlockedExchange(s,(LONG)finished);
+}
 template <class F> static inline bool gvRead(volatile LONG *s, F copy) {
     for (int i = 0; i < 8; i++) {
         LONG a = *s; if (a & 1) { YieldProcessor(); continue; }
@@ -315,6 +348,20 @@ struct GvLeaseAtomic {
         if(old==expected) return true; expected=old; return false;
     }
 };
+inline void gvPublishWorldSpark(GvShared *shared,world_spark_event::Event event,uint32_t trackingOrigin){
+    if(!shared)return;
+    event.localOrigin=trackingOrigin;
+    gvWriteBegin(&shared->worldSparkSeq);
+    shared->worldSpark=event;
+    gvWriteEnd(&shared->worldSparkSeq);
+}
+static_assert(offsetof(GvShared,wipeDropletSeq)==8608 && offsetof(GvShared,wipeDroplet)==8616 && sizeof(GvShared)==8672,
+              "v53 independent blade wipe effect must append after v52");
+inline void gvPublishWipeDroplets(GvShared *shared,const world_spark_event::Event &event){
+    gvWriteBegin(&shared->wipeDropletSeq);
+    shared->wipeDroplet=event;
+    gvWriteEnd(&shared->wipeDropletSeq);
+}
 struct GvWriteLease {
     GvShared *shared; int index=-1; uint32_t generation;
     explicit GvWriteLease(GvShared *s):shared(s),generation(s?(uint32_t)s->texGen:0) {}

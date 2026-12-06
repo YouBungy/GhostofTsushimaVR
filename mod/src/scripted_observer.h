@@ -1,4 +1,5 @@
 #pragma once
+#include "game_layout.h"
 #include "activity_diagnostics.h"
 
 // Included only in the isolated flat diagnostic build, after the game helpers.
@@ -39,20 +40,20 @@ static void initPairProbe() {
     constexpr u8 keyLookup[] = {0x48, 0x81, 0xC1, 0x20, 0x39, 0, 0, 0x44, 0x8B, 0xCA,
                                 0x48, 0x63, 0x85, 0xA0, 0x39, 0, 0};
     constexpr u8 memberLookup[] = {0x49, 0x8D, 0x86, 0x28, 0x39, 0, 0, 0x66, 0x90, 0x48, 0x39, 0x38};
-    pairProbeVerified = !memcmp(g_base + 0xB18E74, keyLookup, sizeof keyLookup)
-        && !memcmp(g_base + 0x691CB7, memberLookup, sizeof memberLookup);
+    pairProbeVerified = !memcmp(g_base + GV_RVA(0xB18E74), keyLookup, sizeof keyLookup)
+        && !memcmp(g_base + GV_RVA(0x691CB7), memberLookup, sizeof memberLookup);
     logf("SCRIPT pair membership probe: %s", pairProbeVerified ? "verified" : "unavailable");
 }
 
 static void initSceneCandidate() {
     // Register and unregister store and clear the same module global before
     // dispatching EVID 186 and 187. This is only a skippable-scene candidate.
-    constexpr u32 slotRva = 0x34D9AD0;
-    constexpr u8 set[] = {0x48, 0x89, 0x0D, 0x45, 0x6B, 0xB0, 0x02};
-    constexpr u8 clear[] = {0x48, 0x89, 0x05, 0xFC, 0x6A, 0xB0, 0x02};
+    const u32 slotRva = GV_RVA(0x34D9AD0);
+    const u8 set[] = {0x48, 0x89, 0x0D, game_layout::guardByte(0x45, 0x65), game_layout::guardByte(0x6b, 0xb3), game_layout::guardByte(0xb0, 0xb1), 0x02};
+    const u8 clear[] = {0x48, 0x89, 0x05, game_layout::guardByte(0xfc, 0x1c), game_layout::guardByte(0x6a, 0xb3), game_layout::guardByte(0xb0, 0xb1), 0x02};
     if (inExe(g_base + slotRva, sizeof(u64)) && readable(g_base + slotRva, sizeof(u64))
-        && !memcmp(g_base + 0x9D2F84, set, sizeof set)
-        && !memcmp(g_base + 0x9D2FCD, clear, sizeof clear)) {
+        && !memcmp(g_base + GV_RVA(0x9D2F84), set, sizeof set)
+        && !memcmp(g_base + GV_RVA(0x9D2FCD), clear, sizeof clear)) {
         sceneCandidateSlot = reinterpret_cast<const volatile u64 *>(g_base + slotRva);
     }
     logf("SCRIPT scene candidate slot: %s", sceneCandidateSlot ? "verified" : "unavailable");

@@ -35,7 +35,8 @@ static u64 outUs=0,outMax=0,nOut=0,tEntry=0,tGameEnd=0,hookUs=0,nHook=0,postUs=0
 static u64 us(){return now;}static void mx(u64 &a,u64 b){if(b>a)a=b;}
 }
 namespace twait {
-static thread_local u64 tickUs=0;
+static thread_local u64 tickUs=0,peakWaitUs=0,peakCaller=0;
+static std::atomic<u64> lastSubmitted{21},lastObservedDone{20};
 struct Slot {std::atomic<u64> ra{0},us{0},n{0};};static Slot slot[24];
 static std::atomic<u64> totUs{0},totN{0},lostUs{0};
 '''
@@ -73,6 +74,7 @@ int main(){
     check(std::strstr(report,"backlog 18.0, OFXR signal 4.0, inside the game's tick 40.0")!=nullptr,"individual waits survive collection and foreign thread");
     check(std::strstr(report,"OFXR cadence 8.0")!=nullptr,"cadence counted once");
     check(twait::tickUs==80000,"native wait accumulator records actual note calls only on this thread");
+    check(std::strstr(report,"eye submits 21 to 21 last observed completed 20")!=nullptr,"last recorded submission without a new GPU query");
     std::puts("tick wait accounting: PASS (actual production tick/note; concurrent periodic reset)");
 }
 '''

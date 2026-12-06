@@ -1,4 +1,5 @@
 #pragma once
+#include "game_layout.h"
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -18,10 +19,11 @@
 // tick (never from the pose job or the input thread - 0.22.65's crash was a child-list walk from the job), published
 // for the others. When the VR katana is out of its scabbard and the game leaves its own on the hip, the mod hangs the
 // katana gadget on the hand joint itself (one field of the gadget, the joint it rides) and hangs it back when the blade
-// is home. The scabbard (slot 41) is never touched and stays on the hip.
+// is home. The separate scabbard (slot 41) can ride either the hip or the game's sheathing prop socket.
 namespace katana_gadget {
-constexpr uintptr_t gadgetVtableRva=0x11f6c90;
+const uintptr_t gadgetVtableRva=GV_RVA(0x11f6c90);
 constexpr int hipJoint=592,handJoint=637,katanaSlot=7;
+constexpr int casePropJoint=639,caseSlot=41;
 constexpr unsigned childLimit=512;
 // How long the game gets to draw its own sword before the mod shows the blade itself. 22 Nov, fourth headset run (owner: "why is
 // the WAIT to draw the sword so long"): 1000 -> 0. The blade leaves the scabbard with your hand; the game is still asked to draw.
@@ -42,8 +44,19 @@ inline const char *text(Why why){
     }
     return "?";
 }
+struct CaseMount {
+    int joint=-1;
+    unsigned char attached=0;
+    float local[8]{};
+};
+inline bool sameMount(const CaseMount &a,const CaseMount &b){
+    return a.joint==b.joint && a.attached==b.attached && !std::memcmp(a.local,b.local,sizeof a.local);
+}
 struct Seen {
     uintptr_t entity=0;
+    uintptr_t casing=0;
+    uintptr_t caseDefinition=0;
+    CaseMount caseMount{};
     int joint=-1;
     unsigned children=0;
     Why why=NoHero;
@@ -57,23 +70,38 @@ template<class Read> Seen find(uintptr_t base,uintptr_t hero,Read read){
     Seen s;if(!base||!hero)return s;
     uintptr_t child=0;
     if(!read(hero+0x2c8,&child,sizeof child)){s.why=NoChildList;return s;}
-    Seen found;bool have=false;
+    Seen found;bool have=false,duplicateCasing=false;
     for(;child;++s.children){
         if(s.children==childLimit){s.why=TooMany;return s;}
-        unsigned char raw[0x130];
-        if((child&7)||!read(child,raw,sizeof raw)){s.why=BadChild;return s;}
-        if(field<uintptr_t>(raw,0)==base+gadgetVtableRva){
+        // 30 Nov 13:57 (owner: "ONE TIME I DREW THE SWORD ... NO SWORD APPEARED AT FIRST"; his log: for one whole life after a load, 112 s, the katana
+        // was never found - no blade shown by the mod at the draw, none while the game aimed a bomb, and the block's clang "not among Jin's gear" five
+        // times - and nothing said why; it was found again the moment he paused). Every child was read 0x130 bytes long before its class was known: a
+        // smaller child whose bytes run into an unreadable page ended the whole search. Now the first 0x48 bytes (the class and the next child) are
+        // read of every child, and the full gadget only of a gadget.
+        unsigned char head[0x48];
+        if((child&7)||!read(child,head,sizeof head)){s.why=BadChild;return s;}
+        if(field<uintptr_t>(head,0)==base+gadgetVtableRva){
+            unsigned char raw[0x130];
+            if(!read(child,raw,sizeof raw)){s.why=BadChild;return s;}
             const uintptr_t definition=field<uintptr_t>(raw,0x28);int slot=-1;
-            if(definition&&!(definition&7)&&read(definition+0x330,&slot,sizeof slot)&&slot==katanaSlot){
+            if(definition&&!(definition&7)&&!read(definition+0x330,&slot,sizeof slot))slot=-1;
+            if(slot==caseSlot && field<uintptr_t>(raw,0x38)==hero){
+                if(found.casing)duplicateCasing=true;
+                found.casing=child;found.caseDefinition=definition;
+                found.caseMount.joint=field<int>(raw,0xf0);found.caseMount.attached=raw[0xf4];
+                std::memcpy(found.caseMount.local,raw+0x110,sizeof found.caseMount.local);
+            }
+            if(slot==katanaSlot){
                 if(have){s.why=Duplicate;return s;}
                 have=true;found.entity=child;found.joint=field<int>(raw,0xf0);found.flags=raw[0xe2];
                 std::memcpy(found.local,raw+0x110,sizeof found.local);
                 found.why=field<uintptr_t>(raw,0x38)!=hero?NotJins:!raw[0xf4]?NotOnJoint:Found;
             }
         }
-        child=field<uintptr_t>(raw,0x40);
+        child=field<uintptr_t>(head,0x40);
     }
-    if(!have){s.why=NoKatana;return s;}
+    if(!have)found.why=NoKatana;
+    if(duplicateCasing || (found.caseMount.joint!=hipJoint && found.caseMount.joint!=casePropJoint))found.casing=0;
     found.children=s.children;return found;
 }
 inline bool finiteLocal(const float *local){
@@ -81,6 +109,66 @@ inline bool finiteLocal(const float *local){
     const float q=local[0]*local[0]+local[1]*local[1]+local[2]*local[2]+local[3]*local[3];
     return std::isfinite(q)&&q>.0001f;
 }
+// Socket 639 belongs to the underlying sheathe animation. The physical casing is driven by
+// 592 (including the skin override while carried). Only a verified native mount from this
+// exact instance is used to bridge native detach/rebinds. A prop or detached
+// state from an earlier hidden animation is never a cinematic handoff.
+struct CasePolicy {
+    uintptr_t entity=0,definition=0;
+    CaseMount hip{};
+    bool presentation=false,overridden=false;
+
+    template<class Bind> bool step(const Seen &s,bool firstPerson,bool demand,Bind bind){
+        if(!firstPerson){presentation=false;overridden=false;}
+        if(!s.casing)return false;
+        if(entity!=s.casing || definition!=s.caseDefinition){
+            *this=CasePolicy{};entity=s.casing;definition=s.caseDefinition;
+        }
+        const CaseMount &at=s.caseMount;
+        if(!finiteLocal(at.local))return false;
+        const bool own=overridden && sameMount(at,hip);
+        if(!own){
+            overridden=false;
+            if(at.attached && at.joint==hipJoint)hip=at;
+        }
+        if(!firstPerson){
+            // Leave the present attachment alone. If the game directs a new
+            // mount during the shot, that instruction takes ownership immediately.
+            overridden=false;
+            return false;
+        }
+        if(demand)presentation=true;
+        if(!presentation || !hip.attached)return false;
+        if(at.attached && at.joint==hipJoint)return true;
+        if(!bind(at,hip))return false;
+        overridden=true;return true;
+    }
+};
+// The tick-start attachment pass can precede both restored animation
+// palettes. Keep checking the SAME verified hip for a few producer ticks,
+// even if its entity list was incomplete on entry. This never binds a joint.
+struct BeltHandoff {
+    uintptr_t entity=0,definition=0;
+    uint64_t started=0;
+    CaseMount hip{};
+    void arm(const CasePolicy &from,uint64_t tick){
+        *this={};
+        if(from.entity && from.definition && from.hip.attached && from.hip.joint==hipJoint &&
+           finiteLocal(from.hip.local)){
+            entity=from.entity;definition=from.definition;hip=from.hip;started=tick;
+        }
+    }
+    bool pending()const{return entity!=0;}
+    bool check(const Seen &seen,uint64_t tick,bool heldAgain){
+        if(!pending())return false;
+        if(heldAgain || tick<started || tick-started>=6){*this={};return false;}
+        if(!seen.casing)return false; // never dereference the saved address
+        if(entity!=seen.casing || definition!=seen.caseDefinition || !sameMount(hip,seen.caseMount)){
+            *this={};return false; // a new native mount always wins
+        }
+        return true;
+    }
+};
 // When the mod itself hangs the katana on the hand joint, and when it hangs it back. Tick thread only.
 struct Policy {
     enum Act{None,Arm,ToHand,ToHip};

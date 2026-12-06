@@ -31,6 +31,7 @@ assert v.index(stale)<start,'Stale samples must return before context rearming'
 radial=function('static void radial(');axis=function('static SHORT axis(')
 rs=next(l.strip() for l in v.splitlines() if 'float ls[2], rs[2]; radial(hd[0].stick' in l)
 pre=r'''
+struct MenuState{};static MenuState padMenu;
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -54,7 +55,7 @@ struct Pad {short sThumbRX=0,sThumbRY=0;};
 static void check(bool x,const char*m){if(!x){puts(m);exit(1);}}
 
 struct Hand {float stick[2]{};};
-struct Shared {int ovSeq=0,ovActivity=0;}shared;static Shared *S=&shared;
+struct Shared {int ovSeq=0,ovActivity=0;long long padPollMs=0;}shared;static Shared *S=&shared;
 static bool headingReset=false,everActive=true,trigWas[2]{};static int nStale=0;
 static void gvWriteBegin(int*){}static void gvWriteEnd(int*){}
 static bool padPresent(){return true;}static bool activityBody(){return false;}

@@ -21,12 +21,13 @@ out.mkdir(parents=True, exist_ok=True)
 cpp = r'''
 #include <cwchar>
 #include "gotvr_shared.h"
+#include "theatre_surface.h"
 #include "@POLICY@"
 #include <cstdio>
 #include <cstring>
 using u32=uint32_t;using u64=uint64_t;
 struct Shown {bool valid=true;u32 flags=GV_SLOT_NATIVE,epoch=7,frame=100,tex=0;u64 fence=10,guideCutSerial=5;};
-struct Chain {bool everReleased=true;};
+struct Chain {bool everReleased=true,broken=false;};
 static int acquisitions,resets,failures;static u64 fakeNow;
 static bool acquire(Chain &,u32 &){++acquisitions;return true;}
 static void captureScheduling(bool){}
@@ -49,9 +50,10 @@ static Result evaluate(Fixture &f){
 #define GetTickCount64() fakeNow
 ''' + fresh + r'''
 #undef GetTickCount64
-    auto *shown=f.shown,*pick=f.pick;Chain *ch[2]={&f.chain[0],&f.chain[1]};
+    auto &shown=f.shown,&pick=f.pick;auto &eyeSc=f.chain;Chain *ch[2]={&eyeSc[0],&eyeSc[1]};
     u32 idx[2]{};bool acq[2]{};const bool useGame=f.useGame,fgGuides=f.guides;
     const bool presentationHold=false;
+    const int afwA=f.afw?0:-1;
     const u32 imageEpoch=f.epoch;const u64 fgNow=f.now,fgFrameAt=f.frameAt;
     render_bridge::cfg.frameGen=f.mode;render_bridge::active=f.active;
     render_bridge::previousFrame[0]=render_bridge::previousFrame[1]=f.guidePublished?100:0;
@@ -92,6 +94,10 @@ int main(){
     {Fixture f;f.pick[0].flags|=GV_SLOT_FLAT;check(!evaluate(f).repeat,"flat/menu excluded");}
     {Fixture f;f.pick[0].flags|=GV_SLOT_THEATER;check(!evaluate(f).repeat,"theatre excluded");}
     {Fixture f;f.active=false;check(!evaluate(f).repeat,"disabled bridge excluded");}
+    {Fixture f;f.active=false;
+     for(int e=0;e<2;e++)f.shown[e].flags=f.pick[e].flags=GV_SLOT_FLAT|GV_SLOT_THEATER;
+     auto flat=evaluate(f);check(!flat.repeat&&!flat.publish&&flat.acquisitions==0,"unchanged flat theatre frame reuses only its prior surfaces");
+     f.chain[1].broken=true;check(evaluate(f).acquisitions==2,"a broken partner forces a fresh theatre submission");}
     {Fixture f;f.useGame=false;check(!evaluate(f).repeat,"unavailable game excluded");}
     for(int e=0;e<2;++e){Fixture f;f.chain[e].everReleased=false;check(!evaluate(f).repeat,"unprimed swapchain excluded");}
     std::printf("actual host repeat/acquire/retire block: %d failures\n",failures);

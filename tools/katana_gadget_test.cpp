@@ -28,10 +28,98 @@ int main(){
     // The katana far down a long child list is found (the 22 Nov search stopped at 64: his lesson never got its blade).
     build(300,297,637);Seen s=find(base,(uintptr_t)hero,rd);
     check(s.ok()&&s.entity==(uintptr_t)kids[297].raw&&s.joint==637&&s.children==300&&(s.flags&4)&&s.local[3]==1&&s.local[5]==2,"katana found past 64 children");
+    check(!s.casing,"multiple slot 41 instances leave sheath ownership unclaimed");
+    build(6,3,637);s=find(base,(uintptr_t)hero,rd);
+    check(s.ok()&&s.casing==(uintptr_t)kids[0].raw&&s.entity==(uintptr_t)kids[3].raw,"adult sheath is found independently from the drawn sword");
+    kids[0].raw[0xf4]=0;s=find(base,(uintptr_t)hero,rd);check(s.ok()&&s.casing&&!s.caseMount.attached,"detached adult case identified independently for a verified mount");
+    build(6,3,637);{int elsewhere=637;std::memcpy(kids[0].raw+0xf0,&elsewhere,4);}
+    s=find(base,(uintptr_t)hero,rd);check(s.ok()&&!s.casing,"only the native case socket is accepted");
+    build(6,3,637);{uintptr_t other=(uintptr_t)hero+16;std::memcpy(kids[0].raw+0x38,&other,8);}
+    s=find(base,(uintptr_t)hero,rd);check(s.ok()&&!s.casing,"another actor's sheath is untouched");
     build(300,297,592);s=find(base,(uintptr_t)hero,rd);check(s.ok()&&s.joint==592,"its joint is read, not assumed");
     build(3,-1,592);s=find(base,(uintptr_t)hero,rd);check(!s.ok()&&s.why==NoKatana&&s.children==3,"no katana: the scabbard (slot 41) is never taken for it");
+    check(s.casing==(uintptr_t)kids[0].raw,"case remains found across blade replacement");
+    {
+        // Real run: 592 -> 639 -> 592 -> 639 -> 592 -> 639. Its last 639 never
+        // returned in the captured session. Vary attachment and slot-7 availability separately.
+        CasePolicy policy;build(6,3,637);
+        CaseMount hip=find(base,(uintptr_t)hero,rd).caseMount;
+        CaseMount prop=hip;prop.joint=casePropJoint;prop.local[4]=21;prop.local[5]=-19;
+        const auto setMount=[&](const CaseMount &m){std::memcpy(kids[0].raw+0xf0,&m.joint,4);kids[0].raw[0xf4]=m.attached;std::memcpy(kids[0].raw+0x110,m.local,sizeof m.local);};
+        int writes=0;
+        const auto step=[&](bool vr,bool demand){
+            Seen now=find(base,(uintptr_t)hero,rd);
+            return policy.step(now,vr,demand,[&](const CaseMount &from,const CaseMount &to){
+                check(sameMount(from,now.caseMount),"only the actual current mount is updated");
+                setMount(to);++writes;return true;
+            });
+        };
+        check(!step(true,false)&&!writes,"unheld hip mount learned without a write");
+        check(step(true,true)&&!writes,"pickup leaves an already correct mount alone");
+        for(int joint:{639,592,639,592,639}){
+            setMount(joint==639?prop:hip);
+            check(step(true,false),"held and released first-person case survives all recorded sheathe transitions");
+            check(sameMount(find(base,(uintptr_t)hero,rd).caseMount,hip),"original case offset preserved, including at final 639");
+        }
+        check(writes==3,"only the three wrong prop sockets were changed");
+        for(int i=0;i<900;++i)check(step(true,false),"terminal prop state remains visible through the hidden native animation and afterwards");
+        check(writes==3,"no repeated writes for a stable sleeve");
+        {
+            const Seen current=find(base,(uintptr_t)hero,rd);
+            BeltHandoff resume; resume.arm(policy,100);
+            check(!resume.check(Seen{},100,false)&&resume.pending(),"missing children on entry permit a later belt refresh");
+            CasePolicy missing=policy;missing.overridden=true;
+            check(!missing.step(Seen{},false,false,[](auto&,auto&){return true;})&&
+                  !missing.presentation&&!missing.overridden,"a missing case releases presentation once on entry");
+            for(unsigned tick=101;tick<106;++tick)
+                check(resume.check(current,tick,false),"same belt eligible through both delayed palettes");
+            check(!resume.check(current,106,false)&&!resume.pending(),"no refresh beyond the six producer ticks");
+            for(int i=0;i<5;++i){
+                Seen replacement=current;
+                if(i==0)++replacement.casing;
+                if(i==1)++replacement.caseDefinition;
+                if(i==2)replacement.caseMount=prop;
+                if(i==3)replacement.caseMount.attached=0;
+                if(i==4)replacement.caseMount.local[4]+=1;
+                resume.arm(policy,120);
+                check(!resume.check(replacement,121,false)&&!resume.pending()&&!resume.check(current,122,false),
+                      "different instance or native mount permanently cancels the old refresh");
+            }
+            resume.arm(policy,150);
+            check(!resume.check(current,151,true)&&!resume.pending(),"picking up the sheath cancels the old handoff");
+            resume.arm(policy,160);
+            check(!resume.check(current,159,false)&&!resume.pending(),"tick reset rejects stale handoff");
+        }
+        check(!step(false,false)&&writes==3&&sameMount(find(base,(uintptr_t)hero,rd).caseMount,hip),"cinematic entry never replays a 900-tick-old prop socket");
+        setMount(prop);
+        check(!step(false,false)&&writes==3&&sameMount(find(base,(uintptr_t)hero,rd).caseMount,prop),"new cinematic animation owns its own real prop socket");
+        CaseMount detached=prop;detached.attached=0;detached.local[4]=127;
+        setMount(detached);
+        { int spare=2;std::memcpy(defs[3].raw+0x330,&spare,4); }
+        check(!step(true,false)&&writes==3,"detached case outside physical ownership left alone");
+        check(step(true,true)&&writes==4&&sameMount(find(base,(uintptr_t)hero,rd).caseMount,hip),"native detach while holding the casing, even if blade gadget is absent");
+        check(!step(false,false)&&writes==4&&sameMount(find(base,(uintptr_t)hero,rd).caseMount,hip),"hidden transient detach cannot make the case vanish at cinematic entry");
+        setMount(detached);
+        policy=CasePolicy{};check(!step(true,true)&&writes==4,"unseen hip mount for a new owner never guessed");
+        setMount(hip);step(true,true);setMount(prop);
+        {int other=42;std::memcpy(defs[0].raw+0x330,&other,4);}
+        check(!step(true,true)&&writes==4,"removed casing never accessed by cached pointer");
+        {int slot=caseSlot;std::memcpy(defs[0].raw+0x330,&slot,4);}
+        check(step(true,true)&&writes==5,"same actor-owned case is reacquired after a missing sample");
+        CasePolicy fresh;Seen now=find(base,(uintptr_t)hero,rd);fresh.step(now,true,true,[](const CaseMount&,const CaseMount&){return false;});
+        setMount(prop);now=find(base,(uintptr_t)hero,rd);check(!fresh.step(now,true,true,[](const CaseMount&,const CaseMount&){return false;})&&!fresh.overridden,"failed revalidation never claims an attachment");
+    }
     build(0,-1,592);s=find(base,(uintptr_t)hero,rd);check(!s.ok()&&s.why==NoKatana,"no children");
     build(700,699,637);s=find(base,(uintptr_t)hero,rd);check(!s.ok()&&s.why==TooMany&&s.children==512,"an endless list is bounded and said");
+    {   // 30 Nov 13:57 (the owner's run: 112 s with no katana found): a small child of another class whose bytes past 0x48 cannot be read
+        // (it ends at the edge of readable memory) is walked over; a gadget that cannot be read whole still ends the search, and says so
+        build(40,30,592);const uintptr_t small=(uintptr_t)kids[7].raw,cut=(uintptr_t)kids[9].raw;   // 7: not a gadget (7 % 3 = 1); 9: a gadget
+        auto rdSmall=[&](uintptr_t a,void *o,size_t n){if(!a||(a==small&&n>0x48))return false;std::memcpy(o,(const void*)a,n);return true;};
+        s=find(base,(uintptr_t)hero,rdSmall);check(s.ok()&&s.entity==(uintptr_t)kids[30].raw&&s.children==40,"a small child that cannot be read past 0x48 bytes does not end the search");
+        auto rdCut=[&](uintptr_t a,void *o,size_t n){if(!a||(a==cut&&n>0x48))return false;std::memcpy(o,(const void*)a,n);return true;};
+        s=find(base,(uintptr_t)hero,rdCut);check(!s.ok()&&s.why==BadChild&&s.children==9,"a gadget that cannot be read whole: refused, with the reason");
+        auto rdNone=[&](uintptr_t a,void *o,size_t n){if(!a||a==small)return false;std::memcpy(o,(const void*)a,n);return true;};
+        s=find(base,(uintptr_t)hero,rdNone);check(!s.ok()&&s.why==BadChild&&s.children==7,"a child whose first bytes cannot be read: refused, with the reason"); }
     build(6,0,637);{int seven=7;std::memcpy(defs[3].raw+0x330,&seven,4);}s=find(base,(uintptr_t)hero,rd);check(!s.ok()&&s.why==Duplicate,"two katanas are ambiguous");
     build(6,3,637);{uintptr_t other=(uintptr_t)hero+16;std::memcpy(kids[3].raw+0x38,&other,8);}s=find(base,(uintptr_t)hero,rd);check(!s.ok()&&s.why==NotJins,"another parent's gadget");
     build(6,3,637);kids[3].raw[0xf4]=0;s=find(base,(uintptr_t)hero,rd);check(!s.ok()&&s.why==NotOnJoint,"not attached to a joint");

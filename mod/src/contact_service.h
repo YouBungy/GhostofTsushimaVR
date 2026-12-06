@@ -27,7 +27,7 @@ struct Request {
 class Service {
     struct Copy {Request request;uint64_t time=0,revision=0;std::shared_ptr<contact_capture::Batch> batch;};
     std::mutex lock,workerLock;
-    Request latest{},claimed{},lastBasis{};
+    Request latest{},claimed{},lastBasis{},lastPrepared{};
     Copy pending{};
     bool busy=false,available=false;
     uint64_t serial=0,lastEpoch=0,lastSubmitted=0,lastTaken=0,published=0,minimumSerial=0;
@@ -42,6 +42,17 @@ class Service {
     static bool same(V a,V b){return a.x==b.x&&a.y==b.y&&a.z==b.z;}
     static bool basis(const Request &a,const Request &b){
         return a.epoch==b.epoch&&a.player==b.player&&a.model==b.model&&a.units==b.units&&same(a.origin,b.origin);
+    }
+    // Keep approximately the old acquisition rate at rest. Renew earlier if
+    // motion has consumed a substantial part of the 85 cm scene margin.
+    bool stillCovered(uint64_t now)const{
+        if(!available || !basis(lastPrepared,latest) || now<lastPrepared.time ||
+           now-lastPrepared.time>=40000000ull)return false;
+        const float slack=latest.units*.35f;
+        for(unsigned axis=0;axis<3;++axis)
+            if(latest.minimum[axis]<lastPrepared.minimum[axis]-slack ||
+               latest.maximum[axis]>lastPrepared.maximum[axis]+slack)return false;
+        return true;
     }
     void synchronize(){
         const auto current=revision.load(std::memory_order_acquire);
@@ -68,19 +79,58 @@ class Service {
         return exchange.read(epoch,now);
     }
 public:
+    // Updated by the worker once per prepared world, read by the existing 5s log.
+    std::atomic<uint64_t> preparedCount{0},rejectedGeometry{0},supersededCount{0},boundedGaps{0};
+    uint64_t publications()const{return publication.load(std::memory_order_relaxed);}
     struct Snapshot {
         std::shared_ptr<const contact_scene::Scene> scene;
         Request request{};uint64_t revision=0,publication=0;
     };
     enum class Access {Rejected,Busy,Missing,Ready};
-    bool valid(const Snapshot &snapshot,const Request &request)const{
+private:
+    bool owned(const Snapshot &snapshot,const Request &request,bool requireFresh=true)const{
         const auto &scene=snapshot.scene;
-        return request.valid()&&scene&&scene->complete&&scene->epoch==request.epoch&&
+        return request.valid()&&scene&&scene->complete&&!scene->playerOnly&&scene->epoch==request.epoch&&
             scene->time&&request.time>=scene->time&&request.time>=snapshot.request.time&&
-            request.time-scene->time<=100000000ull&&
+            (!requireFresh||request.time-scene->time<=100000000ull)&&
             basis(snapshot.request,request)&&snapshot.revision&&
-            snapshot.revision==revision.load(std::memory_order_acquire)&&snapshot.publication&&
-            snapshot.publication==publication.load(std::memory_order_acquire);
+            snapshot.revision==revision.load(std::memory_order_acquire)&&snapshot.publication;
+    }
+    bool confirmed(const Snapshot &snapshot,const Request &request,const contact_scene::SweptBounds *tested){
+        if(!owned(snapshot,request))return false;
+        const auto current=publication.load(std::memory_order_acquire);
+        if(snapshot.publication==current)return true;
+        // A physics publication racing the arm solve can confirm unchanged
+        // geometry for this exact pose. The original sample keeps its age.
+        return current-snapshot.publication==1&&exchange.confirms(*snapshot.scene,tested,request.time)&&
+            current==publication.load(std::memory_order_acquire)&&snapshot.revision==revision.load(std::memory_order_acquire);
+    }
+public:
+    bool unchangedForHeldContact(const Snapshot &snapshot,const Request &request)const{
+        return owned(snapshot,request,false)&&snapshot.publication==publication.load(std::memory_order_acquire)&&
+               snapshot.revision==revision.load(std::memory_order_acquire);
+    }
+    bool replacedSinceHeldContact(const Snapshot &snapshot,const Request &request)const{
+        return owned(snapshot,request,false)&&publication.load(std::memory_order_acquire)>snapshot.publication;
+    }
+    bool valid(const Snapshot &snapshot,const Request &request)const{
+        return owned(snapshot,request)&&snapshot.publication==publication.load(std::memory_order_acquire);
+    }
+    bool validAtCommit(const Snapshot &snapshot,const Request &request,const contact_scene::SweptBounds &tested){
+        return confirmed(snapshot,request,&tested);
+    }
+    // A grip preview may reuse a newer prepared scene for the same owner. It
+    // has no authority to request physics, change coverage or advance its clock.
+    bool refreshForPreview(const Request& request,Snapshot& snapshot){
+        if(!owned(snapshot,request,false))return false;
+        if(valid(snapshot,request))return true;
+        std::unique_lock<std::mutex> guard(lock,std::try_to_lock);
+        if(!guard.owns_lock())return false;
+        auto scene=readLocked(request.epoch,request.time);
+        if(!scene||!basis(request,latest)||snapshot.revision!=sceneRevision)return false;
+        Snapshot next{std::move(scene),request,sceneRevision,publication.load(std::memory_order_acquire)};
+        if(!valid(next,request))return false;
+        snapshot=std::move(next);return true;
     }
     bool submit(Request request){
         if(!request.valid()){
@@ -97,23 +147,31 @@ public:
         if(!request.valid()){submit(request);snapshot={};return Access::Rejected;}
         std::unique_lock<std::mutex> guard(lock,std::try_to_lock);
         if(!guard.owns_lock()){
-            // Only lock contention can reuse the last complete owned scene.
-            // Coverage remains a per-sweep Scene::query check in the resolver.
-            if(!valid(snapshot,request))snapshot={};
+            // An unchanged replacement can provisionally supply the old snapshot.
+            // Commit still needs coverage of every sweep in both acquisitions.
+            if(!confirmed(snapshot,request,nullptr))snapshot={};
             return Access::Busy;
         }
         if(!submitLocked(request)){snapshot={};return Access::Rejected;}
         auto scene=readLocked(request.epoch,request.time);
-        if(!scene){snapshot={};return Access::Missing;}
+        if(!scene){
+            // A new physics sample can be just ahead of this pose's timestamp.
+            // Its unchanged geometry may certify the older sample; we never
+            // advance the pose clock or use future motion for the impact.
+            if(snapshot.publication!=publication.load(std::memory_order_acquire)&&confirmed(snapshot,request,nullptr))
+                return Access::Ready;
+            snapshot={};return Access::Missing;
+        }
         snapshot={std::move(scene),request,sceneRevision,publication.load(std::memory_order_acquire)};
         if(!valid(snapshot,request)){snapshot={};return Access::Missing;}
         return Access::Ready;
     }
-    bool begin(uint64_t now,Request &request){
+    bool begin(uint64_t now,Request &request,bool paceCaptures=false){
         request={};std::unique_lock<std::mutex> guard(lock,std::try_to_lock);
         if(!guard.owns_lock())return false;synchronize();
         if(busy||pending.batch||!latest.valid()||latest.serial==lastTaken||
            now<latest.time||now-latest.time>100000000ull)return false;
+        if(paceCaptures&&stillCovered(now))return false;
         busy=true;claimed=latest;claimedRevision=latestRevision;lastTaken=latest.serial;request=claimed;return true;
     }
     bool finish(const Request &request,uint64_t now,std::shared_ptr<contact_capture::Batch> batch){
@@ -141,19 +199,85 @@ public:
         {std::lock_guard<std::mutex> guard(lock);synchronize();if(!pending.batch)return false;copy=std::move(pending);pending={};}
         if(cacheRevision!=copy.revision){cache.reset();cacheRevision=copy.revision;}
         auto scene=cache.prepare(*copy.batch,copy.request.epoch,copy.time);
+        preparedCount.fetch_add(1,std::memory_order_relaxed);
+        if(!scene)rejectedGeometry.fetch_add(1,std::memory_order_relaxed);
+        else if(!scene->unavailable.empty())boundedGaps.fetch_add(1,std::memory_order_relaxed);
         std::lock_guard<std::mutex> guard(lock);synchronize();
         if(!latest.valid()||!basis(copy.request,latest)||copy.request.serial<published||
-           copy.request.serial<minimumSerial||copy.revision!=latestRevision)return false;
+           copy.request.serial<minimumSerial||copy.revision!=latestRevision){
+            supersededCount.fetch_add(1,std::memory_order_relaxed);return false;
+        }
         published=copy.request.serial;
         available=exchange.publish(copy.request.epoch,copy.time,std::move(scene));
         if(!available){invalidateLocked();return false;}
         // A newer complete scene can remove a collider too. Do not let a busy
         // reader revive the prior geometry after that replacement is known.
+        lastPrepared=copy.request;
+        lastPrepared.time=copy.time;
         sceneRevision=copy.revision;publication.fetch_add(1,std::memory_order_acq_rel);return true;
     }
     std::shared_ptr<const contact_scene::Scene> read(uint64_t epoch,uint64_t now){
         std::unique_lock<std::mutex> guard(lock,std::try_to_lock);
         if(!guard.owns_lock())return {};return readLocked(epoch,now);
+    }
+};
+
+// The body can outpace the physics worker while a sword is pressed into a wall.
+// Remember only the fixed surfaces and parts that made an accepted contact.
+// A newer physics publication, an invalidation or losing the grip retires them.
+class HeldWorld {
+    Service::Snapshot source;
+    struct Touch {uint64_t id=0;unsigned mask=0;};
+    Touch touches[32]{};
+    unsigned count=0;
+    uint64_t item[2]{};
+    bool support=false,hands=false,weapons=false;
+public:
+    void reset(){source={};count=0;}
+    bool current(const Service &service,const Request &request)const{
+        return count&&service.unchangedForHeldContact(source,request);
+    }
+    bool replaced(const Service &service,const Request &request)const{
+        return count&&service.replacedSinceHeldContact(source,request);
+    }
+    void remember(const Service::Snapshot *live,const contact_runtime::Frame &frame,const contact_runtime::Output &out){
+        count=0;
+        if(!live&&!source.scene)return;
+        for(unsigned h=0;h<2;++h){
+            const auto &r=out.contact[h];
+            if(!out.valid[h]||!r.constrained)continue;
+            for(unsigned i=0;i<r.count;++i){
+                if(!r.worldParts[i])continue;
+                unsigned k=0;while(k<count&&touches[k].id!=r.contacts[i].surface)++k;
+                if(k==count)touches[count++]={r.contacts[i].surface,0};
+                touches[k].mask|=unsigned(r.worldParts[i])<<(h*2);
+            }
+        }
+        if(!count){reset();return;}
+        if(live)source=*live;
+        item[0]=frame.hand[0].item;item[1]=frame.hand[1].item;
+        support=frame.support;hands=frame.hands;weapons=frame.weapons;
+    }
+    bool append(const Service &service,const Request &request,const contact_runtime::Frame &frame,
+                contact_scene::Scene &local){
+        if(!current(service,request)||item[0]!=frame.hand[0].item||item[1]!=frame.hand[1].item||
+           support!=frame.support||hands!=frame.hands||weapons!=frame.weapons){reset();return false;}
+        const auto &prior=*source.scene;
+        if(!local.playerOnly||!local.surfaces.empty()||prior.motion.size()!=prior.surfaces.size())return false;
+        const auto zero=[](V v){return v.x==0&&v.y==0&&v.z==0;};
+        for(unsigned k=0;k<count;++k){
+            for(size_t i=0;i<prior.surfaces.size();++i){
+                const auto &s=prior.surfaces[i];const auto &m=prior.motion[i];
+                if(!s||s->id!=touches[k].id||s->kind!=contact_constraints::Kind::World||
+                   s->moving||(!m.known&&!m.stationaryFaces)||!zero(m.atOrigin)||!zero(m.gradient[0])||!zero(m.gradient[1])||!zero(m.gradient[2]))continue;
+                local.surfaces.push_back(s);local.motion.push_back(m);
+                local.retainedMasks.push_back(static_cast<unsigned char>(touches[k].mask));
+                break;
+            }
+        }
+        if(local.retainedMasks.empty()){reset();return false;}
+        local.retainedFrom=source.scene;
+        return true;
     }
 };
 }

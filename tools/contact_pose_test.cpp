@@ -67,6 +67,25 @@ int main(){
         check(!result.accepted,"invalid ownership/transform or unreachable group refused");
         check(!memcmp(before,rig.pose,sizeof before),"failure rolls back whole group including earlier solved hand");
     }
+    {
+        Rig grip;std::vector<float> safe(grip.pose,grip.pose+count*16),heldPose;
+        for(int joint:{2,3,4,5,6,8,9,10,11,12})grip.pose[joint*16+12]+=3;
+        grip.pose[13*16+13]+=9; // an unrelated joint must retain its current animation
+        const float angle=.5f,axis[3]={0,0,1};float pivot[3];
+        memcpy(pivot,grip.pose+10*16+12,sizeof(pivot));const uint16_t driven[]={10,11,12};
+        fbik::moveSet(grip.pose,driven,3,fbik::axisAngle(axis,angle),pivot);
+        check(work.retainGrasp(heldPose,grip.pose,safe,count,grip.parents,grip.arms,grip.held,1,true,grip.node,100),
+              "both hands can retain one verified hilt and follow their current shoulders");
+        for(int joint:{4,10,12}){
+            check(!memcmp(heldPose.data()+joint*16,safe.data()+joint*16,12*sizeof(float)),
+                  "each held wrist and the hilt retain their basis");
+            check(std::fabs(heldPose[joint*16+12]-safe[joint*16+12]-3)<.0001f,"both grips carry the same displacement");
+        }
+        check(!memcmp(heldPose.data()+13*16,grip.pose+13*16,64),"unrelated current animation retained");
+        grip.pose[2*16+12]+=5;
+        check(!work.retainGrasp(heldPose,grip.pose,safe,count,grip.parents,grip.arms,grip.held,1,true,grip.node,100),
+              "incompatible shoulder changes cannot tear apart the support grip");
+    }
     // Actual owned geometry -> continuous contact -> actual FBIK pose application.
     Rig rig;contact_runtime::Resolver resolver;
     auto scene=std::make_shared<contact_scene::Scene>();scene->epoch=1;scene->complete=true;

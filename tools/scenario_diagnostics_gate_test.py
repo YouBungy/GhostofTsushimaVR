@@ -46,7 +46,8 @@ gate=fn('static bool bodyTraceWanted(u64 now)')
 world=fn('static void worldFromPose(')
 note_start=s.index('static void noteRenderedBody(');note_end=s.index('    static body_render_trace::Trace trace;',note_start)
 note=s[note_start:note_end]+' ++consumerCalls;\n}\n'
-assert 'fp::bodyTraceWanted(GetTickCount64())' in s[s.index('float o[16]; compose(vr ? &epose'):s.index('if (vr && !right && g_cfg.headPos)',s.index('float o[16]; compose(vr ? &epose'))]
+camera_start=s.index('compose(vr ? &epose : nullptr, o);')
+assert 'fp::bodyTraceWanted(GetTickCount64())' in s[camera_start:s.index('if (vr && !right && g_cfg.headPos)',camera_start)]
 assert 'if (bodyTraceWanted(GetTickCount64())) {   // 0.22.61 BODYJIT/s' in s
 body=base+r'''
 #include <atomic>
@@ -69,8 +70,9 @@ struct HidePub{int n=0,idx[8]{},target=0;};
 constexpr int JOINT_CAP=16;
 static std::atomic<bool>armsReady{true};
 static struct{int el=0,hand=1,sh=2;}armsD[2];
+static void observeWipeArm(u8*,const float*,int,u32,u32){}
 static void sampleBodyWorld(body_render_trace::Sample&,const float*,const float*,int){++sampleCalls;}
-'''+gate+'\n'+s[s.index('struct DrawnForearm {'):s.index('static void worldFromPose(')]+world+'\n'+note+r'''
+'''+gate+'\n'+world+'\n'+note+r'''
 int main(){
  alignas(16) u8 storage[0x300]{};node=storage;
  float worlds[4*16]{},poses[3*16]{};*reinterpret_cast<float**>(node+0x278)=worlds;
@@ -80,15 +82,14 @@ int main(){
  worldFromPose(node,poses,3,hp,5,7,900);
  check(sampleCalls==0&&bodyLocks==0,"disabled diagnostic does no body sampling or publication lock");
  check(worlds[16+12]==11&&worlds[32+12]==12&&worlds[48+12]==13,"all world matrices still updated");
- check(drawnForearm.node==node&&drawnForearm.frame==5&&drawnForearm.epoch==7&&drawnForearm.wrist[0]==12,"blood-wipe drawn forearm still published");
  noteRenderedBody(5,7,900,N);check(!consumerCalls,"disabled camera diagnostic does not read body sample");
  g_cfg.census=1;worldFromPose(node,poses,3,hp,6,7,901);noteRenderedBody(6,7,901,N);
  check(sampleCalls==1&&bodyLocks==1&&consumerCalls==1,"census enables body evidence");
  g_cfg.census=0;heightTraceUntil=1001;worldFromPose(node,poses,3,hp,7,7,902);noteRenderedBody(7,7,902,N);
  check(sampleCalls==2&&consumerCalls==2,"bounded height trace independently enables evidence");
  clockNow=1001;worldFromPose(node,poses,3,hp,8,7,903);noteRenderedBody(8,7,903,N);
- check(sampleCalls==2&&consumerCalls==2&&drawnForearm.frame==8,"trace expiry stops diagnostics only");
- std::puts("PASS actual body publication: matrices/forearm preserved; observation lock/sampling and camera reads gated");}
+ check(sampleCalls==2&&consumerCalls==2,"trace expiry stops diagnostics only");
+ std::puts("PASS actual body publication: world matrices preserved; observation lock/sampling and camera reads gated");}
 '''
 run('body',body)
 # Compile the actual one-second worker boundary, replacing only the contents of
@@ -104,13 +105,15 @@ worker_cpp=base+r'''
 #include <atomic>
 using u64=unsigned long long;using HRESULT=long;constexpr HRESULT S_OK=0;
 static struct{int xr=4,census=0;}g_cfg;
-static unsigned verbose=0,timing=0,foveation=0,gpuProbe=0,arrowProbe=0,health=0,particle=0;
+static unsigned verbose=0,timing=0,foveation=0,gpuProbe=0,arrowProbe=0,health=0,particle=0,faults=0;
+static HRESULT deviceReason=S_OK;
 static bool requestGpu=false,requestArrow=false;static int g_peCensus=0;static std::atomic<int>g_s2Lv{0};
 static void logf(const char*,...){}
 namespace fov{static void soloFileTick(){++foveation;}}
 namespace gpt{static void log10s(){if(requestGpu)++gpuProbe;}}
 namespace ascan{static void tick(){if(requestArrow)++arrowProbe;}}
-namespace pub{struct Device{HRESULT GetDeviceRemovedReason(){++health;return 0;}}device;static Device*dev=&device;}
+namespace pub{struct Device{HRESULT GetDeviceRemovedReason(){++health;return deviceReason;}}device;static Device*dev=&device;}
+namespace gpu_fault{static void pollStartup(bool){} static void capture(pub::Device*dev,HRESULT hr,const char*){check(dev==pub::dev&&hr==deviceReason,"device-health capture retains native device/reason");++faults;}}
 namespace r1{static std::atomic<u64>peItems[2][2],peBodies[2];static void peDetailLog(){++particle;}static void peAllLog(){++particle;}namespace s2{static void log10s(){++particle;}}}
 static void tick(u64 now){
 '''+worker+r'''
@@ -118,6 +121,8 @@ static void tick(u64 now){
 int main(){tick(1000);check(!verbose&&timing==2&&foveation==1&&health==1&&!gpuProbe&&!arrowProbe,"ordinary worker retains timing/foveation/health only");
  requestGpu=requestArrow=true;g_peCensus=1;tick(11000);check(!verbose&&gpuProbe==1&&arrowProbe==1&&particle==2,"explicit GPU/arrow/particle work independent of census");
  g_cfg.census=1;tick(12000);check(verbose==1&&timing==6&&foveation==3&&health==3,"census restores detail without removing regular controls");
+ check(!faults,"healthy device does not trigger fault capture");
+ deviceReason=-1;g_cfg.census=0;tick(13000);tick(14000);check(faults==1,"device fault captured once even with scenario diagnostics disabled");
  std::puts("PASS actual worker boundary: verbose work off; timing, foveation, device health and explicit probes retained");}
 '''
 run('worker',worker_cpp)

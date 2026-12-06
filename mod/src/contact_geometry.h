@@ -6,7 +6,7 @@
 namespace contact_geometry {
 using namespace contact_constraints;
 enum class Status { Miss,Hit,Invalid };
-struct Touch { float fraction=1;V point{},normal{}; };
+struct Touch { float fraction=1;V point{},normal{}; unsigned triangleIndex=~0u,sourcePlane=~0u; };
 inline V cross(V a,V b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};}
 inline double preciseDot(V a,V b){return double(a.x)*b.x+double(a.y)*b.y+double(a.z)*b.z;}
 inline V closestSegment(V p,V a,V b){
@@ -109,5 +109,15 @@ inline Status triangle(V from,V to,float radius,V a,V b,V c,Touch &out){
     const auto status=triangleLocal({},sub(to,from),radius,sub(a,from),sub(b,from),sub(c,from),out);
     if(status==Status::Hit)out.point=add(out.point,from);
     return status;
+}
+inline Status roundedPanel(V from,V to,float radius,V a,V b,V halfWidth,float skin,Touch &out){
+    if(dot(halfWidth,halfWidth)==0)return capsule(from,to,radius,a,b,skin,out);
+    const V p=sub(a,halfWidth),q=add(a,halfWidth),r=add(b,halfWidth),s=sub(b,halfWidth);
+    Touch first,second;
+    const auto one=triangle(from,to,radius+skin,p,q,r,first),two=triangle(from,to,radius+skin,p,r,s,second);
+    if(one==Status::Invalid||two==Status::Invalid)return Status::Invalid;
+    if(one!=Status::Hit && two!=Status::Hit)return Status::Miss;
+    out=(two!=Status::Hit||(one==Status::Hit&&first.fraction<=second.fraction))?first:second;
+    out.point=add(out.point,mul(out.normal,skin));return Status::Hit;
 }
 }

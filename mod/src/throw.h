@@ -375,11 +375,13 @@ static inline bool defLooksRight(const uint8_t *p, uint64_t nativeCE57D0) {
     return nat == nativeCE57D0 && id == KDEF_ID && h == KDEF_HASH && f0 == 0x12 && f1 == 0x14; }
 static inline int directPlan(bool defFound, uint64_t hero, float multi, int stock, int *n) {
     if (stock == 0) return -1;
-    if (!defFound || !hero) return 0;
-    const int k = (int)(multi + 0.5f); *n = k < 1 ? 1 : k > 5 ? 5 : k; return 1; }
+    if (!defFound || !hero || !std::isfinite(multi)) return 0;
+    *n = (int)(std::fmax(1.0f, std::fmin(5.0f, multi)) + 0.5f);
+    return 1; }
 static inline bool selfTestDirect() {
     bool ok = true; int n = 0; const uint64_t J = 0x1000;
     ok &= directPlan(true, J, 3, 4, &n) == 1 && n == 3;                       // found: three from the hand (Hidden Blade), no quick-fire
+    ok &= directPlan(true, J, NAN, 4, &n) == 0;
     n = 0; ok &= directPlan(true, J, 5, 4, &n) == 1 && n == 5;                // the charm equipped: five
     ok &= directPlan(true, J, 3, -1, &n) == 1;                                // the stock not read: still thrown (the game's count is the judge)
     ok &= directPlan(false, J, 3, 4, &n) == 0;                                // no definition: cannot throw it ourselves

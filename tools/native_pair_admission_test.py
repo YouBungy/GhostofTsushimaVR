@@ -1,4 +1,4 @@
-"""Run actual pair/independent allocators through optical host-reader interleaving."""
+"""Run actual native-pair allocators through host-reader interleaving, FG on/off."""
 from pathlib import Path
 import argparse
 import re
@@ -13,7 +13,6 @@ ap.add_argument('--source',type=Path,default=repo/'mod/src/gotvr.cpp')
 args=ap.parse_args()
 source=args.source.read_text()
 gate=re.search(r'const bool pairedReservation=[^;]+;',source).group()
-assert 'S->nativeFgPace' in gate
 cpp=r'''
 #include <cwchar>
 #include "native_pair_lease.h"
@@ -85,17 +84,17 @@ static void scenario(int guided,int optical,const char *name){
     for(auto &lease:S->imageLease)check(lease==0,"no extra writer lease survives completed pair");
 }
 int main(){
+    midPairInspection(0,0,"frame generation OFF");scenario(0,0,"frame generation OFF");
     midPairInspection(2,0,"guided2x");midPairInspection(0,2,"optical2x");midPairInspection(0,3,"optical3x");
     midPairInspection(0,4,"optical4x");midPairInspection(0,1,"optical active/unknown factor");
     scenario(2,0,"guided2x");scenario(0,2,"optical2x");scenario(0,3,"optical3x");
     scenario(0,4,"optical4x");scenario(0,1,"optical active/unknown factor");
-    S->nativeFgPace=0;S->opticalFgMultiplier=0;check(!reservation({}),"disabled FG keeps independent behavior");
-    for(int mode=0;mode<2;++mode){
-        S->nativeFgPace=mode?2:0;S->opticalFgMultiplier=mode?0:2;
+    for(int mode=0;mode<3;++mode){
+        S->nativeFgPace=mode==1?2:0;S->opticalFgMultiplier=mode==2?2:0;
         check(!reservation({true,true}),"flat image excluded");
         check(!reservation({false,false}),"AFW/AER non-native image excluded");
     }
-    std::puts("reservation integration: PASS (production predicate and allocators; optical/guided ownership, exclusions)");
+    std::puts("reservation integration: PASS (production predicate and allocators; FG off/optical/guided ownership, exclusions)");
 }
 '''
 name='native_pair_admission'

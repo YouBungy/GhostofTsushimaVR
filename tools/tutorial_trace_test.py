@@ -12,7 +12,7 @@ raw=block(v,'if(tutorial_trace::active()){auto &r=tutorial_trace::raw;')
 live=block(v,'if(tutorial_trace::active()){tutorial_trace::raw.live=')
 assert v.index(raw)>v.index('if (!gvRead(&S->inSeq') and v.index(raw)<v.index('static input_context::MenuRelease menuRelease;')
 launch=block(s,'static void hLaunch(u8 *act)')
-assert launch.index('tutorial_trace::Launch')>launch.index('stowSkip(') and launch.index('tutorial_trace::Launch')<launch.index('oLaunch(act);')
+assert launch.index('tutorial_trace::Launch')>launch.index('stowSkip(') and launch.index('tutorial_trace::Launch')<launch.rindex('oLaunch(act);')
 stop=block(s,'static void hStop(u8 *act)')
 stop=stop[stop.index('{')+1:stop.index('AcquireSRWLockExclusive(&g_activityLock)')]
 assert '#include "movement_stall_receipt.inc"' not in s and 'movementStallReceipt(now);' not in s
@@ -39,16 +39,21 @@ static u64 clockNow=1000;static u64 mockNow(){return clockNow;}
 static std::atomic<int>g_flatRender{0},g_activityMode{0},g_jinMode{1},g_cineCur{0};static std::atomic<u32>g_renderEpoch{7};static bool g_playFlat=false;
 static bool activity=false,ladder=false,cine=false;static bool activityBody(){return activity;}static bool ladderBody(){return ladder;}
 namespace scripted_activity{enum{Haiku=4};}namespace ladder_policy{static bool blockMovement(bool a,bool l){return a&&!l;}}
-namespace ui{static std::atomic<int>worldMode{2},pausedTick{0},loadingTick{0};static int reason=0;static int fpBlockReason(){return reason;}}
+namespace ui{static std::atomic<int> downTp{0},hwTp{0};static std::atomic<int>worldMode{2},pausedTick{0},loadingTick{0};static int reason=0;static int fpBlockReason(){return reason;}}
 static u32 nativeFrame=22;static u32 frameCtr(){return nativeFrame;}
 namespace fp{static u8*hero=(u8*)0x123400;static bool clearHeroOnRead=false;static unsigned heroReads=0;static u8*heroPtr(){++heroReads;auto*h=hero;if(clearHeroOnRead){hero=nullptr;clearHeroOnRead=false;}return h;}static std::atomic<u64>rigEpoch{9};static std::atomic<float>speedMs{0};}
 static bool readable(const void*p,size_t){return p!=nullptr;}static u64 flrId(u8*){return 42;}
 static void stopRecorder(u8*act){@STOP@}
 namespace cbt{namespace trainingNative{static u32 filterTap(u32 f,u64){return f;}}}
 namespace vrin{
-static std::atomic<u64>forceUntil{0},forceFrom{0};static std::atomic<u32>forceMask{0};
-static XINPUT_GAMEPAD last{},wanted{};static DWORD packet=0;struct XS{DWORD packet;XINPUT_GAMEPAD g;};
-static bool built=true,armMid=false,liveInput=true,rawAvailable=true;static bool cinematicInput(){return cine;}
+@BUTTONS@
+static std::atomic<u64>forceUntil{0},forceFrom{0},guardButtonUntil{0},guardButtonReadUntil{0};static std::atomic<u32>forceMask{0};
+@FORCED@
+static XINPUT_GAMEPAD last{},wanted{},promptObserved{};static DWORD packet=0;struct XS{DWORD packet;XINPUT_GAMEPAD g;};
+static void promptPhysicalPad(const XINPUT_GAMEPAD &g){promptObserved=g;}
+static std::atomic<unsigned> deliveredInput{0};
+static bool built=true,armMid=false,liveInput=true,rawAvailable=true;static bool manualThird(){return false;}
+static bool cinematicInput(){return cine;}
 static float rawAxes[4]={.5f,-.25f,.75f,.1f};
 static bool build(XINPUT_GAMEPAD&g,bool){g=wanted;if(armMid)tutorial_trace::arm(clockNow,1000);
  struct Hand{float stick[2];u32 buttons;};Hand hd[2]={{{rawAxes[0],rawAxes[1]},2},{{rawAxes[2],rawAxes[3]},4}};u32 act=liveInput?1:0;u64 smp=123;
@@ -73,6 +78,7 @@ int main(){using namespace tutorial_trace;using namespace vrin;
  for(float &x:nativeClock)x=1;float unchanged[0xf4/4];memcpy(unchanged,nativeClock,sizeof unchanged);
  XS state{};wanted.sThumbLX=12345;wanted.sThumbLY=-2345;wanted.wButtons=0x4000;
  auto expected=state;assert(padImpl(0,(u8*)&state,false));expected=state;
+ assert(!promptObserved.wButtons && wanted.wButtons); // synthetic output is never reported as a physical pad
  tutorialTraceTick(clockNow);assert(!pending&&!copies&&logs.empty()); // dormant has no clock read/log
  assert(arm(clockNow,40000));assert(until==clockNow+30000);assert(!arm(clockNow,1000));
  state={};assert(padImpl(0,(u8*)&state,false));assert(memcmp(&state.g,&expected.g,sizeof state.g)==0);
@@ -121,7 +127,7 @@ int main(){using namespace tutorial_trace;using namespace vrin;
  puts("PASS tutorial actual pad/worker/core: dormant,30s/cap/rate/drop/deadline,raw snapshot,epoch/context/passthrough,midcall arm,unchanged controls and clock; native launch after suppression");
 }
 '''
-for key,value in {'RAW':raw,'LIVE':live,'STOP':stop,'FLAT':block(s,'static bool padFlatCtx('),'OBSERVER':block(s,'static void tutorialTracePad('),'PAD':block(s,'static bool padImpl('),'COMMAND':block(s,'if (!strcmp(k,"tutorialtrace"))')}.items():cpp=cpp.replace('@'+key+'@',value)
+for key,value in {'BUTTONS':v[v.index('enum : u32 {'):v.index('struct Out {')],'FORCED':block(v,'static u32 forcedButtons(u64 now,u64 guardEnd)'),'RAW':raw,'LIVE':live,'STOP':stop,'FLAT':block(s,'static bool padFlatCtx('),'OBSERVER':block(s,'static void tutorialTracePad('),'PAD':block(s,'static bool padImpl('),'COMMAND':block(s,'if (!strcmp(k,"tutorialtrace"))')}.items():cpp=cpp.replace('@'+key+'@',value)
 out=root/'build/tutorial-trace-check';out.mkdir(parents=True,exist_ok=True);src=out/'actual.cpp';exe=out/'actual.exe';src.write_text(cpp)
 compiler=a.compiler/'clang++.exe' if a.compiler.is_dir() else a.compiler
 subprocess.run([str(compiler),'-std=c++17','-O2','-static','-I',str(root/'mod/src'),str(src),'-o',str(exe)],check=True)

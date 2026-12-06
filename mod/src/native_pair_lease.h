@@ -21,17 +21,32 @@ struct GvNativePairWrite {
         if(!s || eye<0 || eye>1 || !write.generation || write.index>=0)return -1;
         // Recycle oldest complete storage first. Slot numbers need not match the
         // display history when entering from the previous independent allocator.
-        uint32_t age[3]{};int order[3]={0,1,2};
-        for(int b=0;b<3;b++)for(int e=0;e<2;e++){
-            uint32_t f=0,epochRead=0;
-            if(!gvRead(&s->slot[e][b].seq,[&]{f=s->slot[e][b].frame;epochRead=s->slotEpoch[e][b];})){
-                age[b]=0;continue;
+        const uint64_t ack=s->nativeFgPace ? (uint64_t)InterlockedCompareExchange64(&s->nativeFgAccepted,0,0) : 0;
+        const uint32_t previous=uint32_t(ack);
+        const bool guided=previous && uint32_t(ack>>32)==ep && int32_t(fr-previous)>0;
+        uint32_t age[3]{},nextFrame=0;int order[3]={0,1,2},nextSlot=-1;
+        for(int b=0;b<3;b++){
+            uint32_t native[2]{};
+            for(int e=0;e<2;e++){
+                auto &slot=s->slot[e][b];
+                uint32_t f=0,epochRead=0,generationRead=0,flags=0;uint64_t fence=0;
+                if(!gvRead(&slot.seq,[&]{f=slot.frame;epochRead=s->slotEpoch[e][b];
+                    if(guided){generationRead=slot.gen;flags=slot.flags;fence=slot.fence;}}))continue;
+                if(epochRead!=ep)continue;
+                if(int32_t(f-age[b])>0)age[b]=f;
+                if(guided && generationRead==write.generation && fence &&
+                   (flags&GV_SLOT_NATIVE) && !(flags&(GV_SLOT_FLAT|GV_SLOT_THEATER)))native[e]=f;
             }
-            if(epochRead==ep && int32_t(f-age[b])>0)age[b]=f;
+            if(native[0] && native[0]==native[1] && int32_t(native[0]-previous)>0 &&
+               (nextSlot<0 || int32_t(native[0]-nextFrame)<0)){nextSlot=b;nextFrame=native[0];}
         }
-        for(int i=0;i<3;i++)for(int j=i+1;j<3;j++)if(int32_t(age[order[j]]-age[order[i]])<0){
-            const int tmp=order[i];order[i]=order[j];order[j]=tmp;
-        }
+        // The host is about to borrow its oldest complete guided continuation.
+        // Prefer recycling stale or newer storage. If it is the only writable
+        // pair, keep the normal nonblocking producer and its real gap/reset.
+        for(int i=0;i<3;i++)for(int j=i+1;j<3;j++)
+            if(order[i]==nextSlot || (order[j]!=nextSlot && int32_t(age[order[j]]-age[order[i]])<0)){
+                const int tmp=order[i];order[i]=order[j];order[j]=tmp;
+            }
         for(int b:order){
             GvLeaseAtomic a{&s->imageLease[eye*3+b]},other{&s->imageLease[(1-eye)*3+b]};
             if(!image_lease::claim(a,write.generation,image_lease::Writer))continue;

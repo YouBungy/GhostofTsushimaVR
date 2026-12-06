@@ -1,92 +1,91 @@
-<p align="center">
-  <img src="ui-kit/launcher/assets/launcher-icon-128.png" width="96" alt="GoTVR">
-</p>
-
 # Ghost of Tsushima VR
 
-Step into Jin's world. Draw your katana, parry with your hands, pull back a bowstring, and explore Tsushima in first person.
+[**Download GoTVR**](https://github.com/YouBungy/GhostofTsushimaVR/releases/latest) · [Discord](https://discord.gg/QJdPESdTY) · [Report a bug](https://github.com/YouBungy/GhostofTsushimaVR/issues) · [Build from source](docs/BUILDING.md)
 
-**GoTVR** is an unofficial PC VR mod for **Ghost of Tsushima DIRECTOR'S CUT**.
+GoTVR is an unofficial PC VR mod for **Ghost of Tsushima DIRECTOR'S CUT**. The goal is a **true-to-form VR port**, in the spirit of the official *Resident Evil* VR editions. Draw your katana from your hip, catch an incoming strike on your blade, or reach over your shoulder for an arrow.
 
-[Build & install](docs/BUILDING.md) · [Settings](mod/gotvr.ini) · [Report an issue](../../issues) · [Development notes](docs/ARCHITECTURE_AND_RULES.md)
+> [!IMPORTANT]
+> **Run the unmodded game once before installing GoTVR. Read the launcher's warnings before playing.** This is an alpha for single-player use only. Keep it out of Legends.
 
 ## What you can do
 
-- **Fight with your hands:** physically draw, swing, block, parry, and sheathe the katana.
-- **Use your gear:** aim and draw the bow, use the blowgun, and grab and throw ghost weapons.
-- **Explore in first person:** head tracking, room-scale movement, and a visible body with controller-driven arms.
-- **Choose your rendering mode:** native same-frame stereo, alternate-eye rendering, or experimental AFW.
+- **Fight as a samurai or a ghost.** Motion controls cover sword combat, standoffs, Mythic techniques and Ghost weapons. Lift the sheath from your hip, draw your katana and flick blood off the blade.
+- **Shoot a bow in VR.** Reach for an arrow, nock it, draw the string and release.
+- **Explore Tsushima and Iki Island.** Movement and traversal have been reworked for VR across the full story and DLC.
+- **See your whole body.** Full-body VRIK follows your headset and controllers. Hands and swords collide with scenery, and a fast swing can break objects such as doors and pots.
+- **Switch perspectives.** Play in first person with motion controls or in third person with gamepad-style controls.
+- **Tune the experience.** The launcher includes graphics, performance, controls, comfort and gameplay settings.
 
-> **Early alpha.** Expect bugs. AFW quality work is currently paused; native stereo is the default. OFXR can still show intermittent stalls and needs further headset validation.
+Some missions still have VR-specific issues. The opening training fight against Lord Shimura uses a different combat backend and can feel less responsive than regular combat.
 
-## What you need
+## Install
 
-- Ghost of Tsushima DIRECTOR'S CUT on Steam for Windows.
-- A PC VR headset, motion controllers, and an OpenXR runtime such as SteamVR or VDXR.
-- A PC capable of running the game in VR. Standalone headset play is not supported.
+You need the Steam version on Windows, a PC VR headset, motion controllers and an OpenXR runtime such as SteamVR or VDXR.
 
-Tested with Quest 3 through Virtual Desktop. **Single-player only; do not use the mod in Legends.** Game updates may require a compatible mod update.
+1. Launch the game normally, reach the main menu, then quit.
+2. Choose **one** download from the [latest release](https://github.com/YouBungy/GhostofTsushimaVR/releases/latest).
 
-## Getting started
+   | Download | What to do |
+   | --- | --- |
+   | [**Launcher only**](https://github.com/YouBungy/GhostofTsushimaVR/releases/latest/download/GoTVRLauncher.exe) | Run `GoTVRLauncher.exe`, select your game folder and install. The launcher includes the mod. |
+   | [**Launcher + manual install**](https://github.com/YouBungy/GhostofTsushimaVR/releases/latest/download/GoTVR-Manual.zip) | Extract the ZIP contents beside `GhostOfTsushima.exe`, then open `GoTVRLauncher.exe`. Keep your existing `GoTVR/gotvr.ini` when updating. |
 
-Download **GoTVRLauncher.exe** from [Releases](https://github.com/YouBungy/GhostofTsushimaVR/releases), open it, select the game folder, and install. It includes the mod and keeps existing settings when updating. Optional companions can be downloaded through the launcher.
+3. Connect your headset, start your OpenXR runtime, read **First steps** in the launcher and start in **Native Stereo**.
+4. At the main menu, hold the button shown in your headset for one second (**Y** on Quest) to enter the VR tutorial.
 
-If Microsoft WebView2 is missing, the launcher downloads and installs it automatically on first start. That first-time setup needs internet access.
-
-For a manual installation, use a complete release package or follow the [build instructions](docs/BUILDING.md):
-
-1. Close the game and back up any existing mod files and settings.
-2. Copy the built `xinput1_4.dll` beside `GhostOfTsushima.exe`.
-3. Create a `GoTVR` folder there and add `GoTVRHost.exe` and the x64 `openxr_loader.dll`. Copy the bundled fonts from `mod/install/GoTVR/fonts` into `GoTVR/fonts`.
-4. For a new installation, copy `mod/gotvr.ini` into `GoTVR`. **Keep your existing INI when updating.**
-5. Start your OpenXR runtime, then launch the game through Steam.
-
-The included INI selects **native same-frame stereo**. Gameplay and hand calibration follow the approved alpha profile. DLSS, OFXR frame generation and CheekyDLSS are opt-in through the launcher. Keep your existing INI when updating.
+The launcher can install WebView2 if needed. Internet access is required for that setup, updates and optional downloads. To remove GoTVR, open **Updates → Uninstall mod & launcher**.
 
 ## Graphics settings
 
-Use these settings in the game to avoid known VR rendering problems.
+Start with the shipped settings. **Make changes in the GoTVR launcher with the game closed.** If the headset goes black after a change, restart the game.
 
-| Setting | Use | Why |
+| Setting | Recommended | Why |
 | --- | --- | --- |
-| Display mode | **Windowed** | Required for the mod's headset render size. |
-| Motion blur | **Off** | Can smear alternating-eye images during movement. |
-| Ambient occlusion / SSAO | **Off** | Can make arms and hands appear transparent. |
-| Screen-space shadows | **On** | Disabling them can bring back the transparent-arm artifact. |
-| Screen-space reflections | **Off recommended** | Can reflect hands incorrectly onto surfaces. |
-| Upscaling | **DLSS or TAA** | The alpha starts with TAA. Choose DLSS Quality in the launcher if desired. FSR and XeSS are untested. |
-| Graphics preset | **Custom** | Start from High or Medium, then apply the settings above. Low can re-enable unwanted settings. |
+| Rendering mode | **Native Stereo** | Best-tested image quality. Try alternate-eye rendering (AER) for performance. Avoid AFW for now due to noise and poor performance. |
+| Display mode | **Windowed** | Lets the launcher set the headset render size. |
+| Dynamic resolution | **Off** | Changing render size during play can break DLSS in VR. |
+| VSync | **Off** | The headset controls frame timing. |
+| Motion blur | **Off** | Reduces smearing when turning your head. |
+| Ambient occlusion / SSAO | **Off** | Helps prevent see-through hands and arms. |
+| Screen-space shadows | **On** | Turning this off can bring back transparent arms. |
+| Screen-space reflections | **Off** | Avoids incorrect reflections of your hands. |
+| Depth of field | **Your choice** | Some cutscenes still apply it incorrectly. |
+| Upscaling | **TAA, DLSS or FSR** | Choose in the launcher. DLSS requires an NVIDIA RTX card. |
+| Graphics preset | **Custom** | Switching presets can override the settings above. |
 
-Avoid changing graphics settings during VR gameplay. If a change leaves the headset black or frozen, restart the game.
+Optional frame generation through OFXR Bridge works with Native Stereo. You can install OFXR Bridge and Cheeky Foveated DLSS from the launcher's **Updates** page.
 
+## Controls
 
-## Basic controls
+The launcher's **Controls** page shows your controller layout. These examples use Quest buttons.
 
-Quest-style button names; bindings can be changed in `GoTVR/gotvr.ini`.
-
-| Action | Control |
+| Action | Input |
 | --- | --- |
 | Move / sprint | Left stick / click left stick |
 | Turn / crouch | Right stick / click right stick |
 | Jump / dodge | A / B |
-| Draw katana | Grip the hilt at your left hip and pull |
-| Bow | Left grip over left shoulder; take an arrow with right grip over right shoulder, nock, draw, and release |
-| Kunai / ghost weapons | Grip at right hip / behind lower back |
+| Interact | Right trigger |
 | Heal / item wheel | Tap X / hold X |
-| Pause | Left controller menu button |
+| Start a standoff | Press left trigger with an empty hand when the prompt appears |
+| Switch perspective | Hold both controllers beside your headset and squeeze both triggers for three seconds |
 | Recenter | F11 |
-| Adjust hand position | F1 / F2 / F3: back / up / toward thumb, 1 cm |
-| Adjust hand rotation | F4 / F5 / F6: pitch / yaw / roll, 5 degrees |
+| Adjust hand position / rotation | F1–F3 / F4–F6. Hold Shift to reverse a step. Changes save automatically. |
 
-Hold Shift to reverse a calibration step. Changes save to your INI; these keys work with research diagnostics off.
+## Report a bug
 
-Useful startup, error, performance and combat logs remain enabled for alpha reports.
-Expensive scenario captures, memory scans and debug cheats are opt-in.
+Before starting another session, open **Report a problem → Create report ZIP** in the launcher. Review the ZIP for personal information, then [open a GitHub issue](https://github.com/YouBungy/GhostofTsushimaVR/issues) with the logs, your headset and runtime, what happened, steps to reproduce it and a video if possible. If you found a fix, please share it so it can be included in the mod.
 
-## Development & support
+## Discord
 
-See [building](docs/BUILDING.md), [architecture and known issues](docs/ARCHITECTURE_AND_RULES.md), and the [launcher](launcher/README.md). When reporting a bug, include your mod build, headset/runtime, rendering mode, and steps to reproduce it. Remove personal paths and account information from anything you share.
+For more information, setup help, a place to talk with other samurai or a way to send issues directly, [**join the GoTVR Discord**](https://discord.gg/QJdPESdTY).
 
----
+## Credits
 
-An independent fan project, not affiliated with Sony Interactive Entertainment, Sucker Punch Productions, or Nixxes Software. Requires your own copy of the game. Third-party license notices are in [mod/licenses](mod/licenses) and alongside the included dependencies.
+- **Sucker Punch Productions** for Ghost of Tsushima and **Nixxes Software** for the PC port.
+- **bldbrne-vr**, **FRIK**, **BetterVR** and the **VR Modding Playbook** for full-body tracking and VR implementation references.
+- **dariulone** for Cyberpunk VR contact code and **endynamoo** for collision code. Their original copyright and license notices are included.
+- **[OFXR Bridge](https://github.com/tig3rmast3r/OFXR-Bridge)** and **[Cheeky Foveated DLSS](https://github.com/ClarkCheekyKent/CheekyFoveatedDLSS)** for optional rendering integrations.
+- **Kenney** for Impact Sounds, **WebXR Input Profiles** for controller assets and **Shippori Mincho** for typography.
+- Everyone testing across headsets, sharing recordings and tracking down bugs.
+
+GoTVR is an independent fan project unaffiliated with Sony Interactive Entertainment, Sucker Punch Productions or Nixxes Software. You need your own copy of the game. See the [third-party notices](mod/licenses) and [source licenses](mod/src/third_party) for attribution and license terms.

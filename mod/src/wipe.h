@@ -19,6 +19,53 @@ struct In {
 struct Out { bool onRail = false, entered = false, done = false, slipped = false, letGo = false, refuse = false; float p = 0, wiped = 0; float railShift[3] = {0, 0, 0}; float scrape = 0; const char *ev = nullptr; };
 static inline float dot3(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 static inline float len3(const float *a) { return sqrtf(dot3(a, a)); }
+// Relative coordinates avoid importing a previous frame's locomotion into a stroke.
+// Distance between the two finite segments before any gesture filters.
+// Also records contacts whose nearest point is a tip or an elbow.
+static inline float segmentGap(const In &in,float foreCm) {
+    float d[3],r[3];
+    for(int k=0;k<3;++k){d[k]=in.tip[k]-in.guard[k];r[k]=in.guard[k]-in.crook[k];}
+    const float l=len3(d);
+    if(!(l>6 && foreCm>1 && std::isfinite(l) && std::isfinite(foreCm)))return -1;
+    for(float& x:d)x/=l;
+    const float c=dot3(d,in.foreDir),a=dot3(r,d),b=dot3(r,in.foreDir);
+    auto clamp=[](float v,float hi){return std::fmax(0.f,std::fmin(hi,v));};
+    const float hi=foreCm*.5f;
+    float fore=1-c*c>1e-6f?clamp((b-c*a)/(1-c*c),hi):0;
+    const float s=clamp(c*fore-a,l);
+    fore=clamp(b+c*s,hi);
+    for(int k=0;k<3;k++)r[k]+=s*d[k]-fore*in.foreDir[k];
+    return len3(r);
+}
+// Native stereo can label the partner eye N+1 and then return to N.
+// Use the game simulation and tracking clocks, never a virtual eye index.
+inline bool currentArm(uint64_t measured,uint64_t now,int64_t source,uint64_t input) {
+    if(!measured || now<measured || now-measured>1 || source<0)return false;
+    if(!source)return now==measured;
+    return uint64_t(source)<=input && input-uint64_t(source)<=100000000ull;
+}
+struct Approach {
+    In pose{};
+    float foreCm=0;
+    void set(const float* shoulder,const float* elbow,const float* wrist,
+             const float* guard,const float* tip,float unit){
+        *this={}; if(!(unit>0))return;
+        float upper[3],axis[3];
+        for(int k=0;k<3;++k){
+            upper[k]=(elbow[k]-shoulder[k])/unit;
+            pose.foreDir[k]=(wrist[k]-elbow[k])/unit;
+            pose.guard[k]=(guard[k]-elbow[k])/unit;
+            pose.tip[k]=(tip[k]-elbow[k])/unit;
+            axis[k]=pose.tip[k]-pose.guard[k];
+        }
+        const float u=len3(upper),f=len3(pose.foreDir),length=len3(axis);
+        if(!(f>5 && f<70 && u>5 && u<70 && length>15 && length<160))return;
+        for(auto &v:pose.foreDir)v/=f;
+        pose.armPose=pose.foreDir[2]>-.707107f && dot3(pose.foreDir,upper)/u<.906308f &&
+                     (wrist[2]-shoulder[2])/unit>-55.f;
+        pose.rightGrip=true;foreCm=f;
+    }
+};
 struct Sys {
     int st = 0;   // 0 free, 1 on the rail, 2 used (wait until the tip is well clear of the crook before another entry)
     float p = 0, pMax = 0; unsigned long long gateFail = 0, lastT = 0; float prevGap = 0, prevLat[3] = {}, prevAxis[3] = {}; bool prevShort = false;   // last tick: the tip short of the crook, near the axis (it can slide in)
@@ -58,6 +105,115 @@ struct Sys {
         p = np; if (p > pMax) pMax = p; o.p = p; o.wiped = pMax / L; o.onRail = true;
         for (int k = 0; k < 3; k++) o.railShift[k] = lat[k];   // move the blade by this (position only) so C is on its axis
         if (p >= L - 0.5f) { st = 2; o.done = true; o.onRail = false; o.wiped = 1.0f; o.ev = "fully through - wiped"; } }
+};
+// Side-on cleaning uses the actual shaft crossing the proximal forearm. This
+// recognizer never moves the wrist or takes ownership of the tip-first rail.
+struct Rub {
+    uint64_t last=0, movingSince=0, lastBent=0;
+    uint32_t candidates=0, rejects=0;
+    bool contact=false, used=false;
+    float startS=0, startRelative[3]{}, startAxis[3]{}, lastRelative[3]{};
+    float travelCm=0, gapCm=0;
+    const char* reason="no sample";
+
+    bool leave(const char* why) {
+        if(contact && !used) ++rejects;
+        contact=used=false;
+        movingSince=lastBent=0;
+        reason=why;
+        return false;
+    }
+    bool step(const In& in,const Cfg& cfg,float forearmLengthCm) {
+        gapCm=-1.f;
+        if(!in.rightGrip || !(forearmLengthCm>1.f) || !std::isfinite(forearmLengthCm)) {
+            last=0;
+            return leave("arm pose");
+        }
+        if(in.t && in.t==last) return false;
+        const uint64_t dt=in.t>last ? in.t-last : 0;
+        if(!last || !dt || dt>100) leave("tracking gap");
+        last=in.t;
+        // A momentary elbow-pole change cannot start or finish a rub. Keep
+        // observing the contact through it, just as the tip-first path does.
+        if(in.armPose)lastBent=in.t;
+        else if(!contact || !lastBent || in.t-lastBent>uint64_t(cfg.gateMs))return leave("arm pose");
+        float ax[3], relative[3];
+        for(int i=0;i<3;++i) {
+            ax[i]=in.tip[i]-in.guard[i];
+            relative[i]=in.guard[i]-in.crook[i];
+            if(!std::isfinite(relative[i]) || !std::isfinite(in.foreDir[i])) return leave("invalid geometry");
+        }
+        const float len=len3(ax);
+        if(!(len>6 && std::isfinite(len))) return leave("invalid geometry");
+        for(float& v:ax)v/=len;
+        const float cross=dot3(ax,in.foreDir);
+        if(std::fabs(cross)>=std::cos(cfg.crossDeg*.017453293f) || std::fabs(cross)>=.99f)
+            return leave("blade parallel");
+        // Nearest point on the inner half of the forearm to the line of steel.
+        const float alongAxis=dot3(relative,ax);
+        const float alongFore=(dot3(relative,in.foreDir)-cross*alongAxis)/(1.f-cross*cross);
+        const float fore=std::fmax(0.f,std::fmin(forearmLengthCm*.5f,alongFore));
+        float s=fore*cross-alongAxis;
+        float offset[3];
+        for(int i=0;i<3;++i)offset[i]=fore*in.foreDir[i]-relative[i]-s*ax[i];
+        gapCm=len3(offset);
+        // Respect the same configured contact window as a tip-first wipe.
+        // A broader window must not let a touch near the wrist masquerade
+        // as the proximal forearm. The clamped closest point alone cannot
+        // distinguish this from a touch on the end of the allowed region.
+        const float nearCm=cfg.enterCm,offCm=std::fmax(nearCm,cfg.leaveCm);
+        // With an oblique approach the unbounded lines can intersect down
+        // at the wrist even when the blade touches the inner elbow. Test
+        // the crook itself before rejecting that extrapolated intersection.
+        if(alongFore>forearmLengthCm*(contact?.75f:.64f)){
+            const float crook=std::fmin(4.f,forearmLengthCm*.25f);
+            s=crook*cross-alongAxis;
+            for(int i=0;i<3;++i)offset[i]=crook*in.foreDir[i]-relative[i]-s*ax[i];
+            gapCm=len3(offset);
+            if(gapCm>nearCm){gapCm=-1.f;return leave("wrist only");}
+        }
+        if(s<0 || s>len){
+            gapCm=-1.f;return leave("off blade or forearm");
+        }
+        if(gapCm>(contact?offCm:nearCm))return leave("off blade or forearm");
+        if(used) return false;
+        if(!contact) {
+            contact=true; ++candidates; travelCm=0; movingSince=0; startS=s;
+            for(int i=0;i<3;++i){startAxis[i]=ax[i];startRelative[i]=lastRelative[i]=relative[i];}
+            reason="touch";
+            return false;
+        }
+        float delta[3],stepDelta[3];
+        for(int i=0;i<3;++i) {
+            delta[i]=relative[i]-startRelative[i];
+            stepDelta[i]=relative[i]-lastRelative[i];
+            lastRelative[i]=relative[i];
+        }
+        if(dot3(ax,startAxis)<.89f || len3(stepDelta)>float(dt)*.32f+1.f) {
+            // A fast placement or a rotation into position is not a wipe.
+            // Require a new stroke from rest here, without forcing the player
+            // to withdraw the blade past the release radius first.
+            return leave("turned or struck across arm");
+        }
+        const float signedStroke=dot3(delta,startAxis);
+        // Both the material point crossing the arm and the actual grip travel
+        // must agree. Rotating in place and locomotion shared by both cannot count.
+        travelCm=(s-startS)*signedStroke<=0 ? std::fmin(std::fabs(s-startS),std::fabs(signedStroke)) : 0.f;
+        if(travelCm>2.f && !movingSince) movingSince=in.t-dt;
+        if(movingSince && in.t-movingSince>1500) {
+            contact=false; ++rejects; reason="no continuous stroke"; return false;
+        }
+        // Short, deliberate rubs can end after only 7 cm. For those require
+        // a stable axis and a current touch, not merely the release envelope.
+        const float needed=std::fmin(11.f,std::fmax(8.f,len*.15f));
+        const bool compact=travelCm>=6.5f && gapCm<=nearCm && dot3(ax,startAxis)>.975f;
+        if(in.armPose && (travelCm>=needed || compact) && movingSince && in.t-movingSince>=65 &&
+           std::fabs(signedStroke)>=len3(delta)*.75f) {
+            used=true; reason="clean"; return true;
+        }
+        reason="awaiting axial rub";
+        return false;
+    }
 };
 // tests (gotvr.cpp stWipe): a blade along +x from the guard at the origin, 72 cm; the forearm along z
 struct Rig { Sys s; Cfg c; In in; Out o; Rig() { in.foreDir[0] = 0; in.foreDir[1] = 0; in.foreDir[2] = 1; in.armPose = true; in.rightGrip = true; in.bloody = true; }
@@ -161,32 +317,132 @@ static inline bool selfTest() {
 } // namespace bowg
 
 namespace clean_flick {
-// Deliberate wrist flick: start still, rotate the blade quickly with little
-// hand translation, then settle. Never armed in combat or without the sword.
+// A quick, compact wrist rotation that reverses or comes to rest. The
+// gameplay caller decides when an attack, defense or held item owns the hand.
 struct State {
-    uint64_t sample=~uint64_t(0),last=0,still=0,start=0,settle=0,cooldown=0;
-    float q[4]{},pos[3]{},origin[3]{},angle=0;int phase=0;
+    uint64_t sample=~uint64_t(0),last=0,start=0,settle=0,firedAt=0,restSince=0,translationUntil=0;
+    uint32_t candidates=0,rejects=0;
+    float q[4]{},pos[3]{},origin[3]{},startQ[4]{},peakAngle=0,travelCm=0,pathCm=0,largestStep=0;
+    int phase=0,outwardSamples=0;
+    uint64_t leadAt=0;
+    float leadQ[4]{},leadPos[3]{},leadAngle=0,leadTravel=0;
+    const char* reason="no sample";
+    void cancel(const char* why) {
+        if(phase)++rejects;
+        phase=0;start=settle=0;reason=why;
+    }
+    void trackingLost() {
+        cancel("tracking gap");last=leadAt=restSince=translationUntil=0;
+        sample=~uint64_t(0);
+    }
     bool step(uint64_t seq,uint64_t now,const float rotation[4],const float hand[3],bool allowed) {
-        if(seq==sample)return false;sample=seq;
+        if(!allowed){trackingLost();reason="gameplay owns hand";return false;}
+        if(sample!=~uint64_t(0) && (seq<=sample || now<=last))return false;
+        sample=seq;
         const uint64_t dt=last&&now>last?now-last:0;last=now;
-        float dot=0,dist=0;for(int k=0;k<4;k++)dot+=q[k]*rotation[k];
+        float dot=0,dist=0,norm=0;for(int k=0;k<4;k++)norm+=rotation[k]*rotation[k];
+        if(!std::isfinite(norm)||norm<.25f||norm>4.f){trackingLost();reason="invalid pose";return false;}
+        float previousQ[4];for(int k=0;k<4;k++)previousQ[k]=q[k];
+        float previousPos[3];for(int k=0;k<3;k++)previousPos[k]=pos[k];
+        const float inv=1.f/sqrtf(norm);
+        for(int k=0;k<4;k++)dot+=q[k]*rotation[k]*inv;
         for(int k=0;k<3;k++){float d=hand[k]-pos[k];dist+=d*d;}
+        if(!std::isfinite(dist)){trackingLost();reason="invalid pose";return false;}
         const float a=2*acosf(fminf(1.f,fabsf(dot)));
-        for(int k=0;k<4;k++)q[k]=rotation[k];for(int k=0;k<3;k++)pos[k]=hand[k];
-        if(!allowed || !dt || dt>100 || now<cooldown || !std::isfinite(a) || !std::isfinite(dist)) {
-            phase=0;still=start=settle=0;angle=0;return false;
+        for(int k=0;k<4;k++)q[k]=rotation[k]*inv;for(int k=0;k<3;k++)pos[k]=hand[k];
+        if(!dt || dt>100){
+            // Reacquiring a rig or reference space can start a new sample
+            // clock. Its cooldown cannot be timed against the old clock.
+            if(!dt && firedAt>now)firedAt=0;
+            cancel("tracking gap");return false;
         }
         const float omega=a*1000.f/dt,speed=sqrtf(dist)*1000.f/dt;
-        const bool quiet=omega<.8f && speed<.15f;
-        if(phase==0){if(quiet){if(!still)still=now;}else still=0;
-            if(still && now-still>=300){phase=1;for(int k=0;k<3;k++)origin[k]=hand[k];}return false;}
+        if(firedAt){
+            // Rearm a separate flick after the tracked wrist actually settles.
+            // Continue suppressing the bounce and return of the same snap.
+            if(omega<=1.8f && speed<=.35f){if(!restSince)restSince=now-dt;}
+            else restSince=0;
+            if(now>=firedAt && (now-firedAt>=2000 ||
+               (now-firedAt>=280 && restSince && now-restSince>=100)))firedAt=restSince=0;
+            else{reason="cooldown";return false;}
+        }
+        // A slash may end in a wrist rotation. Don't open a new cleaning
+        // candidate during the immediate follow-through of a translated cut.
+        // An elbow pivot moves the tracked grip in an arc. Distinguish this from
+        // a cut carrying the whole arm away, using grip travel per radian.
+        if((speed>1.6f && speed>.65f+.14f*omega) || omega>35.f)translationUntil=now+100;
+        if(now<translationUntil){cancel("translated stroke or discontinuity");return false;}
+        if(!phase) {
+            if(omega<=4.f){
+                // A frame can straddle the onset. Retain at most that one
+                // interval, then confirm its direction against the fast step.
+                leadAt=omega>1.8f?now-dt:0;
+                if(leadAt){
+                    for(int k=0;k<4;++k)leadQ[k]=previousQ[k];
+                    for(int k=0;k<3;++k)leadPos[k]=previousPos[k];
+                    leadAngle=a;leadTravel=100.f*sqrtf(dist);
+                }
+                reason="waiting for wrist rotation";return false;
+            }
+            ++candidates;phase=1;start=now-dt;settle=0;peakAngle=travelCm=pathCm=largestStep=0;outwardSamples=0;
+            for(int k=0;k<4;k++)startQ[k]=previousQ[k];
+            for(int k=0;k<3;k++)origin[k]=previousPos[k];
+            if(leadAt && now>=leadAt && now-leadAt<=85){
+                float d=0;for(int k=0;k<4;k++)d+=q[k]*leadQ[k];
+                const float joined=2*acosf(fminf(1.f,fabsf(d)));
+                if(joined>a+.65f*leadAngle){
+                    for(int k=0;k<4;k++)startQ[k]=leadQ[k];
+                    for(int k=0;k<3;k++)origin[k]=leadPos[k];
+                    start=leadAt;peakAngle=largestStep=leadAngle;pathCm=leadTravel;outwardSamples=1;
+                }
+            }
+            leadAt=0;
+        }
         float reach=0;for(int k=0;k<3;k++){float d=hand[k]-origin[k];reach+=d*d;}
-        if(reach>.18f*.18f){phase=0;still=0;return false;}
-        if(phase==1){if(omega>4.f){phase=2;start=now;angle=a;settle=0;}else if(!quiet){if(!start)start=now;if(now-start>150){phase=0;still=0;start=0;}}else start=0;return false;}
-        angle+=a;
-        if(now-start>450){phase=0;still=0;return false;}
-        if(quiet && angle>=.65f){if(!settle)settle=now;if(now-settle>=100){phase=0;still=0;cooldown=now+2000;return true;}}
-        else settle=0;
+        travelCm=fmaxf(travelCm,100.f*sqrtf(reach));
+        pathCm+=100.f*sqrtf(dist);
+        
+        if(now-start>450){cancel("timed out");return false;}
+        float fromStart=0;for(int k=0;k<4;k++)fromStart+=q[k]*startQ[k];
+        const float excursion=2*acosf(fminf(1.f,fabsf(fromStart)));
+        largestStep=fmaxf(largestStep,a);
+        if(omega>2.f && excursion>peakAngle+.018f)++outwardSamples;
+        peakAngle=fmaxf(peakAngle,excursion);
+        if(travelCm>fminf(21.f,4.f+14.f*peakAngle) || pathCm>28.f){
+            translationUntil=now+100;cancel("wrist travelled too far");return false;
+        }
+        // A small wrist-only snap must have two measured outward increments,
+        // then a distinct brake or return. One jumped tracking sample and
+        // normal low-angle jitter do not supply that sequence.
+        const bool shortSnap=peakAngle>=.28f && outwardSamples>=2 && largestStep<=.82f*peakAngle &&
+            now-start>=35 && now-start<=200 && pathCm<=2.5f+12.f*peakAngle &&
+            (omega<=1.8f || (omega>2.f && peakAngle-excursion>=.10f));
+        // A settled undersized movement can be preparation for a separate
+        // flick in the opposite direction. End it here so the next arc is
+        // measured from the pose where the player actually started it.
+        const bool measuredArc=outwardSamples>=2 && largestStep<=.90f*peakAngle;
+        if(!shortSnap && (peakAngle<.45f || !measuredArc)){
+            if(omega<=1.8f && speed<=.35f)cancel("short wrist arc");
+            else reason="short wrist arc";
+            return false;
+        }
+        if(omega<1.2f && speed<.35f){
+            if(!settle)settle=now;
+        }else settle=0;
+        // A pronounced compact snap can flow into the next pose. A smaller
+        // motion still needs a reversal or a short rest to distinguish it.
+        const bool compactSnap=peakAngle>=.95f && now-start>=28 && now-start<=175 &&
+                               pathCm<=3.f+12.f*peakAngle;
+        // A wrist snap can end with a controlled deceleration while the hand
+        // continues drifting. Use its angular motion, with a compact grip
+        // path, instead of requiring the whole controller to stop for 65 ms.
+        const bool brakedSnap=peakAngle>=.55f &&
+            now-start>=40 && now-start<=240 && omega<=1.8f &&
+            pathCm<=3.f+10.f*peakAngle;
+        if(shortSnap || compactSnap || brakedSnap || (omega>2.f && peakAngle-excursion>=.12f) || (settle && now-settle>=65)){
+            phase=0;start=settle=restSince=0;firedAt=now;reason="clean";return true;
+        }
+        reason="waiting for reverse or settle";
         return false;
     }
 };

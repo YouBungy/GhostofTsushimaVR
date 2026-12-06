@@ -17,6 +17,10 @@ def function(needle):
         depth+=(s[j]=='{')-(s[j]=='}');j+=1
     return s[begin:j]
 
+input_source=(ROOT/'mod/src/vrinput.h').read_text()
+first=input_source.index('static u32 forcedButtons(u64 now,u64 guardEnd)')
+last=input_source.index('static void forcePress(',first)
+forced_fns=input_source[first:last]
 filter_fn=function('static u32 filterTap(u32 force,u64 now)')
 pad_fn=function('static bool padImpl(DWORD, u8 *st, bool realOk)')
 flat_fn=function('static bool padFlatCtx(bool flatRender, int blockReason)')
@@ -31,6 +35,7 @@ struct RawInput {bool valid=false,live=false;unsigned active=0,buttons[2]{};unsi
 static thread_local RawInput raw;static std::atomic<unsigned>serial{0};static bool active(){return false;}
 }
 template<class...T>static void tutorialTracePad(T&&...){}
+template<class...T>static void promptPhysicalPad(T&&...){}
 
 #include <cstdio>
 #include <cstdlib>
@@ -43,19 +48,26 @@ static std::atomic<int> g_flatRender{0},g_activityMode{0};
 static bool scripted=false,cinematic=false;static bool activityBody(){return scripted;}static bool ladderBody(){return false;}
 namespace scripted_activity {enum{Haiku=4};}
 namespace ladder_policy {static bool blockMovement(bool activity,bool){return activity;}}
-namespace ui {static int reason=0;static int fpBlockReason(){return reason;}}
+namespace ui {static std::atomic<int> downTp{0},hwTp{0};static int reason=0;static int fpBlockReason(){return reason;}}
 namespace vrin {
 constexpr u32 XB_X=0x4000,XB_Y=0x8000,XB_LB=0x100;
 static std::atomic<u32>forceMask{XB_Y};static std::atomic<u64>forceFrom{1000},forceUntil{1090},nForced{7};
+static std::atomic<u64>guardButtonUntil{0},guardButtonReadUntil{0};
+ACTUAL_FORCED
 static bool trainingCinematic(){return cinematic;}
+static bool manualThird(){return false;}
 static bool cinematicInput(){return cinematic;}
 static bool build(XINPUT_GAMEPAD &v,bool){v={};return true;}
 static XINPUT_GAMEPAD last{};static DWORD packet=0;
 struct XS{DWORD packet;XINPUT_GAMEPAD g;};
+static std::atomic<unsigned> deliveredInput{0};
 }
+namespace fp {static std::atomic<int> rigKind{634};}
 namespace cbt {namespace trainingNative {
+static std::atomic<u64> trainingPadSerial{0};
 static training_thrust::Context owner{10,9,true};
 static training_thrust::Context context(){return owner;}
+static bool paidRelease(training_thrust::Context,u64,u64){return false;} // Its native mode selection has a dedicated test.
 static training_thrust::Tap heavyTap;static int lock;
 static void AcquireSRWLockShared(int*){}static void ReleaseSRWLockShared(int*){}
 ACTUAL_FILTER
@@ -91,7 +103,7 @@ int main(){using namespace vrin;using namespace cbt::trainingNative;
  reset(false);scripted=true;check(!output(),"scripted activity still blocks synthetic input");
  puts("PASS actual pad and filter: acknowledged child heavy released, light/adult/defense/thrust/real input and context gates preserved");
 }
-'''.replace('ACTUAL_FILTER',filter_fn).replace('ACTUAL_FLAT',flat_fn).replace('ACTUAL_PAD',pad_fn)
+'''.replace("ACTUAL_FORCED",forced_fns).replace('ACTUAL_FILTER',filter_fn).replace('ACTUAL_FLAT',flat_fn).replace('ACTUAL_PAD',pad_fn)
 a.output.mkdir(parents=True,exist_ok=True)
 cpp_path=a.output/'actual.cpp';exe=a.output/'actual.exe';cpp_path.write_text(cpp)
 compiler=a.compiler/'clang++.exe' if a.compiler.is_dir() else a.compiler

@@ -19,6 +19,15 @@ static fing::Aff original(const fing::Aff &right,const fing::Aff &grip,const fin
     auto out=fing::mul(rotation,right);memcpy(out.t,right.t,sizeof out.t);return out;
 }
 int main(){
+    for(float u:{.5f,1.f,2.f}){
+        float primary[3]{5*u,-12*u,8*u},socket[3]{5*u,10*u,8*u};
+        float between[3]{10*u,-5*u,8*u},side[3]{18*u,-5*u,8*u},blade[3]{5*u,-25*u,8*u};
+        assert(!training_sword::withinSupportGrip(between,socket,nullptr,u));
+        assert(training_sword::withinSupportGrip(between,socket,primary,u));
+        assert(training_sword::withinSupportGrip(socket,socket,nullptr,u));
+        assert(!training_sword::withinSupportGrip(side,socket,primary,u));
+        assert(!training_sword::withinSupportGrip(blade,socket,primary,u));
+    }
     auto right=identity(),grip=identity(),support=identity();support.t[2]=-15;
     for(int axis=0;axis<3;++axis)for(float weight:{.1f,.5f,1.f})for(float strength:{.25f,.5f,1.f}){
         float a[3]={0,0,15},b[3]={0,0,15};a[axis]-=.01f;b[axis]+=.01f;
