@@ -52,13 +52,20 @@ def private_word(line):
     return False
 private = re.compile(r'(?i:[a-z]:[\\/]+Users[\\/]|E:[\\/]+Steam' + r'Library)')
 email = re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
+# Only the four reviewed README images may pass outside runtime asset paths.
+readme_images = {
+    'docs/images/gotvr.png': '312c351b79a58424070c8064c36f7bc688bf73b3a5fbca6edc6ad2c04702f196',
+    'docs/images/jogaku.png': 'd46e218a8617e6b2552b12762c2ea2544882947d1aa109b2a761584f91947b54',
+    'docs/images/duel.png': 'fedaa15fb55be6c1ea180c97ef5da4dcd77052a606ba0c35d6f468ad8576d6b6',
+    'docs/images/tengu.png': '0618b0ea071c13a6dff55b5e4b354c99089832793e99ae835e6a9faca92a74f4',
+}
 errors = []
 proc = subprocess.Popen(['git', 'cat-file', '--batch'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 total_bytes = 0
 for name, oid, mode in entries:
     p = PurePosixPath(name)
     parts = [x.lower() for x in p.parts]
-    asset = name.startswith(('ui-kit/', 'launcher/res/', 'launcher/ui/assets/', 'launcher/fonts/', 'mod/install/GoTVR/fonts/'))
+    asset = name in readme_images or name.startswith(('ui-kit/', 'launcher/res/', 'launcher/ui/assets/', 'launcher/fonts/', 'mod/install/GoTVR/fonts/'))
     # These are fixed product inputs. Diagnostic images and recordings stay local.
     cover = name == 'launcher/ui/assets/castle-shimura.jpg'
     sound = bool(re.fullmatch(r'mod/sounds/(blade|hand|scabbard)_(wood|metal|ground|stone|generic)_[01]\.wav', name))
@@ -77,6 +84,8 @@ for name, oid, mode in entries:
         raise SystemExit('Cannot read indexed blob: ' + name)
     size = int(header[2]); data = proc.stdout.read(size); proc.stdout.read(1)
     total_bytes += size
+    if name in readme_images and hashlib.sha256(data).hexdigest() != readme_images[name]:
+        errors.append(name + ": unreviewed README image")
     if cover and hashlib.sha256(data).hexdigest() != "cc64f46dc8d953b6aa49e5621365f5cb5e864a082ff7501ed8230462e8e35804":
         errors.append(name + ': unreviewed launcher background')
     if sound and data[:4] == b'RIFF' and data[8:12] == b'WAVE' and len(data) < 1000000:

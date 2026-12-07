@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/gotvr.png" width="96" alt="GoTVR">
+</p>
+
 # Ghost of Tsushima VR
 
 [**Download GoTVR**](https://github.com/YouBungy/GhostofTsushimaVR/releases/latest) · [Discord](https://discord.gg/QJdPESdTY) · [Report a bug](https://github.com/YouBungy/GhostofTsushimaVR/issues) · [Build from source](docs/BUILDING.md)
@@ -6,6 +10,10 @@ GoTVR is an unofficial PC VR mod for **Ghost of Tsushima DIRECTOR'S CUT**. The g
 
 > [!IMPORTANT]
 > **Run the unmodded game once before installing GoTVR. Read the launcher's warnings before playing.** This is an alpha for single-player use only. Keep it out of Legends.
+
+![Riding through the autumn forest at Jogaku Temple Lake in first person](docs/images/jogaku.png)
+
+*Screenshot by LunchAndVR*
 
 ## What you can do
 
@@ -17,6 +25,10 @@ GoTVR is an unofficial PC VR mod for **Ghost of Tsushima DIRECTOR'S CUT**. The g
 - **Tune the experience.** The launcher includes graphics, performance, controls, comfort and gameplay settings.
 
 Some missions still have VR-specific issues. The opening training fight against Lord Shimura uses a different combat backend and can feel less responsive than regular combat.
+
+![A first-person duel with Yasumasa in a field of pampas grass](docs/images/duel.png)
+
+*Screenshot by LunchAndVR*
 
 ## Install
 
@@ -70,6 +82,10 @@ The launcher's **Controls** page shows your controller layout. These examples us
 | Switch perspective | Hold both controllers beside your headset and squeeze both triggers for three seconds |
 | Recenter | F11 |
 | Adjust hand position / rotation | F1–F3 / F4–F6. Hold Shift to reverse a step. Changes save automatically. |
+
+![Crossed blades in the Tengu Demon duel beneath the red maples](docs/images/tengu.png)
+
+*Screenshot by LunchAndVR*
 
 ## Report a bug
 
