@@ -56,7 +56,9 @@
       if(legacy.length)v=legacy.some(x=>Number.parseInt(x,10)>0)?'1':'0';
     }
     if(v===undefined&&def.file==='gotvr'&&!fileOk('gotvr'))v=owner[def.key];
+    if(v===undefined&&def.id==='dlss_latest_override'&&!fileOk('gotvr'))v=def.fallback;
     if(v===undefined&&fileOk(def.file)){inherited.add(def.id);v=def.fallback;}
+    if(def.aliases&&Object.hasOwn(def.aliases,lc(v)))v=def.aliases[lc(v)];
     // INI enum values are case-insensitive to the mod. Match the UI's option
     // spelling without rewriting the file or disabling DLSS/FSR controls.
     if(v!==undefined&&def.options){const option=def.options.find(([x])=>lc(x)===lc(v));if(option)v=option[0];}
@@ -584,8 +586,8 @@
     if(probePending)await probePending;
     syncHandSet();   // the hand values of the headset in use (a detected headset can differ from last time)
     if(patchList(true).length&&!(await save(true)))return;
-    try{const sv=(draft.vr_runtime||'')==='steamvr';const r=await withBusy(sv?'Starting SteamVR if it is not running, then asking Steam…':'Asking Steam…',()=>N.call('launch'));
-      notify((r&&r.steamvr==='requested'?'SteamVR was asked to start. ':r&&r.steamvr==='failed'?'SteamVR could not be started from here. ':'')+'Launch requested through Steam. GoTVR starts with the game.');}
+    try{const sv=(draft.vr_runtime||'')==='steamvr';const r=await withBusy(sv?'Starting SteamVR if it is not running, then asking Steam…':'Checking DLSS and launching…',()=>N.call('launch'));
+      notify((r&&r.dlssNotice?r.dlssNotice+' ':'')+(r&&r.steamvr==='requested'?'SteamVR was asked to start. ':r&&r.steamvr==='failed'?'SteamVR could not be started from here. ':'')+'Launch requested through Steam. GoTVR starts with the game.');}
     catch(e){failModal('Could not launch',e);}
   }
 
@@ -751,7 +753,7 @@
     if(category===RAW)return iniEditor();
     const q=query.toLowerCase();
     const rows=schema.filter(s=>s.hidden?false:q?`${s.label} ${s.key||''} ${s.help} ${s.category} ${s.group||''}`.toLowerCase().includes(q):s.category===category);
-    const gx=iniData.game,gNote=`<p class="note">The game's own graphics settings, read from where the game saves them (${esc(gx?.path||'the registry')}). These are your current values; only what you change is written, when you press Save, with the game closed. The previous values are backed up first.${inst?.gameRunning?' <b>The game is running: close it before saving, or it writes its own values back when it exits.</b>':''}${gx&&!gx.exists?' <b>Not found: start the game once and open its Graphics menu.</b>':''}</p>`;
+    const gx=iniData.game,gNote=`<p class="note">GoTVR saves the DLSS controls below in gotvr.ini. Other graphics settings come from the game (${esc(gx?.path||'the registry')}). Save backs up and updates only the values you change.${inst?.gameRunning?' <b>Close the game before saving to prevent it from overwriting your changes.</b>':''}${gx&&!gx.exists?' <b>Start the game once and open its Graphics menu to load its settings.</b>':''}</p>`;
     const panel=!q&&category==='System'?headsetPanel()+runtimePanel():'';
     if(!q&&category==='Graphics')return gNote+rowsHtml(rows);
     if(!rows.length)return panel+'<p class="empty">No matching settings. Try “DLSS”, “hands”, or “runtime”.</p>';

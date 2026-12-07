@@ -254,6 +254,16 @@ window.GOTVR_SETTINGS = [
   G('vr_runtime', {id: 'vr_runtime', label: 'OpenXR runtime', category: 'System', type: 'select', options: [['auto', 'System default'], ['steamvr', 'SteamVR'], ['virtualdesktop', 'Virtual Desktop / VDXR'], ['oculus', 'Meta / Oculus'], ['custom', 'Custom manifest…']], help: 'For GoTVRHost only. Does not change Windows\' default runtime. With SteamVR chosen, Play starts SteamVR first when it is not running.'}),
   G('xr_runtime_json', {id: 'xr_runtime_json', label: 'Custom runtime manifest', category: 'System', type: 'text', help: 'Path to a runtime\'s manifest .json, used only with Custom.', locked: s => s.vr_runtime !== 'custom' ? 'Choose Custom manifest first.' : ''}),
   G('xr_display_hz', {id: 'xr_display_hz', label: 'Headset refresh rate', category: 'System', type: 'select', dynamicOptions: 'refresh', help: 'The rates your headset offers. The runtime confirms it at start.'}),
+  // Graphics · launcher-managed DLSS runtime and GoTVR's per-eye NGX hint.
+  // Both live in [gotvr]. Neither owns the game's AA or quality selection.
+  G('dlss_latest_override', {id: 'dlss_latest_override', group: 'NVIDIA DLSS for VR', label: 'Latest DLSS override', category: 'Graphics', type: 'toggle', fallback: '1', restart: true,
+    help: 'At VR launch, GoTVR uses the bundled NVIDIA DLSS 310.9.1 without a download. Turn this off to restore the previous DLL the next time you start the game from this launcher. See DLSS/NVIDIA-LICENSE.txt for license terms.',
+    warn: s => s.vr_aa !== 'DLSS' ? 'This changes the DLSS runtime only. Select NVIDIA DLSS under Picture to use it.' : ''}),
+  G('dlss_preset', {id: 'dlss_preset', group: 'NVIDIA DLSS for VR', label: 'DLSS transformer preset', category: 'Graphics', type: 'select', fallback: '0', restart: true,
+    options: [['0', 'Runtime default'], ['10', 'J'], ['11', 'K'], ['12', 'L · Ultra Performance'], ['13', 'M · Performance']],
+    aliases: {j:'10', k:'11', l:'12', m:'13'},
+    help: 'Requests a model on compatible NVIDIA RTX cards. Older DLSS versions may ignore it. K suits Quality and Balanced. L and M require DLSS 4.5 or newer.',
+    locked: s => s.vr_aa !== 'DLSS' ? 'Select NVIDIA DLSS under Picture to change this preset.' : ''}),
   // Graphics · the game's own graphics settings (its registry values under HKCU\...\Ghost of Tsushima DIRECTOR'S CUT\Graphics).
   // Names, values and option lists are the game's own (v1053.9 exe: settings table, menu option lists, presets). The launcher shows
   // current values and explicit edits; mandatory compatibility values are prepared at VR launch.

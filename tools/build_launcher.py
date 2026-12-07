@@ -107,6 +107,13 @@ if args.payload:
         shutil.copy2(payload / 'GoTVR/openxr_loader.dll', target / 'GoTVR/openxr_loader.dll')
     if (payload / 'GoTVR/fonts').is_dir():
         shutil.copytree(payload / 'GoTVR/fonts', target / 'GoTVR/fonts')
+# The reviewed runtime is an application component, never a standalone release.
+dlss = root / 'DLSS'
+if hashlib.sha256((dlss/'nvngx_dlss.dll').read_bytes()).hexdigest() != '3975567b8943c53acce397f2b72380092f84f162d00b0d2c7d08a1025c563983':
+    raise SystemExit('Unexpected DLSS runtime. Expected GoTVR 310.9.1.')
+(out/'DLSS').mkdir(exist_ok=True)
+for name in ('nvngx_dlss.dll','NVIDIA-LICENSE.txt','README.md'):
+    shutil.copy2(dlss/name, out/'DLSS'/name)
 if args.single_exe:
     # One file to hand out: the package above (everything but the exe) as a ZIP resource; src/bundle.h unpacks it on first start.
     single = args.single_exe.resolve()

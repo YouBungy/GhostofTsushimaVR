@@ -16,6 +16,7 @@
 #include "startup_trace.h"
 #include "webview_setup.h"
 #include "uninstall.h"
+#include "dlss_override.h"
 #include <thread>
 #include <atomic>
 #include <objbase.h>
@@ -105,32 +106,52 @@ static std::string liveIni(const std::wstring &game, const char *key) {
 
 static std::atomic<bool> g_companionBusy{false};
 static std::atomic<bool> g_launchBusy{false};   // SteamVR is being started for a launch
-static std::string launchGame(svc::Error &err);
+static std::wstring dlssProfile(const std::wstring& game) {
+    // Keep the backup with its original profile across release/test switches.
+    for(const auto sub:{L"GoTVR",L"GoTVR-vr-test"}){
+        auto root=win::join(game,sub);
+        if(win::isFile(win::join(root,L"DLSS\\managed.txt")))return root;
+    }
+    return svc::modDir(game);
+}
 static std::atomic<bool> g_updateBusy{false};
 static HANDLE g_single = nullptr;   // the single-instance lock
 static uninstall::Plan g_uninstallPlan;
 
 // Long actions run on a worker thread and answer later; the UI keeps working meanwhile.
-static std::string launchGame(svc::Error &err) {
-    if (!svc::modInstalled(g_gameDir) || svc::gameRunning()) return svc::launch(g_gameDir, err);
+static std::string launchGame(const std::wstring &game, svc::Error &err) {
+    if (!svc::modInstalled(game) || svc::gameRunning()) return svc::launch(game, err);
     // Update only our known prior companion. A failed optional upgrade
     // leaves normal launch and the projection-only compatibility path intact.
     std::string companionError;
-    comp::updateCenterMotion(g_gameDir,svc::iniPath(g_gameDir),comp::cheekyPatchPayload(),companionError);
+    comp::updateCenterMotion(game,svc::iniPath(game),comp::cheekyPatchPayload(),companionError);
     if (!companionError.empty()) OutputDebugStringA(("GoTVR Cheeky update: "+companionError+"\n").c_str());
     gamegfx::LaunchGraphics graphics;
     std::string error;
-    if (!graphics.prepare(svc::iniPath(g_gameDir), win::join(svc::stateDir(), L"backups"), error)) {
+    if (!graphics.prepare(svc::iniPath(game), win::join(svc::stateDir(), L"backups"), error)) {
         err = {"graphics", error}; return "";
+    }
+    const bool flat=liveIni(game,"play_mode")=="flat";
+    const bool enabled=!flat && GetPrivateProfileIntW(L"gotvr",L"dlss_latest_override",1,svc::iniPath(game).c_str())!=0;
+    dlss_override::Change change;
+    std::string notice;
+    if(!dlss_override::prepare(game,dlssProfile(game),win::resDir(),enabled,svc::gameRunning,change,error,notice)){
+        err={"dlss",error};return "";
     }
     auto nativeLog=win::join(report::nativeGameLogDir(),L"Ghost of Tsushima DIRECTOR'S CUT.log");
     if(startup_trace::previousLoss(nativeLog)){
         wchar_t mode[16]{};
-        GetPrivateProfileStringW(L"gotvr",L"play_mode",L"vr",mode,_countof(mode),svc::iniPath(g_gameDir).c_str());
-        startup_trace::launchWatcher(g_gameDir,svc::modDir(g_gameDir),!_wcsicmp(mode,L"flat"));
+        GetPrivateProfileStringW(L"gotvr",L"play_mode",L"vr",mode,_countof(mode),svc::iniPath(game).c_str());
+        startup_trace::launchWatcher(game,svc::modDir(game),!_wcsicmp(mode,L"flat"));
     }
-    auto result = svc::launch(g_gameDir, err);
-    if (!result.empty()) graphics.commit();
+    auto result = svc::launch(game, err);
+    if (!result.empty()) {
+        graphics.commit();
+        if(!notice.empty() && result.back()=='}')
+            result=result.substr(0,result.size()-1)+",\"dlssNotice\":"+json::quote(notice)+"}";
+    } else if(!change.undo(svc::gameRunning)){
+        err.message+=" The DLSS file could not be rolled back. The original backup is intact.";
+    }
     return result;
 }
 
@@ -154,12 +175,14 @@ static bool dispatchAsync(double id, const std::string &action, const json::Valu
         }).detach();
         return true;
     }
-    if (action == "launch") {   // only when SteamVR is GoTVR's runtime and is not running: it is started first, then the game
-        if (g_launchBusy.exchange(true)) { reply(id, false, "", {"busy", "SteamVR is starting; the game follows it."}); return true; }
-        std::thread([id]() {
+    if (action == "launch") {   // Keep the DLL integrity checks off the UI thread.
+        if (g_launchBusy.exchange(true)) { reply(id, false, "", {"busy", "A game launch is already in progress."}); return true; }
+        std::thread([id, game]() {
             const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-            const std::string sv = rt::startSteamVR();
-            svc::Error err; std::string r = launchGame(err);
+            const bool start=liveIni(game,"play_mode")!="flat" &&
+                rt::steamvrNeeded(liveIni(game,"vr_runtime"),rt::steamvrRunning());
+            const std::string sv = start?rt::startSteamVR():"";
+            svc::Error err; std::string r = launchGame(game,err);
             if (err.code.empty() && !r.empty() && r.back() == '}') r = r.substr(0, r.size() - 1) + ",\"steamvr\":\"" + sv + "\"}";
             reply(id, err.code.empty(), r, err);
             if (SUCCEEDED(co)) CoUninitialize();
@@ -272,6 +295,10 @@ static std::string dispatch(const std::string &action, const json::Value &args, 
            g_uninstallPlan.game!=win::fullPath(g_gameDir)){
             err={"changed","Review the uninstall list before confirming."};return "";
         }
+        dlss_override::Change restore;std::string error,notice;
+        if(!dlss_override::prepare(g_gameDir,dlssProfile(g_gameDir),win::resDir(),false,svc::gameRunning,restore,error,notice)){
+            err={"dlss",error};return "";
+        }
         if(!uninstall::start(g_uninstallPlan,err))return "";
         PostMessageW(g_hwnd,WM_CLOSE,0,0);
         return "{\"started\":true}";
@@ -288,8 +315,8 @@ static std::string dispatch(const std::string &action, const json::Value &args, 
         return svc::saveConfig(g_gameDir, *patch, args.str("revision"), err);
     }
     if (action == "launch") {
-        if (g_launchBusy.load()) { err = {"busy", "SteamVR is starting; the game follows it."}; return ""; }
-        return launchGame(err);
+        if (g_launchBusy.load()) { err = {"busy", "A game launch is already in progress."}; return ""; }
+        return launchGame(g_gameDir,err);
     }
     if (action == "openFolder") return svc::openFolder(g_gameDir, args.str("which"), err);
     if (action == "reportSession") return report::session(g_gameDir);   // what a problem report would hold, and the crash note if there is one
@@ -369,9 +396,8 @@ static void onMessage(const std::wstring &text) {
         dispatchAsync(id->n, action, a);
         return;
     }
-    if (action == "launch" && !g_gameDir.empty() && svc::modInstalled(g_gameDir) && !svc::gameRunning() && !g_launchBusy.load()
-        && liveIni(g_gameDir, "play_mode") != "flat"
-        && rt::steamvrNeeded(liveIni(g_gameDir, "vr_runtime"), rt::steamvrRunning())) { dispatchAsync(id->n, action, a); return; }
+    if (action=="launch" && !g_gameDir.empty() && svc::isGameDir(g_gameDir) && svc::modInstalled(g_gameDir) &&
+        !svc::gameRunning()) { dispatchAsync(id->n,action,a);return; }
     std::string r = dispatch(action, a, err);
     reply(id->n, err.code.empty(), r, err);
 }
