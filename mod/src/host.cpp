@@ -522,6 +522,40 @@ static float g_afwReject = 1.15f;   // 0.18.8 afw_edge_reject (xrafw.h resolve; 
 // (default): the other eye's warp uses the rules the late warp uses - what he saw before, now with the right pose; 0 = the full set
 static int g_afwTransSrc = 2; static float g_afwTransMin = 8.0f / 15.0f, g_afwTransMargin = 1.6f, g_afwTransLift = 0.12f, g_afwTransRing = 10.0f;   // 0.18.26 afw_trans_src (0 = this eye's older image as 0.18.24, 1 = A rotated only, 2 = A through the nearest surface round it), the gate (afwmath transGate)
 static int g_afwFixedEye = 0;   // 0.18.26 afw_fixed_eye (the game reads the same key): 1 = the left eye rendered every tick, the right always warped
+// AFW late pick (afw_late_pick_us, default 3000; 0 = off). The pick takes only eye images the GPU has finished at that instant, right after
+// xrWaitFrame. An image finishing a little later was replaced by the next one before it was ever shown, and the other eye warped an old image
+// for a frame (AFW/10s: "missed headset frames" = "the same eye twice in a row", on a GPU half idle). When the next image is DUE - its pose
+// ticket as old as the last image's was when it was taken - and not finished, wait for it up to the budget: on its fence once the game has
+// presented it, else in 250 us steps. Never for an image not yet due: that would take every image a frame younger, and the game's time from
+// pose to pick would shrink by a whole frame (a first try waited for any new image: 7.2 missed frames a second instead of 3.6). The game's
+// pose is already published, so only this frame's submit moves; an on-time frame never waits.
+// A GPU that cannot hold the rate (render_size 2656 + DLSS preset K: 78 of 90 frames, 36 of 55 waits in 10 s timed out) leaves most waits
+// empty, and each one only pushes this frame's warp 3 ms later. Two timed-out waits within 1 s stop the waiting for 2 s.
+static u32 g_afwLatePickUs = 3000, g_afwLastTicket = 0, g_afwLastAge = 0; static u64 g_afwLastNativeUs = 0;   // the last new native image AFW took: its ticket, its age then, when
+static u64 g_afwPickMissUs = 0, g_afwPickOffUntilUs = 0;   // the last timed-out wait, the end of the pause
+// the newest finished eye image with a ticket from `due` on (true), and the newest presented one still drawing (pending fence, 0 = none)
+static bool dueEyeImage(u32 due, u64 done, u64 &pending) {
+    bool ready = false; pending = 0;
+    for (auto &eye : S->slot) for (auto &s : eye) { u64 f = 0; u32 g = 0, fl = 0, t = 0;
+        if (!gvRead(&s.seq, [&] { f = s.fence; g = s.gen; fl = s.flags; t = s.ticket; }) || (LONG)g != texGen || !f || !t || (fl & (GV_SLOT_FLAT | GV_SLOT_THEATER)) || (int)(t - due) < 0) continue;
+        if (f <= done) ready = true; else if (f > pending) pending = f; }
+    return ready; }
+static void afwLatePick(u64 t0) {
+    static const HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    static const HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);   // null before Windows 10 1803: off (a coarse timer would overshoot the budget)
+    const u32 due = g_afwLastTicket + 1;
+    if (!ev || !timer || (int)((u32)S->poseFrame - due) < (int)g_afwLastAge) return;   // not due yet in this rhythm
+    u64 pending; if (dueEyeImage(due, gameFence->GetCompletedValue(), pending) || hostCpuUs() < g_afwPickOffUntilUs) return;
+    for (;;) {
+        const u64 now = hostCpuUs();
+        if (now >= t0 + g_afwLatePickUs) { if (now - g_afwPickMissUs < 1000000) g_afwPickOffUntilUs = now + 2000000; g_afwPickMissUs = now; return; }
+        u64 step = t0 + g_afwLatePickUs - now; if (!pending && step > 250) step = 250;
+        LARGE_INTEGER dt; dt.QuadPart = -(LONGLONG)step * 10; if (!SetWaitableTimer(timer, &dt, 0, nullptr, nullptr, FALSE)) return;
+        if (pending && FAILED(gameFence->SetEventOnCompletion(pending, ev))) return;
+        const HANDLE hs[2] = {timer, ev}; WaitForMultipleObjects(pending ? 2 : 1, hs, FALSE, INFINITE);   // a stale event only costs one more look
+        if (dueEyeImage(due, gameFence->GetCompletedValue(), pending)) return;
+    }
+}
 static int g_afwPlainFringe = 0;   // 0.18.25 afw_plain_fringe (xrafw.h resolve, afwmath fringePickNear): the other eye's plain warp - a silhouette's fringe texel shows the surface its destination point is on (no outline left one parallax step behind); 0 = 0.18.24
 static int g_afwPlain = 1; static int g_afwPlainTrans = 1; static float g_afwPlainEdge = 1.2f;   // 0.18.23 afw_plain_edge_dilate: the other eye's plain warp moves a silhouette texel with the near thing beside it (no detached second outline)
 static int g_srcOwn1 = 0;   /* 0.18.59 audit 2226 FIX 1: afw_src_own_record - resolve 1 also warps every source from the image's own record (pose / frame tag / flags) instead of the shown[] copy; default 0 (resolve 3 always does) */
@@ -645,6 +679,8 @@ static void pickRuntime() {
         g_afwTransMin = fl(L"afw_trans_min", 8.0f / 15.0f, 0.0f, 1.0f); g_afwTransMargin = fl(L"afw_trans_margin", 1.6f, 1.0f, 50.0f); g_afwTransLift = fl(L"afw_trans_lift", 0.12f, 0.0f, 1.0f); g_afwTransRing = fl(L"afw_trans_ring_px", 10.0f, 2.0f, 64.0f);
         logf("AFW: transparents %s; the composite only where the cover is %.2f+ and the pixel %.2f x + %.2f brighter than the darkest of rings %.0f / %.0f px round it (afw_trans_src / _min / _margin / _lift / _ring_px); the speck rule %s (afw_speck_isolation %d)", g_afwTransSrc == 0 ? "from this eye's own older image (0.18.24)" : g_afwTransSrc == 1 ? "from the other eye's newest image, rotated only" : "from the other eye's newest image through the nearest surface round them", g_afwTransMin, g_afwTransMargin, g_afwTransLift, g_afwTransRing, 3.0f * g_afwTransRing, g_afwSpeck ? "on, not on silhouette texels" : "OFF", g_afwSpeck); }
       { wchar_t t[32]; GetPrivateProfileStringW(L"gotvr", L"afw_other_trans_exposure", L"1", t, 32, ini); const float v = (float)_wtof(t); g_layExposure = std::isfinite(v) && v > 0.0f && v <= 64.0f ? v : 1.0f; g_layOn = GetPrivateProfileIntW(L"gotvr", L"afw_layer_composite", 1, ini) != 0 ? 1 : 0; }   // 0.18.27
+      { const UINT v = GetPrivateProfileIntW(L"gotvr", L"afw_late_pick_us", 3000, ini); g_afwLatePickUs = v > 8000 ? 8000 : v;
+        logf("AFW: late pick %u us (afw_late_pick_us; 0 = off) - with no new eye image finished at the pick, wait for the one in flight up to this long after xrWaitFrame", g_afwLatePickUs); }
       g_afwFixedEye = GetPrivateProfileIntW(L"gotvr", L"afw_fixed_eye", 0, ini) != 0 ? 1 : 0; logf("AFW: %s (afw_fixed_eye %d)", g_afwFixedEye ? "FIXED EYE - the left eye is rendered every tick and shown native, the right eye is always warped from it" : "alternate eyes (each eye native every other frame)", g_afwFixedEye);
       g_afwPlainFringe = GetPrivateProfileIntW(L"gotvr", L"afw_plain_fringe", 0, ini) != 0 ? 1 : 0;   /* 0.18.26 default 0: the silhouette rule is not tuned further (docs/AFW_VIDEOS_20261102_1318.md 4) */ logf("AFW: the plain warp's fringe rule %s (afw_plain_fringe)", g_afwPlainFringe ? "on - a silhouette's edge texel goes with the surface it lands on" : "off");
       logf("AFW: the other eye's plain warp %s transparents from this eye's own image (afw_plain_trans %d: where the game's fire / sparks / glows - no depth of their own - were drawn, this eye's own last image turned by the head's rotation, not the other eye's moved through the background's depth: no second copy at the wrong distance; the game now marks only strong, bright ones - afw_trans_abs)", g_afwPlainTrans ? "takes" : "does NOT take", g_afwPlainTrans);
@@ -1102,6 +1138,7 @@ static void frame() {
     if(!transitionRead)imageEpoch=S->renderEpoch;
     static LONG priorEpoch=0;
     if(priorEpoch!=imageEpoch){afw::lastKey[0].ok=afw::lastKey[1].ok=false;priorEpoch=imageEpoch;}
+    if (g_afwLatePickUs && S->afwOn && useGame && gameFresh && gameFence && g_afwLastTicket && g_afwLastAge && g_afwLastAge <= 4 && hostCpuUs() - g_afwLastNativeUs < 50000) afwLatePick(frameWaitDone);   // AFW late pick: only while AFW is taking images
     Shown cand[2][3]; u64 done = gameFence ? gameFence->GetCompletedValue() : 0;
     // Inspect metadata without claiming GPU images in every rendering mode.
     // The chosen native pair or independent eye is borrowed and revalidated below.
@@ -1162,7 +1199,7 @@ static void frame() {
                   const float qb[4] = {v[1 - a].pose.orientation.x, v[1 - a].pose.orientation.y, v[1 - a].pose.orientation.z, v[1 - a].pose.orientation.w}, pb[3] = {v[1 - a].pose.position.x, v[1 - a].pose.position.y, v[1 - a].pose.position.z};
                   afwDst = afw::otherEye(pick[a].pose, qa, pa, qb, pb); afwDst3 = afw::otherEye(pick[a].imgPose, qa, pa, qb, pb); }
                 leadNote(fs.predictedDisplayTime, pick[0]);
-                { static int lastA = -1; static u64 lastF = 0; if (pick[a].fence != lastF) { lastF = pick[a].fence; afw::nNative++; if (a == lastA) afw::nRepeat++; lastA = a; afw::noteTicket(pick[a].ticket, (u32)S->poseFrame); } } }   // 0.18.2 a new native image; the same eye twice in a row = a repeat   // 0.18.0 (u0255: "prediction lead 4.2 ms, new pairs reach the display 41.7 ms after"): the lead keeps adapting in AFW - it was only measured on the paired path
+                { static int lastA = -1; static u64 lastF = 0; if (pick[a].fence != lastF) { lastF = pick[a].fence; g_afwLastTicket = pick[a].ticket; g_afwLastAge = (u32)S->poseFrame - pick[a].ticket; g_afwLastNativeUs = hostCpuUs(); afw::nNative++; if (a == lastA) afw::nRepeat++; lastA = a; afw::noteTicket(pick[a].ticket, (u32)S->poseFrame); } } }   // 0.18.2 a new native image; the same eye twice in a row = a repeat   // 0.18.0 (u0255: "prediction lead 4.2 ms, new pairs reach the display 41.7 ms after"): the lead keeps adapting in AFW - it was only measured on the paired path
             else { afw::nSkips++; S->hostAfwSkips++; pres::refuse[letterbox ? 0 : !dtex[t] ? 1 : pick[a].dFrame != pick[a].frame ? 2 : 3]++; } } else pres::refuse[4]++; }   /* 0.18.72 A: why no eye is AFW's this present */
     if (afwWant) {} else if (S->mode == 4) {
       // Native stereo discovers metadata without monopolising all six destinations,
