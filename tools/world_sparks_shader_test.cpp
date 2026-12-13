@@ -32,6 +32,9 @@ int main(int argc,char **argv){
  }
  FreeLibrary(dll);if(result)return result;
  if(write){std::ofstream f(target,std::ios::binary);f<<output;if(!f)return 5;puts("world-sparks shader cache regenerated");}
- else {std::ifstream f(target,std::ios::binary);std::string old((std::istreambuf_iterator<char>(f)),{});if(old!=output){fprintf(stderr,"world-sparks cache stale/missing; regenerate with tools/build_world_sparks_shaders.py\n");return 6;}puts("actual world-sparks VS/PS bytecode matches canonical HLSL PASS");}
+ else {std::ifstream f(target,std::ios::binary);std::string old((std::istreambuf_iterator<char>(f)),{});// Git may check out the generated C++ array with CRLF on Windows.
+    // Normalize only that text delimiter, never the actual bytecode values.
+    for(size_t pos=0;(pos=old.find("\r\n",pos))!=std::string::npos;)old.erase(pos,1);
+    if(old!=output){fprintf(stderr,"world-sparks cache stale/missing; regenerate with tools/build_world_sparks_shaders.py\n");return 6;}puts("actual world-sparks VS/PS bytecode matches canonical HLSL PASS");}
  return 0;
 }
